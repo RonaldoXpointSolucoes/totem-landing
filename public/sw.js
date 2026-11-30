@@ -1,4 +1,4 @@
-const CACHE_NAME = "totem-pro-pwa-v3.6.5";
+const CACHE_NAME = "totem-pro-pwa-v3.6.6";
 const STATIC_ASSETS = [
   "/admin-manifest.webmanifest",
   "/site.webmanifest",

@@ -785,23 +785,14 @@ function dispatchToAdPlatforms(
       });
 
       if (typeof window.gtag === "function") {
-        // 2. Eventos GA4 (contact + generate_lead via WhatsApp com transport_type beacon)
+        // 2. Evento GA4 de contato no WhatsApp com transport_type beacon
+        // (Não disparamos generate_lead aqui para não duplicar [Totem Pro] Lead Cadastro Checkout no Google Ads)
         window.gtag("event", "contact", {
           method: "WhatsApp",
           source: waSource,
           button_id: waButtonId,
           phone_number: waNumber,
           page_path: window.location.pathname,
-          transport_type: "beacon",
-          ...customSignals,
-        });
-
-        window.gtag("event", "generate_lead", {
-          currency: "BRL",
-          value: waEstimatedVal,
-          lead_source: "whatsapp",
-          source: waSource,
-          items: waItems,
           transport_type: "beacon",
           ...customSignals,
         });
