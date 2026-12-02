@@ -21,6 +21,7 @@ import {
   isOrderEligibleForProduction,
   sanitizeOrderForProduction,
   mergeProductionExecutionPatch,
+  computeProductionStageCounts,
 } from "../src/lib/production/sanitizeOrderForProduction";
 import { verifyCandidatePinConstantTime } from "../src/lib/production/productionConfig";
 
@@ -368,5 +369,49 @@ function runTask2Tests() {
   console.log("✅ [Task 2] Todos os testes de isolamento, PIN, sanitização e merge passaram!");
 }
 
+function runTask3Tests() {
+  console.log("🧪 [Task 3] Validando pipeline completo de transição, contagem de colunas e filtros...");
+
+  const samples = [
+    sanitizeOrderForProduction({
+      $id: "1",
+      order_number: "TOT-1",
+      status: "paid",
+      customer_name: "A",
+      delivery_address: {},
+      items: [{ cabinet_name: "Gabinete de Piso", color_name: "Branco TX", quantity: 1 }],
+    }),
+    sanitizeOrderForProduction({
+      $id: "2",
+      order_number: "TOT-2",
+      status: "ready",
+      customer_name: "B",
+      shipping_method: { id: "retirada_fabrica", name: "Retirada na Fábrica" },
+      delivery_address: {},
+      items: [{ cabinet_name: "Gabinete de Parede", color_name: "Preto TX", quantity: 2 }],
+    }),
+    sanitizeOrderForProduction({
+      $id: "3",
+      order_number: "TOT-3",
+      status: "ready",
+      customer_name: "C",
+      shipping_method: { id: "correios_sedex", name: "Correios SEDEX" },
+      delivery_address: {},
+      items: [{ cabinet_name: "Gabinete de Balcão", color_name: "Branco TX", quantity: 1 }],
+    }),
+  ];
+
+  const counts = computeProductionStageCounts(samples);
+  assert.equal(counts.pre_production, 1);
+  assert.equal(counts.ready_pickup, 1);
+  assert.equal(counts.ready_collection, 1);
+  assert.equal(counts.in_production, 0);
+  assert.equal(counts.design, 0);
+  assert.equal(counts.dispatched, 0);
+
+  console.log("✅ [Task 3] Contagem de colunas e pipeline validados!");
+}
+
 runTask1Tests();
 runTask2Tests();
+runTask3Tests();

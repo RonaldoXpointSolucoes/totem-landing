@@ -1,4 +1,5 @@
 import {
+  PRODUCTION_STAGE_COLUMNS,
   ProductionStageKey,
   isOrderPaymentConfirmed,
   resolveOrderProductionStage,
@@ -184,40 +185,54 @@ export function sanitizeOrderForProduction(order: any): SanitizedProductionOrder
 
   const sanitizedItems: SanitizedProductionItem[] = (
     Array.isArray(order?.items) ? order.items : []
-  ).map((it: any) => ({
-    ...(it?.$id ? { $id: String(it.$id) } : {}),
-    cabinet_name: String(it?.cabinet_name || "Gabinete Padrão"),
-    color_name: String(it?.color_name || ""),
-    monitor_name: it?.monitor_name ? String(it.monitor_name) : undefined,
-    printer_name: it?.printer_name ? String(it.printer_name) : undefined,
-    reader_name: it?.reader_name ? String(it.reader_name) : undefined,
-    quantity: Math.max(1, Number(it?.quantity) || 1),
-    is_kit: Boolean(it?.is_kit),
-    has_monitor_in_kit:
-      typeof it?.has_monitor_in_kit === "boolean" ? it.has_monitor_in_kit : undefined,
-    has_printer_in_kit:
-      typeof it?.has_printer_in_kit === "boolean" ? it.has_printer_in_kit : undefined,
-    kit_items_snapshot: Array.isArray(it?.kit_items_snapshot)
-      ? it.kit_items_snapshot.map((sub: any) => ({
-          id: String(sub?.id || ""),
-          name: String(sub?.name || ""),
-          category: String(sub?.category || ""),
-          selected: sub?.selected !== false,
-          paused: Boolean(sub?.paused),
-        }))
-      : undefined,
-    delivery_checklist: Array.isArray(it?.delivery_checklist)
-      ? it.delivery_checklist.map((c: any) => ({
-          id: String(c?.id || ""),
-          name: String(c?.name || ""),
-          category: String(c?.category || ""),
-          included: Boolean(c?.included),
-          quantity: Math.max(1, Number(c?.quantity) || 1),
-          badgeLabel: String(c?.badgeLabel || ""),
-          ...(c?.notes ? { notes: String(c.notes) } : {}),
-        }))
-      : undefined,
-  }));
+  ).map((it: any, idx: number) => {
+    const sheet = Array.isArray(rawSheets) ? rawSheets[idx] || rawSheets[0] || null : null;
+    const effectiveKitSnapshot = Array.isArray(it?.kit_items_snapshot)
+      ? it.kit_items_snapshot
+      : Array.isArray(sheet?.kitItemsSnapshot)
+      ? sheet.kitItemsSnapshot
+      : undefined;
+    const effectiveChecklist = Array.isArray(it?.delivery_checklist)
+      ? it.delivery_checklist
+      : Array.isArray(sheet?.deliveryChecklist)
+      ? sheet.deliveryChecklist
+      : undefined;
+
+    return {
+      ...(it?.$id ? { $id: String(it.$id) } : {}),
+      cabinet_name: String(it?.cabinet_name || "Gabinete Padrão"),
+      color_name: String(it?.color_name || ""),
+      monitor_name: it?.monitor_name ? String(it.monitor_name) : undefined,
+      printer_name: it?.printer_name ? String(it.printer_name) : undefined,
+      reader_name: it?.reader_name ? String(it.reader_name) : undefined,
+      quantity: Math.max(1, Number(it?.quantity) || 1),
+      is_kit: Boolean(it?.is_kit ?? sheet?.isKit),
+      has_monitor_in_kit:
+        typeof it?.has_monitor_in_kit === "boolean" ? it.has_monitor_in_kit : undefined,
+      has_printer_in_kit:
+        typeof it?.has_printer_in_kit === "boolean" ? it.has_printer_in_kit : undefined,
+      kit_items_snapshot: effectiveKitSnapshot
+        ? effectiveKitSnapshot.map((sub: any) => ({
+            id: String(sub?.id || ""),
+            name: String(sub?.name || ""),
+            category: String(sub?.category || ""),
+            selected: sub?.selected !== false,
+            paused: Boolean(sub?.paused),
+          }))
+        : undefined,
+      delivery_checklist: effectiveChecklist
+        ? effectiveChecklist.map((c: any) => ({
+            id: String(c?.id || ""),
+            name: String(c?.name || ""),
+            category: String(c?.category || ""),
+            included: Boolean(c?.included),
+            quantity: Math.max(1, Number(c?.quantity) || 1),
+            badgeLabel: String(c?.badgeLabel || ""),
+            ...(c?.notes ? { notes: String(c.notes) } : {}),
+          }))
+        : undefined,
+    };
+  });
 
   const sanitizedExec = rawAddr?.executionOrder
     ? stripSensitiveKeysDeep(rawAddr.executionOrder)
@@ -324,4 +339,33 @@ export function mergeProductionExecutionPatch(
     ...baseAddr,
     executionOrder: nextExec,
   };
+}
+
+/**
+ * Calcula quantos pedidos existem em cada uma das 6 colunas oficiais da Marcenaria.
+ */
+export function computeProductionStageCounts(
+  orders: SanitizedProductionOrder[]
+): Record<ProductionStageKey, number> {
+  const counts: Record<ProductionStageKey, number> = {
+    design: 0,
+    pre_production: 0,
+    in_production: 0,
+    ready_collection: 0,
+    ready_pickup: 0,
+    dispatched: 0,
+  };
+
+  for (const col of PRODUCTION_STAGE_COLUMNS) {
+    counts[col.key] = 0;
+  }
+
+  for (const ord of orders) {
+    const st = ord?.production_stage;
+    if (st && st in counts) {
+      counts[st] = (counts[st] || 0) + 1;
+    }
+  }
+
+  return counts;
 }
