@@ -1,0 +1,517 @@
+"use client";
+
+import React from "react";
+import {
+  AlertTriangle,
+  Calendar,
+  Camera,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  Flame,
+  Home,
+  MessageSquare,
+  Monitor,
+  Package,
+  Printer,
+  QrCode,
+  Truck,
+  User,
+  Wrench,
+  ZoomIn,
+} from "lucide-react";
+import { SanitizedProductionOrder } from "@/lib/production/sanitizeOrderForProduction";
+import {
+  ProductionStageColumnDef,
+  ProductionStageKey,
+} from "@/lib/production/productionStages";
+import {
+  ColorSwatchSpec,
+  extractProductionCardSummary,
+} from "@/lib/production/cabinetVisuals";
+
+export interface ProductionKanbanCardProps {
+  order: SanitizedProductionOrder;
+  prevStage: ProductionStageColumnDef | null;
+  nextStage: ProductionStageColumnDef | null;
+  compactMode?: boolean;
+  isDragging?: boolean;
+  isCelebrating?: boolean;
+  onDragStart: (e: React.DragEvent<HTMLDivElement>, orderId: string) => void;
+  onDragEnd: () => void;
+  onOpenModal: (order: SanitizedProductionOrder) => void;
+  onOpenPrintOp: (order: SanitizedProductionOrder) => void;
+  onMoveStage: (orderId: string, targetStage: ProductionStageKey) => void;
+  onZoomPhoto: (photoUrl: string, title: string) => void;
+}
+
+function addBusinessDays(startIso: string, businessDays: number): Date {
+  const d = new Date(startIso || Date.now());
+  let added = 0;
+  while (added < businessDays) {
+    d.setDate(d.getDate() + 1);
+    const day = d.getDay();
+    if (day !== 0 && day !== 6) added++;
+  }
+  return d;
+}
+
+function getDueBadge(order: SanitizedProductionOrder) {
+  if (order.status === "shipped" || order.status === "delivered") {
+    return {
+      label: order.status === "delivered" ? "Entregue ✓" : "Despachado ✓",
+      className: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40",
+    };
+  }
+  const exec = order.delivery_address?.executionOrder || {};
+  const dueStr =
+    exec?.trelloCard?.dueDate ||
+    exec?.deadlineDate ||
+    exec?.targetDispatchDate ||
+    addBusinessDays(order.$createdAt, 5).toISOString().slice(0, 10);
+  if (!dueStr) return null;
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const due = new Date(dueStr + "T12:00:00");
+  due.setHours(0, 0, 0, 0);
+  const diffDays = Math.round((due.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+  const formatted = due.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+
+  if (diffDays < 0) {
+    return {
+      label: `Atrasado ${Math.abs(diffDays)}d (${formatted})`,
+      className: "bg-rose-500/25 text-rose-200 border-rose-500 animate-pulse",
+    };
+  }
+  if (diffDays <= 1) {
+    return {
+      label: diffDays === 0 ? `Vence Hoje (${formatted})` : `Amanhã (${formatted})`,
+      className: "bg-amber-500/25 text-amber-200 border-amber-400",
+    };
+  }
+  return {
+    label: `Meta ${formatted}`,
+    className: "bg-slate-800/90 text-slate-300 border-slate-700",
+  };
+}
+
+export function ColorSwatchDot({ swatch }: { swatch: ColorSwatchSpec }) {
+  return (
+    <span
+      className="w-4 h-4 rounded-full border-2 border-white/60 shadow-sm shrink-0 inline-block"
+      style={
+        swatch.isDual
+          ? {
+              background: `linear-gradient(135deg, ${swatch.primaryHex} 50%, ${
+                swatch.secondaryHex || "#f8fafc"
+              } 50%)`,
+            }
+          : { backgroundColor: swatch.primaryHex }
+      }
+      title={swatch.label}
+    />
+  );
+}
+
+export function ProductionKanbanCard({
+  order,
+  prevStage,
+  nextStage,
+  compactMode = false,
+  isDragging = false,
+  isCelebrating = false,
+  onDragStart,
+  onDragEnd,
+  onOpenModal,
+  onOpenPrintOp,
+  onMoveStage,
+  onZoomPhoto,
+}: ProductionKanbanCardProps) {
+  const summary = extractProductionCardSummary(order);
+  const firstItem = summary.itemsSummary[0];
+  const exec = order.delivery_address?.executionOrder || {};
+  const trelloMeta = exec?.trelloCard || {};
+  const checklist: Array<{ id: string; text: string; done: boolean }> = Array.isArray(
+    trelloMeta?.checklist
+  )
+    ? trelloMeta.checklist
+    : Array.isArray(exec?.checklist)
+    ? exec.checklist
+    : [];
+  const doneChk = checklist.filter((c) => c.done).length;
+  const totalChk = checklist.length;
+  const chkPct = totalChk > 0 ? Math.round((doneChk / totalChk) * 100) : 0;
+  const commentsCount = Array.isArray(trelloMeta?.comments) ? trelloMeta.comments.length : 0;
+  const isUrgent = trelloMeta?.priority === "urgent" || exec?.priority === "urgent";
+  const operator = trelloMeta?.assignedOperator || exec?.technicianName || "";
+  const dueBadge = getDueBadge(order);
+
+  const shortOrderCode = order.order_number
+    ? `#${order.order_number.slice(-8)}`
+    : `#${order.$id.slice(0, 8)}`;
+  const orderDateShort = new Date(order.$createdAt).toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+  });
+
+  return (
+    <div
+      draggable
+      onDragStart={(e) => onDragStart(e, order.$id)}
+      onDragEnd={onDragEnd}
+      className={`group rounded-2xl bg-slate-900/95 border-2 transition-all duration-200 overflow-hidden cursor-grab active:cursor-grabbing ${
+        isDragging
+          ? "opacity-45 scale-95 rotate-1 border-indigo-400 shadow-2xl"
+          : isCelebrating
+          ? "ring-4 ring-emerald-400 border-emerald-400 scale-[1.01] shadow-xl shadow-emerald-500/25"
+          : !order.is_payment_confirmed
+          ? "border-orange-500/75 shadow-lg shadow-orange-950/30"
+          : isUrgent
+          ? "border-rose-500/80 shadow-lg shadow-rose-950/30"
+          : summary.isMultiUnit
+          ? "border-amber-400/75 hover:border-amber-300 shadow-lg"
+          : summary.hasAnyAlert
+          ? "border-amber-500/60 hover:border-amber-400"
+          : "border-slate-800 hover:border-cyan-500/60 hover:shadow-xl"
+      }`}
+    >
+      {/* Faixa superior cromática imediata */}
+      {!order.is_payment_confirmed ? (
+        <div className="px-3 py-1 bg-gradient-to-r from-orange-600 to-amber-500 text-slate-950 font-black text-[10px] uppercase tracking-wider flex items-center justify-between gap-1">
+          <span>📐 ORÇAMENTO — NÃO CORTAR ATÉ PAGTO</span>
+        </div>
+      ) : isUrgent ? (
+        <div className="h-2 w-full bg-gradient-to-r from-rose-600 via-orange-500 to-rose-600 animate-pulse" />
+      ) : summary.isMultiUnit ? (
+        <div className="h-1.5 w-full bg-gradient-to-r from-amber-500 via-rose-500 to-amber-400" />
+      ) : null}
+
+      <div className="p-3 space-y-2.5">
+        {/* 1. TOPO: QUANTIDADE EM MEGA DESTAQUE + CÓDIGO + DATA + SLA */}
+        <div className="flex items-center justify-between gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span
+              className={`px-2.5 py-1 rounded-xl font-black text-xs tracking-wide border inline-flex items-center gap-1 shadow-sm ${
+                summary.isMultiUnit
+                  ? "bg-gradient-to-r from-rose-600 to-amber-500 text-white border-amber-300 animate-pulse"
+                  : "bg-slate-800 text-white border-slate-700"
+              }`}
+            >
+              {summary.isMultiUnit && <Flame className="w-3.5 h-3.5 shrink-0" />}
+              <span>
+                {summary.totalUnits} {summary.totalUnits > 1 ? "UNIDADES!" : "UN."}
+              </span>
+            </span>
+
+            {summary.hasAnyAlert && (
+              <span className="px-2 py-0.5 rounded-lg text-[10px] font-black uppercase bg-amber-500/20 text-amber-300 border border-amber-400/50 inline-flex items-center gap-1">
+                <AlertTriangle className="w-3 h-3 shrink-0" />
+                <span>ATENÇÃO CNC</span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
+            <span className="font-bold text-slate-300">{shortOrderCode}</span>
+            <span>• {orderDateShort}</span>
+          </div>
+        </div>
+
+        {/* 2. FOTO REAL DO PRODUTO + CLIENTE + GABINETE */}
+        <div className="flex items-start gap-2.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onZoomPhoto(
+                summary.primaryImageUrl,
+                `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
+              );
+            }}
+            className="relative w-[70px] h-[70px] sm:w-[76px] sm:h-[76px] rounded-xl bg-white border-2 border-slate-700 hover:border-cyan-400 overflow-hidden flex items-center justify-center p-1 shrink-0 shadow-md transition-all cursor-zoom-in group/img"
+            title="Toque para ampliar a foto do gabinete"
+          >
+            <img
+              src={summary.primaryImageUrl}
+              alt={firstItem?.cabinetName || "Gabinete"}
+              className="w-full h-full object-contain"
+            />
+            <span className="absolute bottom-1 right-1 p-0.5 rounded bg-slate-900/75 text-white opacity-0 group-hover/img:opacity-100 transition-opacity">
+              <ZoomIn className="w-3 h-3" />
+            </span>
+            {summary.attachmentCount > 0 && (
+              <span className="absolute top-1 left-1 px-1.5 py-0.2 rounded bg-indigo-600 text-white font-black text-[9px] inline-flex items-center gap-0.5 shadow">
+                <Camera className="w-2.5 h-2.5" />
+                <span>{summary.attachmentCount}</span>
+              </span>
+            )}
+          </button>
+
+          <div
+            onClick={() => onOpenModal(order)}
+            className="min-w-0 flex-1 space-y-1 cursor-pointer"
+          >
+            <h4 className="font-black text-white text-sm sm:text-[15px] leading-snug break-words group-hover:text-cyan-200 transition-colors">
+              {order.customer_name}
+            </h4>
+
+            <p className="font-extrabold text-xs text-cyan-300 leading-tight break-words">
+              {firstItem ? `${firstItem.quantity}x ${firstItem.cabinetName}` : "Gabinete CNC"}
+            </p>
+
+            <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+              <span className="px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 font-extrabold">
+                {firstItem?.kitModeLabel || "Gabinete"}
+              </span>
+              {order.delivery_address?.city && (
+                <span className="text-slate-400 font-semibold truncate">
+                  📍 {order.delivery_address.city}/{order.delivery_address.state || "SP"}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 3. GRADE FIXA DE ESPECIFICAÇÕES DA MARCENARIA (COR, TELA, IMPRESSORA, LEITOR/PINPAD) */}
+        {firstItem && !compactMode && (
+          <div
+            onClick={() => onOpenModal(order)}
+            className="grid grid-cols-1 gap-1.5 p-2.5 rounded-xl bg-slate-950/90 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors text-[11px]"
+          >
+            {/* COR ESPECIFICADA */}
+            <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-800/80">
+              <span className="text-[10px] font-black uppercase text-slate-400 shrink-0">
+                🎨 Cor
+              </span>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <ColorSwatchDot swatch={firstItem.color} />
+                <span className="font-black text-white truncate">{firstItem.color.label}</span>
+              </div>
+            </div>
+
+            {/* MODELO DA TELA / MONITOR */}
+            <div
+              className={`flex items-start justify-between gap-2 p-1.5 rounded-lg border ${
+                firstItem.monitorRemoved
+                  ? "bg-rose-950/55 border-rose-500/60"
+                  : firstItem.monitorCustom
+                  ? "bg-amber-950/45 border-amber-500/50"
+                  : "bg-slate-900/80 border-slate-800"
+              }`}
+            >
+              <span
+                className={`text-[10px] font-black uppercase inline-flex items-center gap-1 shrink-0 pt-0.5 ${
+                  firstItem.monitorRemoved
+                    ? "text-rose-300"
+                    : firstItem.monitorCustom
+                    ? "text-amber-300"
+                    : "text-cyan-400"
+                }`}
+              >
+                <Monitor className="w-3 h-3 shrink-0" />
+                <span>Tela</span>
+              </span>
+              <span className="font-extrabold text-white text-right leading-tight break-words min-w-0">
+                {firstItem.monitorLabel}
+              </span>
+            </div>
+
+            {/* MODELO DA IMPRESSORA */}
+            <div
+              className={`flex items-start justify-between gap-2 p-1.5 rounded-lg border ${
+                firstItem.printerRemoved
+                  ? "bg-rose-950/55 border-rose-500/60"
+                  : firstItem.printerCustom
+                  ? "bg-amber-950/45 border-amber-500/50"
+                  : "bg-slate-900/80 border-slate-800"
+              }`}
+            >
+              <span
+                className={`text-[10px] font-black uppercase inline-flex items-center gap-1 shrink-0 pt-0.5 ${
+                  firstItem.printerRemoved
+                    ? "text-rose-300"
+                    : firstItem.printerCustom
+                    ? "text-amber-300"
+                    : "text-emerald-400"
+                }`}
+              >
+                <Printer className="w-3 h-3 shrink-0" />
+                <span>Impr.</span>
+              </span>
+              <span className="font-extrabold text-white text-right leading-tight break-words min-w-0">
+                {firstItem.printerLabel}
+              </span>
+            </div>
+
+            {/* LEITOR / PINPAD / MONTAGEM */}
+            <div className="flex items-start justify-between gap-2 px-1 pt-0.5">
+              <span className="text-[10px] font-black uppercase text-purple-300 inline-flex items-center gap-1 shrink-0">
+                <QrCode className="w-3 h-3 shrink-0" />
+                <span>Leitor</span>
+              </span>
+              <span className="font-bold text-slate-200 text-right leading-tight break-words min-w-0">
+                {firstItem.readerOrPinpadLabel}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Itens extras caso o pedido tenha 2+ configurações distintas */}
+        {summary.itemsSummary.length > 1 && !compactMode && (
+          <div className="p-2 rounded-xl bg-indigo-950/35 border border-indigo-500/35 space-y-1 text-[10px]">
+            <span className="font-black uppercase text-indigo-300 block">
+              + {summary.itemsSummary.length - 1} outro(s) item(ns) neste pedido:
+            </span>
+            {summary.itemsSummary.slice(1).map((extra, i) => (
+              <div key={i} className="text-slate-200 font-semibold leading-snug">
+                • <strong>{extra.quantity}x</strong> {extra.cabinetName} ({extra.color.label}) —{" "}
+                Tela: {extra.monitorLabel} • Impr.: {extra.printerLabel}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Observação crítica de corte/fábrica direto no card */}
+        {(summary.customerNotes || firstItem?.itemNote) && !compactMode && (
+          <div
+            onClick={() => onOpenModal(order)}
+            className="p-2 rounded-xl bg-amber-500/15 border border-amber-400/50 text-[11px] text-amber-100 font-bold leading-snug cursor-pointer"
+          >
+            ⚠️ {summary.customerNotes || firstItem?.itemNote}
+          </div>
+        )}
+
+        {/* 4. LOGÍSTICA + PRAZO SLA + CHECKLIST + OPERADOR */}
+        <div className="flex items-center justify-between gap-1.5 flex-wrap pt-0.5">
+          <div className="flex items-center gap-1 flex-wrap">
+            <span
+              className={`px-2 py-0.5 rounded-lg text-[10px] font-black border inline-flex items-center gap-1 ${
+                summary.deliveryType === "pickup"
+                  ? "bg-cyan-500/20 text-cyan-200 border-cyan-400/50"
+                  : "bg-purple-500/20 text-purple-200 border-purple-400/45"
+              }`}
+            >
+              {summary.deliveryType === "pickup" ? (
+                <Home className="w-3 h-3 shrink-0" />
+              ) : (
+                <Truck className="w-3 h-3 shrink-0" />
+              )}
+              <span className="truncate max-w-[140px]">{summary.deliveryLabel}</span>
+            </span>
+
+            {dueBadge && (
+              <span
+                className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border inline-flex items-center gap-1 ${dueBadge.className}`}
+              >
+                <Calendar className="w-2.5 h-2.5 shrink-0" />
+                <span>{dueBadge.label}</span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 text-[10px] text-slate-300 font-bold">
+            {operator && (
+              <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 inline-flex items-center gap-1 max-w-[90px] truncate">
+                <User className="w-2.5 h-2.5 text-cyan-400 shrink-0" />
+                <span className="truncate">{operator}</span>
+              </span>
+            )}
+            {commentsCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-slate-800 inline-flex items-center gap-0.5">
+                <MessageSquare className="w-2.5 h-2.5 text-cyan-400" />
+                <span>{commentsCount}</span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Progresso Checklist de Bancada */}
+        {totalChk > 0 && (
+          <div
+            onClick={() => onOpenModal(order)}
+            className="space-y-1 cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-[10px] font-bold">
+              <span
+                className={`inline-flex items-center gap-1 ${
+                  chkPct === 100 ? "text-emerald-400" : "text-slate-300"
+                }`}
+              >
+                <CheckSquare className="w-3 h-3" />
+                <span>
+                  Bancada: {doneChk}/{totalChk}
+                </span>
+              </span>
+              <span className={chkPct === 100 ? "text-emerald-400" : "text-cyan-300"}>
+                {chkPct}%
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  chkPct === 100 ? "bg-emerald-500" : "bg-cyan-500"
+                }`}
+                style={{ width: `${chkPct}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* 5. RODAPÉ DE AÇÕES ERGONÔMICAS DA MARCENARIA (SEM PREÇOS E SEM EXCLUIR) */}
+        <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenPrintOp(order)}
+              className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-black text-[11px] inline-flex items-center gap-1 cursor-pointer transition-all shadow-sm"
+              title="Imprimir Ordem de Produção A4 (Sem Valores)"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>O.P. A4</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenModal(order)}
+              className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-100 border border-slate-700 font-extrabold text-[11px] inline-flex items-center gap-1 cursor-pointer transition-all"
+              title="Abrir Ficha Técnica Completa, Checklist e Anexos"
+            >
+              <Wrench className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Ficha</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1">
+            {prevStage && (
+              <button
+                type="button"
+                onClick={() => onMoveStage(order.$id, prevStage.key)}
+                title={`Voltar para: ${prevStage.title}`}
+                className="min-h-[38px] min-w-[38px] px-2 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 border border-slate-700 inline-flex items-center justify-center cursor-pointer transition-all"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            )}
+            {nextStage && (
+              <button
+                type="button"
+                disabled={!order.is_payment_confirmed}
+                onClick={() => onMoveStage(order.$id, nextStage.key)}
+                title={
+                  order.is_payment_confirmed
+                    ? `Avançar para: ${nextStage.title}`
+                    : "Orçamento aguardando pagamento antes de avançar para corte"
+                }
+                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-cyan-600/25 hover:bg-cyan-600/40 disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 text-cyan-200 border border-cyan-500/45 font-black text-[11px] inline-flex items-center gap-0.5 cursor-pointer transition-all"
+              >
+                <span>Avançar</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
