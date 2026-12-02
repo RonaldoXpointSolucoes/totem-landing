@@ -1,0 +1,755 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Bell,
+  Download,
+  ExternalLink,
+  Factory,
+  Lock,
+  LogOut,
+  Moon,
+  RefreshCw,
+  Smartphone,
+  Sun,
+  User,
+  Volume2,
+  VolumeX,
+  WifiOff,
+  Wrench,
+  X,
+  Zap,
+} from "lucide-react";
+import { siteConfig } from "@/config/site";
+import { SanitizedProductionOrder } from "@/lib/production/sanitizeOrderForProduction";
+import { ProductionStageKey } from "@/lib/production/productionStages";
+import { ProductionKanbanBoard } from "@/components/production/ProductionKanbanBoard";
+
+const OFFLINE_CACHE_KEY = "totem_production_orders_offline_cache_v1";
+const OPERATOR_STORAGE_KEY = "totem_production_operator_name";
+const THEME_STORAGE_KEY = "totem_production_theme";
+
+export default function ProductionPwaPage() {
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+  const [role, setRole] = useState<"production" | "admin">("production");
+  const [canOpenAdmin, setCanOpenAdmin] = useState(false);
+  const [boardTitle, setBoardTitle] = useState("Linha de Produção — Marcenaria CNC");
+
+  const [pinInput, setPinInput] = useState("");
+  const [operatorName, setOperatorName] = useState("Marcenaria CNC");
+  const [loginError, setLoginError] = useState("");
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+
+  const [orders, setOrders] = useState<SanitizedProductionOrder[]>([]);
+  const [deliveredCount, setDeliveredCount] = useState(0);
+  const [includeDelivered, setIncludeDelivered] = useState(false);
+  const [isLoadingOrders, setIsLoadingOrders] = useState(false);
+  const [feedbackMsg, setFeedbackMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+  const [lastSyncTimeStr, setLastSyncTimeStr] = useState("");
+
+  // PWA features
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [isOnline, setIsOnline] = useState(true);
+  const [isStandalone, setIsStandalone] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<any>(null);
+  const [showPwaModal, setShowPwaModal] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+
+  const wakeLockRef = useRef<any>(null);
+  const knownIdsRef = useRef<Set<string>>(new Set());
+  const signatureRef = useRef<string>("");
+
+  const playWorkshopChime = () => {
+    try {
+      const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      [587.33, 880, 1174.66].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.value = freq;
+        const start = ctx.currentTime + idx * 0.1;
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.18, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.3);
+      });
+    } catch {}
+  };
+
+  const toggleWakeLock = async () => {
+    try {
+      if (wakeLockActive && wakeLockRef.current) {
+        await wakeLockRef.current.release();
+        wakeLockRef.current = null;
+        setWakeLockActive(false);
+        return;
+      }
+      if ("wakeLock" in navigator) {
+        wakeLockRef.current = await (navigator as any).wakeLock.request("screen");
+        wakeLockRef.current.addEventListener("release", () => setWakeLockActive(false));
+        setWakeLockActive(true);
+      }
+    } catch {
+      setWakeLockActive(false);
+    }
+  };
+
+  const computeSignature = (list: SanitizedProductionOrder[], delivCount: number, incDel: boolean) => {
+    try {
+      return JSON.stringify({
+        incDel,
+        delivCount,
+        rows: list.map((o) => ({
+          id: o.$id,
+          st: o.status,
+          ps: o.production_stage,
+          paid: o.is_payment_confirmed,
+          up: o.delivery_address?.executionOrder?.updatedAt,
+          chk: o.delivery_address?.executionOrder?.trelloCard?.checklist?.length,
+          cmt: o.delivery_address?.executionOrder?.trelloCard?.comments?.length,
+        })),
+      });
+    } catch {
+      return String(Date.now());
+    }
+  };
+
+  const loadProductionOrders = async (options?: { silent?: boolean; incDeliv?: boolean }) => {
+    const isSilent = Boolean(options?.silent);
+    const incDeliv = options?.incDeliv ?? includeDelivered;
+    if (!isSilent && orders.length === 0) setIsLoadingOrders(true);
+
+    try {
+      const res = await fetch(
+        `/api/production/orders${incDeliv ? "?includeDelivered=1" : ""}`,
+        { cache: "no-store" }
+      );
+      if (res.status === 401) {
+        setIsAuthenticated(false);
+        return;
+      }
+      const json = await res.json();
+      if (!json.ok) return;
+
+      const list: SanitizedProductionOrder[] = json.orders || [];
+      setCanOpenAdmin(Boolean(json.canOpenAdmin));
+      if (json.boardTitle) setBoardTitle(json.boardTitle);
+      if (typeof json.deliveredCount === "number") setDeliveredCount(json.deliveredCount);
+
+      if (knownIdsRef.current.size > 0 && list.length > 0 && soundEnabled) {
+        const brandNew = list.filter((o) => o.$id && !knownIdsRef.current.has(o.$id));
+        if (brandNew.length > 0) {
+          playWorkshopChime();
+          setFeedbackMsg({
+            type: "ok",
+            text: `🔔 Novo pedido entrou na Marcenaria: ${brandNew[0].customer_name} (${brandNew[0].order_number})!`,
+          });
+          setTimeout(() => setFeedbackMsg(null), 6000);
+        }
+      }
+      list.forEach((o) => {
+        if (o.$id) knownIdsRef.current.add(o.$id);
+      });
+
+      const nextSig = computeSignature(list, json.deliveredCount || 0, incDeliv);
+      if (!isSilent || nextSig !== signatureRef.current) {
+        signatureRef.current = nextSig;
+        setOrders(list);
+        setLastSyncTimeStr(
+          new Date().toLocaleTimeString("pt-BR", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+          })
+        );
+        try {
+          localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(list));
+        } catch {}
+        try {
+          const queueCount = list.filter(
+            (o) => o.production_stage === "pre_production" || o.production_stage === "design"
+          ).length;
+          if ("setAppBadge" in navigator) {
+            if (queueCount > 0) (navigator as any).setAppBadge(queueCount).catch(() => {});
+            else (navigator as any).clearAppBadge?.().catch(() => {});
+          }
+        } catch {}
+      }
+    } catch {
+      // Mantém cache offline em falha de rede
+    } finally {
+      setIsLoadingOrders(false);
+    }
+  };
+
+  useEffect(() => {
+    try {
+      const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+      if (savedTheme === "light" || savedTheme === "dark") setTheme(savedTheme);
+      const savedOp = localStorage.getItem(OPERATOR_STORAGE_KEY);
+      if (savedOp) setOperatorName(savedOp);
+      const cached = localStorage.getItem(OFFLINE_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) {
+          setOrders(parsed);
+          parsed.forEach((o: SanitizedProductionOrder) => {
+            if (o.$id) knownIdsRef.current.add(o.$id);
+          });
+        }
+      }
+    } catch {}
+
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+
+    const standaloneCheck =
+      window.matchMedia?.("(display-mode: standalone)").matches ||
+      (window.navigator as any)?.standalone === true;
+    setIsStandalone(Boolean(standaloneCheck));
+
+    const handleBeforeInstall = (e: any) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    window.addEventListener("beforeinstallprompt", handleBeforeInstall);
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+    }
+
+    fetch("/api/production/auth")
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.ok && data.authenticated) {
+          setIsAuthenticated(true);
+          setRole(data.role || "production");
+          setCanOpenAdmin(data.role === "admin");
+          if (data.boardTitle) setBoardTitle(data.boardTitle);
+          loadProductionOrders();
+        } else {
+          setIsAuthenticated(false);
+        }
+      })
+      .catch(() => setIsAuthenticated(false));
+
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        loadProductionOrders({ silent: true });
+      }
+    }, 20000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated, includeDelivered, soundEnabled]);
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError("");
+    setIsLoggingIn(true);
+    try {
+      const cleanOp = operatorName.trim() || "Marcenaria CNC";
+      try {
+        localStorage.setItem(OPERATOR_STORAGE_KEY, cleanOp);
+      } catch {}
+
+      const res = await fetch("/api/production/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: pinInput, operatorLabel: cleanOp }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setLoginError(json.error || "PIN incorreto.");
+        return;
+      }
+      setIsAuthenticated(true);
+      setRole("production");
+      setCanOpenAdmin(false);
+      setPinInput("");
+      await loadProductionOrders();
+    } catch (err: any) {
+      setLoginError(err?.message || "Erro de conexão.");
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleMoveStage = async (orderId: string, targetStage: ProductionStageKey) => {
+    const prevSnapshot = orders;
+    setOrders((curr) =>
+      curr.map((o) => (o.$id === orderId ? { ...o, production_stage: targetStage } : o))
+    );
+
+    try {
+      const res = await fetch(`/api/production/orders/${orderId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productionStage: targetStage,
+          operatorName,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setOrders(prevSnapshot);
+        setFeedbackMsg({
+          type: "error",
+          text: json.error || "Não foi possível mover este card.",
+        });
+        setTimeout(() => setFeedbackMsg(null), 5000);
+        return;
+      }
+      if (json.order) {
+        setOrders((curr) => curr.map((o) => (o.$id === orderId ? json.order : o)));
+      }
+    } catch {
+      setOrders(prevSnapshot);
+      setFeedbackMsg({
+        type: "error",
+        text: "Sem conexão com o servidor para mover o card.",
+      });
+      setTimeout(() => setFeedbackMsg(null), 4000);
+    }
+  };
+
+  const handleSaveMetadata = async (
+    orderId: string,
+    payload: {
+      trelloCard?: Record<string, any>;
+      executionOrderPatch?: Record<string, any>;
+    }
+  ) => {
+    try {
+      const res = await fetch(`/api/production/orders/${orderId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...payload,
+          operatorName,
+        }),
+      });
+      const json = await res.json();
+      if (json.ok && json.order) {
+        setOrders((curr) => curr.map((o) => (o.$id === orderId ? json.order : o)));
+      }
+    } catch {}
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/production/auth", { method: "DELETE" });
+    setIsAuthenticated(false);
+    setOrders([]);
+  };
+
+  const toggleTheme = () => {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {}
+  };
+
+  if (isAuthenticated === null) {
+    return (
+      <div className="min-h-screen bg-[#090d16] flex items-center justify-center text-slate-300 gap-3">
+        <RefreshCw className="w-6 h-6 animate-spin text-cyan-400" />
+        <span className="text-sm font-bold">Carregando PWA da Marcenaria CNC...</span>
+      </div>
+    );
+  }
+
+  // TELA DE ACESSO DA MARCENARIA (APENAS PIN DO CHÃO DE FÁBRICA)
+  if (!isAuthenticated) {
+    return (
+      <div
+        className={`min-h-screen ${
+          theme === "light" ? "admin-light bg-slate-50 text-slate-900" : "bg-[#090d16] text-slate-100"
+        } flex flex-col justify-center items-center px-4 relative overflow-hidden`}
+      >
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[460px] h-[460px] bg-cyan-500/15 rounded-full blur-[130px] pointer-events-none" />
+
+        <div className="w-full max-w-md bg-slate-900/95 border border-cyan-500/30 rounded-3xl p-7 sm:p-8 backdrop-blur-xl shadow-2xl relative z-10 space-y-6">
+          <div className="flex flex-col items-center text-center">
+            <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-cyan-500 to-emerald-500 flex items-center justify-center shadow-lg shadow-cyan-500/30 mb-4">
+              <Factory className="w-8 h-8 text-slate-950" />
+            </div>
+            <span className="px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 text-[11px] font-black uppercase tracking-wider mb-2">
+              PWA Chão de Fábrica
+            </span>
+            <h1 className="text-2xl font-black text-white tracking-tight">
+              Totem Pro <span className="text-cyan-400">Marcenaria</span>
+            </h1>
+            <p className="text-xs text-slate-400 mt-1.5 max-w-xs">
+              Linha de corte Router CNC, montagem e expedição. Digite o PIN da oficina para abrir os pedidos em produção.
+            </p>
+          </div>
+
+          <form onSubmit={handleLoginSubmit} className="space-y-4">
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-slate-300 mb-1.5">
+                <User className="w-3.5 h-3.5 inline mr-1 text-cyan-400" />
+                Nome da Bancada / Marceneiro (opcional)
+              </label>
+              <input
+                type="text"
+                value={operatorName}
+                onChange={(e) => setOperatorName(e.target.value)}
+                placeholder="Ex: Bancada CNC 01"
+                className="w-full min-h-[46px] px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white text-sm font-semibold focus:outline-none focus:border-cyan-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-slate-300 mb-1.5">
+                <Lock className="w-3.5 h-3.5 inline mr-1 text-emerald-400" />
+                PIN de Acesso da Marcenaria
+              </label>
+              <input
+                type="password"
+                autoFocus
+                required
+                value={pinInput}
+                onChange={(e) => setPinInput(e.target.value)}
+                placeholder="Digite o PIN da oficina..."
+                className="w-full min-h-[48px] px-4 py-3 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono text-base tracking-widest focus:outline-none focus:border-cyan-500"
+              />
+            </div>
+
+            {loginError && (
+              <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-bold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{loginError}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={isLoggingIn || !pinInput.trim()}
+              className="w-full min-h-[48px] py-3 bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 font-black rounded-xl text-sm shadow-lg shadow-cyan-500/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {isLoggingIn ? (
+                <>
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <span>Liberando Bancada...</span>
+                </>
+              ) : (
+                <>
+                  <span>Entrar na Linha de Produção</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </form>
+
+          {installPrompt && (
+            <button
+              type="button"
+              onClick={async () => {
+                await installPrompt.prompt();
+                setInstallPrompt(null);
+              }}
+              className="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/35 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>Instalar App Marcenaria no Aparelho</span>
+            </button>
+          )}
+
+          <div className="pt-4 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
+            <span>Ambiente Isolado Chão de Fábrica</span>
+            <span className="font-mono font-bold text-cyan-400">v{siteConfig.version}</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`min-h-screen ${
+        theme === "light" ? "admin-light bg-slate-50 text-slate-900" : "bg-[#090d16] text-slate-100"
+      } flex flex-col antialiased transition-colors duration-200`}
+    >
+      {/* HEADER DO PWA MARCENARIA */}
+      <header className="admin-pwa-header sticky top-0 z-40 bg-gradient-to-r from-[#090d16] via-[#0d1e2b] to-[#090d16] border-b border-cyan-500/30 shadow-xl backdrop-blur-xl">
+        <div className="h-[2px] w-full bg-gradient-to-r from-cyan-400 via-emerald-400 to-indigo-500" />
+        <div className="max-w-[1720px] mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setShowPwaModal(true)}
+              className="w-9 h-9 rounded-xl bg-gradient-to-tr from-cyan-500 to-emerald-500 flex items-center justify-center shadow-md shrink-0 cursor-pointer active:scale-95"
+              title="Recursos do App da Marcenaria (Instalar, Tela Sempre Acesa, Som)"
+            >
+              <Wrench className="w-4 h-4 text-slate-950" />
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="pwa-keep-white font-black text-white text-sm sm:text-base truncate">
+                  {boardTitle}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 font-black text-[10px] uppercase">
+                  Marcenaria PWA
+                </span>
+                <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono font-bold text-emerald-300">
+                  v{siteConfig.version}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-[10px] sm:text-[11px] text-slate-300">
+                {isOnline ? (
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    <span>{lastSyncTimeStr ? `Ao Vivo • Sync ${lastSyncTimeStr}` : "Conectado"}</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-amber-300 font-bold">
+                    <WifiOff className="w-3 h-3" />
+                    <span>Offline (Cache Local)</span>
+                  </span>
+                )}
+                {wakeLockActive && (
+                  <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 font-black text-[9px]">
+                    💡 Tela Acesa
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowPwaModal(true)}
+              className="px-2.5 py-2 rounded-xl bg-cyan-600/25 hover:bg-cyan-600/40 text-cyan-200 border border-cyan-400/40 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+            >
+              {installPrompt ? <Download className="w-3.5 h-3.5 text-emerald-300" /> : <Smartphone className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{installPrompt ? "Instalar App" : "PWA"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleWakeLock}
+              className={`p-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                wakeLockActive
+                  ? "bg-amber-500 text-slate-950 border-amber-300"
+                  : "bg-slate-800/90 text-slate-300 border-slate-700"
+              }`}
+              title="Manter tela do tablet/celular sempre acesa na bancada"
+            >
+              <Zap className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((p) => !p)}
+              className={`p-2 rounded-xl border text-xs cursor-pointer ${
+                soundEnabled
+                  ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                  : "bg-slate-800/90 text-slate-400 border-slate-700"
+              }`}
+              title={soundEnabled ? "Alerta sonoro ativo" : "Alerta sonoro mudo"}
+            >
+              {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="p-2 rounded-xl bg-slate-800/90 border border-slate-700 text-slate-200 cursor-pointer"
+              title="Alternar tema Claro/Escuro"
+            >
+              {theme === "light" ? <Moon className="w-3.5 h-3.5 text-indigo-300" /> : <Sun className="w-3.5 h-3.5 text-amber-400" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => loadProductionOrders()}
+              className="p-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
+              title="Atualizar fila de produção agora"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingOrders ? "animate-spin text-cyan-400" : ""}`} />
+            </button>
+
+            {canOpenAdmin && (
+              <a
+                href="/admin?tab=orders"
+                className="px-2.5 py-2 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/40 text-indigo-200 text-xs font-extrabold inline-flex items-center gap-1"
+                title="Voltar para o Painel do Escritório (/admin)"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">Escritório</span>
+              </a>
+            )}
+
+            {role === "production" && (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="p-2 sm:px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                title="Sair da Marcenaria"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Sair</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* FEEDBACK */}
+      {feedbackMsg && (
+        <div className="max-w-[1720px] w-full mx-auto px-3 sm:px-6 pt-3">
+          <div
+            className={`p-3 rounded-2xl border text-xs font-bold flex items-center justify-between gap-2 shadow-lg ${
+              feedbackMsg.type === "error"
+                ? "bg-rose-500/20 border-rose-500/50 text-rose-200"
+                : "bg-emerald-500/20 border-emerald-500/45 text-emerald-200"
+            }`}
+          >
+            <span>{feedbackMsg.text}</span>
+            <button type="button" onClick={() => setFeedbackMsg(null)} className="p-1 cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* CORPO KANBAN */}
+      <main className="flex-1 max-w-[1720px] w-full mx-auto p-3 sm:p-5">
+        {isLoadingOrders && orders.length === 0 ? (
+          <div className="py-24 flex flex-col items-center justify-center text-slate-400 gap-3">
+            <RefreshCw className="w-8 h-8 animate-spin text-cyan-400" />
+            <span className="text-sm font-bold">Sincronizando ordens de produção...</span>
+          </div>
+        ) : (
+          <ProductionKanbanBoard
+            orders={orders}
+            operatorDefaultName={operatorName}
+            includeDelivered={includeDelivered}
+            deliveredCount={deliveredCount}
+            onToggleIncludeDelivered={(next) => {
+              setIncludeDelivered(next);
+              loadProductionOrders({ incDeliv: next });
+            }}
+            onMoveStage={handleMoveStage}
+            onSaveMetadata={handleSaveMetadata}
+          />
+        )}
+      </main>
+
+      {/* MODAL DE RECURSOS PWA MARCENARIA */}
+      {showPwaModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowPwaModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md bg-slate-900 border-t sm:border border-cyan-500/35 rounded-t-[28px] sm:rounded-3xl p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-cyan-500 to-emerald-500 flex items-center justify-center text-slate-950">
+                  <Smartphone className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-white">App Marcenaria (Chão de Fábrica)</h3>
+                  <p className="text-[11px] text-slate-400">
+                    {isStandalone ? "✅ Rodando instalado em Tela Cheia" : "Instale como aplicativo independente"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPwaModal(false)}
+                className="p-1.5 rounded-xl bg-slate-800 text-slate-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!isStandalone && (
+              <div className="p-3.5 rounded-2xl bg-cyan-950/35 border border-cyan-500/40 text-xs text-slate-200 space-y-2">
+                <p>
+                  No Chrome (tablet ou celular da marcenaria), toque no menu <strong>⋮ ➔ Instalar aplicativo</strong> para criar o ícone exclusivo da <strong>Marcenaria CNC</strong> separado do painel do escritório.
+                </p>
+                {installPrompt && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await installPrompt.prompt();
+                      setInstallPrompt(null);
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 text-slate-950 font-black flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Instalar Agora</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-2 text-xs">
+              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
+                <span className="font-bold text-white inline-flex items-center gap-2">
+                  <Zap className="w-4 h-4 text-amber-400" />
+                  <span>Tela Sempre Acesa na Bancada</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleWakeLock}
+                  className={`px-3 py-1 rounded-lg font-black cursor-pointer ${
+                    wakeLockActive ? "bg-amber-500 text-slate-950" : "bg-slate-800 text-slate-300"
+                  }`}
+                >
+                  {wakeLockActive ? "ACESA" : "ATIVAR"}
+                </button>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
+                <span className="font-bold text-white inline-flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-emerald-400" />
+                  <span>Alerta Sonoro de Novo Pedido</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !soundEnabled;
+                    setSoundEnabled(next);
+                    if (next) playWorkshopChime();
+                  }}
+                  className={`px-3 py-1 rounded-lg font-black cursor-pointer ${
+                    soundEnabled ? "bg-emerald-600 text-white" : "bg-slate-800 text-slate-400"
+                  }`}
+                >
+                  {soundEnabled ? "ATIVO" : "OFF"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

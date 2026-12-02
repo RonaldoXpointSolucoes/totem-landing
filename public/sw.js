@@ -1,9 +1,11 @@
-const CACHE_NAME = "totem-pro-pwa-v3.6.6";
+const CACHE_NAME = "totem-pro-pwa-v3.6.7";
 const STATIC_ASSETS = [
   "/admin-manifest.webmanifest",
+  "/producao-manifest.webmanifest",
   "/site.webmanifest",
   "/icon.svg",
   "/admin-icon.svg",
+  "/production-icon.svg",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
 ];
@@ -80,8 +82,9 @@ self.addEventListener("notificationclick", (event) => {
 
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+      const targetSegment = targetUrl.includes("/producao") ? "/producao" : "/admin";
       for (const client of clientList) {
-        if (client.url.includes("/admin") && "focus" in client) {
+        if (client.url.includes(targetSegment) && "focus" in client) {
           return client.focus();
         }
       }

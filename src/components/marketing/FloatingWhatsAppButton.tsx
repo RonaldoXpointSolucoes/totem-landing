@@ -11,6 +11,7 @@ export const FloatingWhatsAppButton: React.FC = () => {
   // Oculta em painéis administrativos/internos e no visualizador 3D fullscreen
   const isInternalRoute =
     pathname?.startsWith("/admin") ||
+    pathname?.startsWith("/producao") ||
     pathname?.startsWith("/vendedor") ||
     pathname?.startsWith("/influenciador") ||
     pathname?.startsWith("/viewer3d");
