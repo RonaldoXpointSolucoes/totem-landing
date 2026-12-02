@@ -11,6 +11,18 @@ import {
   resolveCabinetImageUrl,
   extractProductionCardSummary,
 } from "../src/lib/production/cabinetVisuals";
+import {
+  encodeProductionToken,
+  decodeProductionToken,
+  decodeSession,
+  PRODUCTION_COOKIE_NAME,
+} from "../src/lib/auth/session";
+import {
+  isOrderEligibleForProduction,
+  sanitizeOrderForProduction,
+  mergeProductionExecutionPatch,
+} from "../src/lib/production/sanitizeOrderForProduction";
+import { verifyCandidatePinConstantTime } from "../src/lib/production/productionConfig";
 
 function runTask1Tests() {
   console.log("🧪 [Task 1] Validando estágios de produção e extração visual de cards...");
@@ -164,4 +176,197 @@ function runTask1Tests() {
   console.log("✅ [Task 1] Todos os testes de estágio e resumo visual passaram!");
 }
 
+function runTask2Tests() {
+  console.log("🧪 [Task 2] Validando isolamento de sessão, PIN e sanitizador DTO anti-vazamento...");
+
+  // 1. Token da produção isolado do token administrativo
+  assert.equal(PRODUCTION_COOKIE_NAME, "totem_production_token");
+  const prodToken = encodeProductionToken({
+    operatorLabel: "Bancada 01",
+    ttlMs: 60_000,
+  });
+  const decodedProd = decodeProductionToken(prodToken);
+  assert.ok(decodedProd);
+  assert.equal(decodedProd?.role, "production");
+  assert.equal(decodedProd?.operatorLabel, "Bancada 01");
+
+  // Token da produção NÃO pode decodificar como sessão admin
+  const asAdminSession = decodeSession(prodToken);
+  assert.equal(asAdminSession, null);
+
+  // Tampering check
+  assert.equal(decodeProductionToken(prodToken + "tamper"), null);
+
+  // PIN verification constant-time
+  assert.equal(verifyCandidatePinConstantTime("cnc2026", "cnc2026"), true);
+  assert.equal(verifyCandidatePinConstantTime("cnc2026 ", "cnc2026"), true);
+  assert.equal(verifyCandidatePinConstantTime("errado", "cnc2026"), false);
+  assert.equal(verifyCandidatePinConstantTime("", "cnc2026"), false);
+
+  // 2. Filtro de elegibilidade (bloqueia não pagos/cancelados/rejeitados)
+  assert.equal(isOrderEligibleForProduction({ status: "awaiting_payment" }), false);
+  assert.equal(isOrderEligibleForProduction({ status: "cancelled" }), false);
+  assert.equal(isOrderEligibleForProduction({ status: "custom_rejected" }), false);
+  assert.equal(isOrderEligibleForProduction({ status: "delivered" }), false);
+  assert.equal(isOrderEligibleForProduction({ status: "delivered" }, { includeDelivered: true }), true);
+  assert.equal(isOrderEligibleForProduction({ status: "paid" }), true);
+  assert.equal(isOrderEligibleForProduction({ status: "in_production" }), true);
+  assert.equal(isOrderEligibleForProduction({ status: "ready" }), true);
+  assert.equal(isOrderEligibleForProduction({ status: "shipped" }), true);
+  assert.equal(isOrderEligibleForProduction({ status: "awaiting_custom_analysis" }), true);
+
+  // 3. Sanitização estrita anti-vazamento de preços, pagamento e PII
+  const sensitiveOrder = {
+    $id: "ord_sec_1",
+    order_number: "TOT-2026-999",
+    status: "in_production",
+    $createdAt: "2026-12-01T14:00:00.000Z",
+    customer_name: "Empresa Teste Ltda",
+    customer_document: "12.345.678/0001-99",
+    customer_email: "financeiro@empresateste.com.br",
+    customer_whatsapp: "11999998888",
+    subtotal_cents: 450000,
+    shipping_cents: 18500,
+    discount_cents: 25000,
+    total_cents: 443500,
+    coupon_code: "VIP10",
+    customer_payment_url: "https://totem.xpointsolucoes.com.br/checkout/retorno?token=secret",
+    delivery_address_json: JSON.stringify({
+      street: "Rua Industrial",
+      number: "100",
+      city: "São Paulo",
+      state: "SP",
+      cep: "01310-200",
+      additionalCharges: [{ id: "ch1", description: "Pintura", amountCents: 30000, quantity: 1 }],
+      discountCents: 25000,
+      paymentMethod: "credit_card",
+    }),
+    manufacturing_sheet_json: JSON.stringify([{ cabinetModelName: "Gabinete Piso", secretPrice: 12345 }]),
+    delivery_address: {
+      street: "Rua Industrial",
+      number: "100",
+      city: "São Paulo",
+      state: "SP",
+      cep: "01310-200",
+      customerNotes: "Sem rasgo de pinpad",
+      additionalCharges: [{ id: "ch1", description: "Pintura", amountCents: 30000, quantity: 1 }],
+      discountCents: 25000,
+      couponCode: "VIP10",
+      paymentMethod: "credit_card",
+      executionOrder: {
+        priority: "urgent",
+        technicianName: "Marcos CNC",
+        checklist: [{ id: "c1", text: "Cortar MDF", done: true }],
+      },
+    },
+    shipping_method: {
+      id: "correios_sedex",
+      name: "Correios SEDEX",
+      carrier: "Correios",
+      priceCents: 18500,
+      deliveryDaysMin: 2,
+      deliveryDaysMax: 4,
+    },
+    payment: {
+      status: "paid",
+      pix_code: "00020101021226...",
+      gateway_payment_id: "MP-999888",
+    },
+    gateway_diagnosis: { code: "accredited", label: "Pago" },
+    payment_history: [{ amountCents: 443500 }],
+    items: [
+      {
+        $id: "it_1",
+        cabinet_name: "Gabinete de Piso",
+        color_name: "Preto TX",
+        monitor_name: "Grasep 21.5 Touch",
+        printer_name: "Epson TM-T20X",
+        reader_name: "Sem leitor",
+        quantity: 2,
+        unit_price_cents: 225000,
+        subtotal_cents: 450000,
+        kit_items_snapshot: [
+          { id: "KIT-IMP-001", name: "IMPRESSORA VT-8360", category: "printer", selected: true, priceCents: 45000 },
+        ],
+        delivery_checklist: [
+          { id: "chk-cab", name: "Gabinete Piso", included: true, quantity: 2, priceCents: 350000 },
+        ],
+      },
+    ],
+    manufacturing_sheets: [
+      {
+        itemIndex: 0,
+        cabinetModelName: "Gabinete de Piso",
+        colorName: "Preto TX",
+        kitItemsSnapshot: [
+          { id: "KIT-IMP-001", name: "IMPRESSORA VT-8360", category: "printer", selected: true, priceCents: 45000 },
+        ],
+      },
+    ],
+  };
+
+  const sanitized = sanitizeOrderForProduction(sensitiveOrder);
+  const serialized = JSON.stringify(sanitized);
+
+  assert.equal((sanitized as any).total_cents, undefined);
+  assert.equal((sanitized as any).subtotal_cents, undefined);
+  assert.equal((sanitized as any).shipping_cents, undefined);
+  assert.equal((sanitized as any).customer_document, undefined);
+  assert.equal((sanitized as any).customer_email, undefined);
+  assert.equal((sanitized as any).customer_whatsapp, undefined);
+  assert.equal((sanitized as any).payment, undefined);
+  assert.equal((sanitized as any).delivery_address_json, undefined);
+  assert.equal((sanitized as any).manufacturing_sheet_json, undefined);
+  assert.equal(sanitized.is_payment_confirmed, true);
+  assert.equal(sanitized.production_stage, "in_production");
+  assert.equal(sanitized.customer_name, "Empresa Teste Ltda");
+  assert.equal(sanitized.delivery_address?.city, "São Paulo");
+  assert.equal((sanitized.delivery_address as any)?.additionalCharges, undefined);
+  assert.equal((sanitized.shipping_method as any)?.priceCents, undefined);
+  assert.equal((sanitized.items[0] as any).unit_price_cents, undefined);
+  assert.equal((sanitized.items[0] as any).subtotal_cents, undefined);
+
+  const forbiddenTerms = [
+    "443500",
+    "450000",
+    "225000",
+    "30000",
+    "18500",
+    "12.345.678/0001-99",
+    "financeiro@empresateste.com.br",
+    "11999998888",
+    "MP-999888",
+    "VIP10",
+    "priceCents",
+    "additionalCharges",
+  ];
+  for (const term of forbiddenTerms) {
+    assert.equal(
+      serialized.includes(term),
+      false,
+      `Payload da marcenaria vazou termo proibido: ${term}`
+    );
+  }
+
+  // 4. Merge de patch da Marcenaria preserva 100% dos campos financeiros do Escritório
+  const mergedAddr = mergeProductionExecutionPatch(sensitiveOrder.delivery_address, {
+    productionStage: "ready_pickup",
+    operatorName: "João Marceneiro",
+    trelloCard: {
+      checklist: [{ id: "c1", text: "Cortar MDF", done: true }],
+      comments: [{ id: "m1", author: "João Marceneiro", text: "Embalado", createdAt: "2026-12-02T12:00:00Z" }],
+    },
+  });
+  assert.equal(mergedAddr.additionalCharges.length, 1);
+  assert.equal(mergedAddr.additionalCharges[0].amountCents, 30000);
+  assert.equal(mergedAddr.discountCents, 25000);
+  assert.equal(mergedAddr.couponCode, "VIP10");
+  assert.equal(mergedAddr.executionOrder.productionStage, "ready_pickup");
+  assert.equal(mergedAddr.executionOrder.productionUpdatedBy, "João Marceneiro");
+  assert.equal(mergedAddr.executionOrder.trelloCard.comments[0].text, "Embalado");
+
+  console.log("✅ [Task 2] Todos os testes de isolamento, PIN, sanitização e merge passaram!");
+}
+
 runTask1Tests();
+runTask2Tests();
