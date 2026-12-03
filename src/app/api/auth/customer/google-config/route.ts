@@ -1,15 +1,16 @@
 import { NextResponse } from "next/server";
+import { getGoogleOAuthCapabilities } from "@/lib/customers/googleOAuthServer";
 
 export async function GET() {
-  const clientId = (
-    process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
-    process.env.GOOGLE_CLIENT_ID ||
-    ""
-  ).trim();
+  const { directClientId, hasDirectCodeFlow, appwriteEndpoint, appwriteProjectId } =
+    getGoogleOAuthCapabilities();
 
   return NextResponse.json({
     ok: true,
-    configured: Boolean(clientId),
-    clientId,
+    configured: true,
+    clientId: directClientId,
+    hasDirectCodeFlow,
+    hasAppwriteOAuth: Boolean(appwriteEndpoint && appwriteProjectId),
+    oauthStartUrl: "/api/auth/customer/google-start",
   });
 }

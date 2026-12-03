@@ -4,8 +4,9 @@ import React, { useState, useEffect } from "react";
 import { CustomerAccount } from "@/types/customer";
 import { OrderDetails } from "@/types/order";
 import { CustomerDashboard } from "@/components/customer/CustomerDashboard";
-import { CustomerAuthModal } from "@/components/auth/CustomerAuthModal";
-import { RefreshCw, ShieldCheck, ArrowRight, Smartphone } from "lucide-react";
+import { CustomerAuthModal, GoogleColorIcon } from "@/components/auth/CustomerAuthModal";
+import { startOneClickGoogleOAuth } from "@/lib/customers/googleClientAuth";
+import { RefreshCw, ShieldCheck, ArrowRight, Smartphone, AlertCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui";
 import Link from "next/link";
 
@@ -15,6 +16,8 @@ export default function ClientePage() {
   const [orders, setOrders] = useState<OrderDetails[]>([]);
   const [isLoadingOrders, setIsLoadingOrders] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isGoogleDirectLoading, setIsGoogleDirectLoading] = useState(false);
+  const [googleAuthError, setGoogleAuthError] = useState("");
 
   // 1. Checa a sessão do cliente
   const checkSession = async () => {
@@ -55,6 +58,20 @@ export default function ClientePage() {
   };
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const authErr = params.get("google_auth_error");
+      if (authErr) {
+        setGoogleAuthError(authErr);
+        params.delete("google_auth_error");
+        const cleanSearch = params.toString();
+        window.history.replaceState(
+          null,
+          "",
+          `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ""}`
+        );
+      }
+    }
     checkSession();
   }, []);
 
@@ -102,6 +119,43 @@ export default function ClientePage() {
           </div>
 
           <div className="space-y-3 pt-2">
+            {googleAuthError && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2 text-left">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{googleAuthError}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={isGoogleDirectLoading}
+              onClick={() => {
+                setGoogleAuthError("");
+                setIsGoogleDirectLoading(true);
+                startOneClickGoogleOAuth({
+                  returnTo: "/cliente",
+                  onSuccess: () => {
+                    checkSession();
+                  },
+                  onError: (msg) => setGoogleAuthError(msg),
+                  onSettled: () => setIsGoogleDirectLoading(false),
+                });
+              }}
+              className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 border-2 border-[#0071e3]/35 dark:border-indigo-500/40 text-slate-900 dark:text-white font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-md transition-all active:scale-[0.98] cursor-pointer"
+            >
+              {isGoogleDirectLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-[#0071e3]" />
+                  <span>Conectando ao Google...</span>
+                </>
+              ) : (
+                <>
+                  <GoogleColorIcon className="w-4 h-4 shrink-0" />
+                  <span>Entrar com Conta Google (1 Clique)</span>
+                </>
+              )}
+            </button>
+
             <Button
               variant="primary"
               size="lg"
@@ -109,7 +163,7 @@ export default function ClientePage() {
               className="w-full font-bold text-sm shadow-lg shadow-blue-500/25 flex items-center justify-center gap-2"
             >
               <Smartphone className="w-4 h-4" />
-              <span>Entrar com WhatsApp ou Google</span>
+              <span>Entrar com WhatsApp</span>
               <ArrowRight className="w-4 h-4" />
             </Button>
 

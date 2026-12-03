@@ -1,17 +1,15 @@
 import { NextResponse } from "next/server";
 import {
-  findCustomerByEmail,
   findCustomerByWhatsapp,
   loginOrCreateWithWhatsappResult,
-  loginOrCreateWithGoogleResult,
   saveCustomer,
 } from "@/lib/customers/customerStore";
 import { setCustomerSession } from "@/lib/customers/customerSession";
 import {
-  findCustomerInAppwriteByEmail,
   findCustomerInAppwriteByWhatsapp,
   syncCustomerToAppwrite,
 } from "@/lib/customers/customerAppwrite";
+import { completeCustomerGoogleLogin } from "@/lib/customers/googleOAuthServer";
 
 interface LoginBody {
   method: "whatsapp" | "google";
@@ -134,17 +132,11 @@ export async function POST(req: Request) {
         );
       }
 
-      // Garante recuperação de cadastro prévio no Appwrite caso este servidor tenha reiniciado
-      if (!findCustomerByEmail(email)) {
-        const remoteCustomer = await findCustomerInAppwriteByEmail(email);
-        if (remoteCustomer) {
-          saveCustomer(remoteCustomer);
-        }
-      }
-
-      const { customer, isNewAccount } = loginOrCreateWithGoogleResult(email, name, avatarUrl);
-      await setCustomerSession(customer);
-      syncCustomerToAppwrite(customer).catch(() => {});
+      const { customer, isNewAccount } = await completeCustomerGoogleLogin({
+        email,
+        name,
+        avatarUrl,
+      });
 
       return NextResponse.json({
         ok: true,
