@@ -51,6 +51,11 @@ export const MarketingPixels: React.FC = () => {
       return;
     }
 
+    const handleForceLoadPixels = () => {
+      setShouldLoadScripts(true);
+    };
+    window.addEventListener("totem:force-load-pixels", handleForceLoadPixels);
+
     // Se o usuário acabou de clicar em um anúncio do Google Ads (gclid/gad_source na URL),
     // carrega o gtag/Conversion Linker imediatamente para gravar o cookie _gcl_aw sem atraso
     const hasAdsParamsInUrl = /[?&](gclid|gbraid|wbraid|gad_source|gad_campaignid)=/i.test(
@@ -58,7 +63,9 @@ export const MarketingPixels: React.FC = () => {
     );
     if (hasAdsParamsInUrl || attr.isGoogleAdsOrigin) {
       setShouldLoadScripts(true);
-      return;
+      return () => {
+        window.removeEventListener("totem:force-load-pixels", handleForceLoadPixels);
+      };
     }
 
     let triggered = false;
@@ -80,6 +87,7 @@ export const MarketingPixels: React.FC = () => {
     return () => {
       clearTimeout(timer);
       cleanup();
+      window.removeEventListener("totem:force-load-pixels", handleForceLoadPixels);
     };
   }, []);
 

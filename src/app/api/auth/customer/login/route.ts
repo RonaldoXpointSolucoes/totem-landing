@@ -1,6 +1,17 @@
 import { NextResponse } from "next/server";
-import { loginOrCreateWithWhatsapp, loginOrCreateWithGoogle } from "@/lib/customers/customerStore";
+import {
+  findCustomerByEmail,
+  findCustomerByWhatsapp,
+  loginOrCreateWithWhatsappResult,
+  loginOrCreateWithGoogleResult,
+  saveCustomer,
+} from "@/lib/customers/customerStore";
 import { setCustomerSession } from "@/lib/customers/customerSession";
+import {
+  findCustomerInAppwriteByEmail,
+  findCustomerInAppwriteByWhatsapp,
+  syncCustomerToAppwrite,
+} from "@/lib/customers/customerAppwrite";
 
 interface LoginBody {
   method: "whatsapp" | "google";
@@ -8,7 +19,75 @@ interface LoginBody {
   name?: string;
   email?: string;
   avatarUrl?: string;
-  credential?: string; // Google ID Token
+  credential?: string; // Google ID Token (JWT)
+  accessToken?: string; // Google OAuth2 Access Token
+}
+
+async function resolveGoogleProfile(body: LoginBody): Promise<{
+  email?: string;
+  name?: string;
+  avatarUrl?: string;
+}> {
+  let email = body.email;
+  let name = body.name;
+  let avatarUrl = body.avatarUrl;
+
+  if (body.accessToken) {
+    try {
+      const userRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+        headers: { Authorization: `Bearer ${body.accessToken}` },
+        cache: "no-store",
+      });
+      if (userRes.ok) {
+        const profile = await userRes.json();
+        if (profile?.email) {
+          email = profile.email;
+          name = profile.name || profile.given_name || name;
+          avatarUrl = profile.picture || avatarUrl;
+        }
+      }
+    } catch (e) {
+      console.warn("Falha ao consultar userinfo do Google:", e);
+    }
+  }
+
+  if (body.credential && !email) {
+    try {
+      const infoRes = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(body.credential)}`,
+        { cache: "no-store" }
+      );
+      if (infoRes.ok) {
+        const info = await infoRes.json();
+        if (info?.email) {
+          email = info.email;
+          name = info.name || info.given_name || name;
+          avatarUrl = info.picture || avatarUrl;
+        }
+      }
+    } catch {
+      // Fallback para decodificação segura local
+    }
+
+    if (!email) {
+      try {
+        const parts = body.credential.split(".");
+        if (parts.length === 3) {
+          const payloadJson = Buffer.from(parts[1], "base64url").toString("utf-8");
+          const decoded = JSON.parse(payloadJson);
+          if (decoded.email) {
+            email = decoded.email;
+            name = decoded.name || decoded.given_name || name;
+            avatarUrl = decoded.picture || avatarUrl;
+          }
+        }
+      } catch (e) {
+        console.warn("Falha ao decodificar token Google:", e);
+      }
+    }
+  }
+
+  return { email, name, avatarUrl };
 }
 
 export async function POST(req: Request) {
@@ -23,38 +102,30 @@ export async function POST(req: Request) {
         );
       }
 
-      const customer = loginOrCreateWithWhatsapp(body.whatsapp, body.name);
+      if (!findCustomerByWhatsapp(body.whatsapp)) {
+        const remote = await findCustomerInAppwriteByWhatsapp(body.whatsapp);
+        if (remote) saveCustomer(remote);
+      }
+
+      const { customer, isNewAccount } = loginOrCreateWithWhatsappResult(body.whatsapp, body.name);
       await setCustomerSession(customer);
+      syncCustomerToAppwrite(customer).catch(() => {});
 
       return NextResponse.json({
         ok: true,
-        message: "Login realizado com sucesso via WhatsApp.",
+        isNewAccount,
+        message: isNewAccount
+          ? "Conta criada automaticamente via WhatsApp."
+          : "Login automático realizado via WhatsApp.",
         customer,
       });
     }
 
     if (body.method === "google") {
-      let email = body.email;
-      let name = body.name || "Cliente Google";
-      let avatarUrl = body.avatarUrl;
-
-      // Se passou token JWT do Google Identity
-      if (body.credential) {
-        try {
-          const parts = body.credential.split(".");
-          if (parts.length === 3) {
-            const payloadJson = Buffer.from(parts[1], "base64url").toString("utf-8");
-            const decoded = JSON.parse(payloadJson);
-            if (decoded.email) {
-              email = decoded.email;
-              name = decoded.name || decoded.given_name || name;
-              avatarUrl = decoded.picture || avatarUrl;
-            }
-          }
-        } catch (e) {
-          console.warn("Falha ao decodificar token Google:", e);
-        }
-      }
+      const resolved = await resolveGoogleProfile(body);
+      const email = (resolved.email || "").trim().toLowerCase();
+      const name = (resolved.name || "").trim() || (email ? email.split("@")[0] : "Cliente Google");
+      const avatarUrl = resolved.avatarUrl;
 
       if (!email || !email.includes("@")) {
         return NextResponse.json(
@@ -63,12 +134,24 @@ export async function POST(req: Request) {
         );
       }
 
-      const customer = loginOrCreateWithGoogle(email, name, avatarUrl);
+      // Garante recuperação de cadastro prévio no Appwrite caso este servidor tenha reiniciado
+      if (!findCustomerByEmail(email)) {
+        const remoteCustomer = await findCustomerInAppwriteByEmail(email);
+        if (remoteCustomer) {
+          saveCustomer(remoteCustomer);
+        }
+      }
+
+      const { customer, isNewAccount } = loginOrCreateWithGoogleResult(email, name, avatarUrl);
       await setCustomerSession(customer);
+      syncCustomerToAppwrite(customer).catch(() => {});
 
       return NextResponse.json({
         ok: true,
-        message: "Login realizado com sucesso via Google.",
+        isNewAccount,
+        message: isNewAccount
+          ? "Cadastro criado automaticamente com sua Conta Google!"
+          : "Conta localizada! Login automático realizado com o Google.",
         customer,
       });
     }

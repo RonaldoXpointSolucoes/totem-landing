@@ -117,6 +117,7 @@ export interface OrderDetails {
     gatewayStatus?: string;
     checkoutUrl?: string;
     statusToken?: string;
+    selectedInstallments?: number;
     pixCode: string;
     qrCodeUrl?: string;
     expiresAt: string;

@@ -24,6 +24,62 @@ export const MERCADOPAGO_SAFE_CARD_DIVISOR = 0.95; // 5.00% por dentro (~ +5,263
 export const MERCADOPAGO_BUYER_10X_FINANCING_RATE = 0.2065; // +20,65% em 10x no MP
 
 /**
+ * Tabela de coeficientes oficiais de parcelamento "Parcelado Cliente" do Mercado Pago (1x a 10x),
+ * extraída diretamente do endpoint oficial `/v1/payment_methods/installments`.
+ * Usada como fallback instantâneo antes ou em caso de falha de consulta à API ao vivo.
+ */
+export const MERCADOPAGO_INSTALLMENT_RATES: Record<number, number> = {
+  1: 0,
+  2: 0.0964,
+  3: 0.1123,
+  4: 0.1136,
+  5: 0.1431,
+  6: 0.1432,
+  7: 0.1672,
+  8: 0.1673,
+  9: 0.1969,
+  10: 0.2065,
+};
+
+export interface InstallmentPlanOption {
+  installments: number;
+  ratePercent: number;
+  installmentAmountCents: number;
+  totalAmountCents: number;
+  hasInterest: boolean;
+  recommendedMessage?: string;
+}
+
+/**
+ * Gera a grade completa de parcelas (1x a N) sobre o valor base protegido de 1x no cartão.
+ */
+export function buildLocalInstallmentPlansFromCardCharge(
+  cardChargeCents: number,
+  maxInstallments = 10
+): InstallmentPlanOption[] {
+  const safeBase = Math.max(0, Math.round(Number(cardChargeCents) || 0));
+  const limit = Math.max(1, Math.min(10, Math.round(Number(maxInstallments) || 10)));
+  const plans: InstallmentPlanOption[] = [];
+
+  for (let n = 1; n <= limit; n++) {
+    const rateRatio = MERCADOPAGO_INSTALLMENT_RATES[n] ?? MERCADOPAGO_BUYER_10X_FINANCING_RATE;
+    const ratePercent = Number((rateRatio * 100).toFixed(2));
+    const totalAmountCents =
+      n === 1 ? safeBase : Math.round(safeBase * (1 + rateRatio));
+    const installmentAmountCents = Math.round(totalAmountCents / n);
+    plans.push({
+      installments: n,
+      ratePercent,
+      installmentAmountCents,
+      totalAmountCents,
+      hasInterest: n > 1 && ratePercent > 0,
+    });
+  }
+
+  return plans;
+}
+
+/**
  * Calcula o valor seguro a ser cobrado no Link/Preferência de Cartão do Mercado Pago
  * para que o lojista receba 100% do valor à vista (PIX) líquido na conta na hora.
  * Fórmula: Math.ceil(pixCents / 0.95)
@@ -171,31 +227,17 @@ export function calculateTotemPrice(input: PriceCalculationInput): PriceBreakdow
   const colorAdjustmentCents = Math.max(0, input.color.priceAdjustmentCents || 0);
 
   // Se for o Kit de Montagem, soma o valor total dos sub-itens de hardware selecionados.
-  // Se forem equipamentos homologados avulsos com valor configurado (priceAdjustmentCents > 0), soma seus valores.
+  // Na rota "Quero APENAS o Gabinete" (!isItemKit), monitor/impressora/leitor selecionados são
+  // exclusivamente para recorte CNC e berço físico no chassi (+ R$ 0,00 — nunca cobrados aqui).
   let equipmentAdjustmentCents = 0;
-  if (input.monitor && isItemKit(input.monitor)) {
+  const isKitSelected = Boolean(input.monitor && isItemKit(input.monitor));
+  if (isKitSelected && input.monitor) {
     if (input.kitAdjustmentCents !== undefined) {
       equipmentAdjustmentCents = Math.max(0, input.kitAdjustmentCents);
     } else {
       const effectiveItems = getEffectiveKitItems(input.monitor);
       equipmentAdjustmentCents = calculateKitTotalCents(effectiveItems);
     }
-  } else if (input.kitAdjustmentCents !== undefined && input.kitAdjustmentCents > 0) {
-    equipmentAdjustmentCents = Math.max(0, input.kitAdjustmentCents);
-  } else {
-    const monitorPrice = Math.max(
-      0,
-      input.monitor?.priceAdjustmentCents ?? (input.monitor as any)?.price_adjustment_cents ?? 0
-    );
-    const printerPrice = Math.max(
-      0,
-      input.printer?.priceAdjustmentCents ?? (input.printer as any)?.price_adjustment_cents ?? 0
-    );
-    const readerPrice = Math.max(
-      0,
-      input.barcodeReader?.priceAdjustmentCents ?? (input.barcodeReader as any)?.price_adjustment_cents ?? 0
-    );
-    equipmentAdjustmentCents = monitorPrice + printerPrice + readerPrice;
   }
 
   // Personalizações especiais avaliadas pelo admin
@@ -204,8 +246,8 @@ export function calculateTotemPrice(input: PriceCalculationInput): PriceBreakdow
       ? Math.max(0, input.customization.priceAdjustmentCents || 0)
       : 0;
 
-  // Serviço opcional de montagem completa do Totem de fábrica (+ R$ 999,00)
-  const includeAssembly = Boolean(input.includeAssemblyService);
+  // Serviço opcional de montagem completa do Totem de fábrica (+ R$ 999,00) — exclusivo para Kit
+  const includeAssembly = Boolean(isKitSelected && input.includeAssemblyService);
   const assemblyServiceAdjustmentCents = includeAssembly ? ASSEMBLY_SERVICE_PRICE_CENTS : 0;
 
   const pixTotalPriceCents =

@@ -8,6 +8,8 @@ import {
   doesKitIncludePrinter,
   mergeServerCatalogKitItems,
   resolveKitEquipmentSummary,
+  resolveEquipmentUpsellSummary,
+  buildUpsellKitMonitor,
 } from "../src/modules/catalog/kitDefaults";
 import {
   CABINET_MODELS,
@@ -100,7 +102,63 @@ function run() {
     "Item pausado deve aparecer fora da lista de envio"
   );
 
-  console.log("✓ Todos os 6 blocos de validação passaram!");
+  // 7. Rota "Quero APENAS o Gabinete": equipamentos com preço cadastrado não devem cobrar nada (+ R$ 0,00)
+  const standalonePaidLookalikeMonitor = {
+    ...HOMOLOGATED_MONITORS.find((m) => m.id === "mon-grasep-dai25t")!,
+    isKit: false,
+    priceAdjustmentCents: 290000,
+  };
+  const cabinetOnlyPricing = calculateTotemPrice({
+    cabinet: wallModel,
+    color: whiteColor,
+    monitor: standalonePaidLookalikeMonitor,
+    printer: null,
+    barcodeReader: null,
+    customization: null,
+    includeAssemblyService: true, // mesmo se flag residual vier true, deve ser bloqueado fora do Kit
+  });
+  assert.equal(cabinetOnlyPricing.equipmentAdjustmentCents, 0, "Apenas Gabinete deve ter R$ 0 em equipamentos");
+  assert.equal(cabinetOnlyPricing.assemblyServiceAdjustmentCents, 0, "Apenas Gabinete não cobra montagem de Kit");
+  assert.equal(cabinetOnlyPricing.pixTotalPriceCents, 99000, "Total Apenas Gabinete deve ser somente o chassi (R$ 990,00)");
+
+  // 8. Upsell no final da rota Apenas Gabinete ("full", "pc_only", "printer_only")
+  const upsellSummary = resolveEquipmentUpsellSummary(HOMOLOGATED_MONITORS);
+  assert.ok(upsellSummary, "Deve resolver oferta de Upsell com Kit ativo");
+  assert.equal(upsellSummary.fullKitTotalCents, 379300);
+  assert.equal(upsellSummary.pcOnlyTotalCents, 298000);
+  assert.equal(upsellSummary.printerOnlyTotalCents, 45000);
+
+  const pcOnlyUpsellMonitor = buildUpsellKitMonitor(
+    upsellSummary.kitOption,
+    "pc_only",
+    standalonePaidLookalikeMonitor
+  );
+  const pcOnlyPricing = calculateTotemPrice({
+    cabinet: wallModel,
+    color: whiteColor,
+    monitor: pcOnlyUpsellMonitor,
+    printer: null,
+    barcodeReader: null,
+  });
+  assert.equal(pcOnlyPricing.equipmentAdjustmentCents, 298000, "Upsell só PC deve cobrar R$ 2.980,00");
+  assert.equal(pcOnlyPricing.pixTotalPriceCents, 99000 + 298000);
+
+  const printerOnlyUpsellMonitor = buildUpsellKitMonitor(
+    upsellSummary.kitOption,
+    "printer_only",
+    standalonePaidLookalikeMonitor
+  );
+  const printerOnlyPricing = calculateTotemPrice({
+    cabinet: wallModel,
+    color: whiteColor,
+    monitor: printerOnlyUpsellMonitor,
+    printer: null,
+    barcodeReader: null,
+  });
+  assert.equal(printerOnlyPricing.equipmentAdjustmentCents, 45000, "Upsell só Impressora deve cobrar R$ 450,00");
+  assert.equal(printerOnlyUpsellMonitor.cutoutMonitor?.id, "mon-grasep-dai25t", "Recorte do monitor deve ser preservado");
+
+  console.log("✓ Todos os 8 blocos de validação passaram!");
 }
 
 run();

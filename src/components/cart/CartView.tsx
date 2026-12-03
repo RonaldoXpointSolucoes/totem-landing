@@ -7,7 +7,9 @@ import {
   calculateTotemPrice,
   simulateMercadoPagoCardBreakdown,
 } from "@/modules/pricing/pricingEngine";
-import { resolveKitEquipmentSummary } from "@/modules/catalog/kitDefaults";
+import { resolveKitEquipmentSummary, resolveEquipmentUpsellSummary, buildUpsellKitMonitor } from "@/modules/catalog/kitDefaults";
+import { HOMOLOGATED_MONITORS } from "@/modules/catalog/catalogData";
+import { MonitorOption } from "@/types/catalog";
 import { Button, Card, Badge } from "@/components/ui";
 import {
   Copy,
@@ -57,6 +59,7 @@ export const CartView: React.FC<CartViewProps> = ({
   const {
     items,
     duplicateItem,
+    updateItem,
     removeItem,
     updateQuantity,
     totalPriceCents,
@@ -72,6 +75,26 @@ export const CartView: React.FC<CartViewProps> = ({
     removeCoupon,
     activeSharedAssembly,
   } = useCart();
+
+  const [upsellMonitors, setUpsellMonitors] = useState<MonitorOption[]>(HOMOLOGATED_MONITORS);
+  React.useEffect(() => {
+    let active = true;
+    fetch("/api/catalog")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && Array.isArray(data?.monitors) && data.monitors.length > 0) {
+          setUpsellMonitors(data.monitors);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+  const upsellOffer = React.useMemo(
+    () => resolveEquipmentUpsellSummary(upsellMonitors),
+    [upsellMonitors]
+  );
 
   const [couponInput, setCouponInput] = useState("");
   const [shareModalState, setShareModalState] = useState<{
@@ -771,7 +794,6 @@ export const CartView: React.FC<CartViewProps> = ({
       totalCents: finalPixTotal + shippingCents,
     };
 
-    trackEvent(ANALYTICS_EVENTS.LEAD_SUBMITTED, leadPayload);
     trackEvent(ANALYTICS_EVENTS.WHATSAPP_CLICK, {
       ...leadPayload,
       location: "cart_formal_pdf_quote",
@@ -864,8 +886,26 @@ export const CartView: React.FC<CartViewProps> = ({
     );
   }
 
+  const handleProceedToCheckout = () => {
+    const clean = shippingCep.replace(/\D/g, "");
+    if (typeof window !== "undefined") {
+      if (clean.length === 8) {
+        sessionStorage.setItem("totem_shipping_cep", clean);
+      }
+      if (selectedShippingId) {
+        sessionStorage.setItem("totem_shipping_option_id", selectedShippingId);
+      }
+    }
+    trackEvent(ANALYTICS_EVENTS.BEGIN_CHECKOUT, {
+      totalItems,
+      totalPriceCents,
+      shippingCents,
+    });
+    onProceedToCheckout();
+  };
+
   return (
-    <div className="max-w-5xl mx-auto px-4 py-8 space-y-8">
+    <div className="max-w-5xl mx-auto px-4 pt-6 pb-28 lg:py-8 space-y-8">
       {/* Cabeçalho do Carrinho */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-black/10 dark:border-slate-800">
         <div>
@@ -1233,6 +1273,97 @@ export const CartView: React.FC<CartViewProps> = ({
                             ))}
                           </div>
                         )}
+                      </div>
+                    )}
+
+                    {/* UPSELL OPCIONAL DE EQUIPAMENTOS PARA ITENS "SÓ GABINETE" */}
+                    {!kitEq.isKit && upsellOffer && (
+                      <div className="p-3 rounded-2xl bg-gradient-to-r from-blue-50/85 via-indigo-50/50 to-emerald-50/40 dark:from-indigo-950/35 dark:via-slate-900 dark:to-emerald-950/20 border border-[#0071e3]/25 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="text-[11px] font-extrabold text-[#1d1d1f] dark:text-white flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 text-[#0071e3] dark:text-cyan-400 shrink-0" />
+                            <span>Deseja incluir equipamentos prontos neste gabinete?</span>
+                          </span>
+                          <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-[#0071e3]/10 text-[#0071e3] dark:text-cyan-300">
+                            Upsell Opcional
+                          </span>
+                        </div>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const upgradedMonitor = buildUpsellKitMonitor(
+                                upsellOffer.kitOption,
+                                "full",
+                                configuration.monitor
+                              );
+                              const updatedPricing = calculateTotemPrice({
+                                cabinet: configuration.model,
+                                color: configuration.color,
+                                monitor: upgradedMonitor,
+                                printer: null,
+                                barcodeReader: null,
+                                includeAssemblyService: configuration.includeAssemblyService,
+                              });
+                              updateItem(
+                                id,
+                                {
+                                  ...configuration,
+                                  monitor: upgradedMonitor,
+                                  printer: null,
+                                  barcodeReader: null,
+                                  calculatedPriceCents: updatedPricing.pixTotalPriceCents,
+                                },
+                                quantity
+                              );
+                            }}
+                            className="flex-1 min-h-[42px] px-3 py-2 rounded-xl bg-[#0071e3] hover:bg-[#0077ed] text-white text-[11px] font-bold flex items-center justify-between gap-2 transition-all active:scale-[0.98] cursor-pointer shadow-xs"
+                          >
+                            <span className="text-left leading-tight">
+                              + Incluir Kit Completo (PC Touch i7 + Impr. 80mm + Elétrica)
+                            </span>
+                            <span className="font-black shrink-0">
+                              +{formatBRL(upsellOffer.fullKitTotalCents)}
+                            </span>
+                          </button>
+
+                          {upsellOffer.pcItem && upsellOffer.pcOnlyTotalCents > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const upgradedMonitor = buildUpsellKitMonitor(
+                                  upsellOffer.kitOption,
+                                  "pc_only",
+                                  configuration.monitor
+                                );
+                                const updatedPricing = calculateTotemPrice({
+                                  cabinet: configuration.model,
+                                  color: configuration.color,
+                                  monitor: upgradedMonitor,
+                                  printer: configuration.printer,
+                                  barcodeReader: null,
+                                  includeAssemblyService: configuration.includeAssemblyService,
+                                });
+                                updateItem(
+                                  id,
+                                  {
+                                    ...configuration,
+                                    monitor: upgradedMonitor,
+                                    barcodeReader: null,
+                                    calculatedPriceCents: updatedPricing.pixTotalPriceCents,
+                                  },
+                                  quantity
+                                );
+                              }}
+                              className="sm:w-auto min-h-[42px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-slate-800 border border-[#0071e3]/35 text-[#0071e3] dark:text-cyan-300 text-[11px] font-bold flex items-center justify-between gap-2 transition-all active:scale-[0.98] cursor-pointer"
+                            >
+                              <span>+ Só PC Touch Grasep i7</span>
+                              <span className="font-black text-emerald-600 dark:text-emerald-400 shrink-0">
+                                +{formatBRL(upsellOffer.pcOnlyTotalCents)}
+                              </span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
 
@@ -1654,49 +1785,59 @@ export const CartView: React.FC<CartViewProps> = ({
             </div>
 
             <div className="space-y-2.5">
+              {selectedShippingQuote ? (
+                <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 text-[11px] text-emerald-800 dark:text-emerald-300 font-semibold flex items-center justify-between gap-2">
+                  <span>
+                    ✓ Entrega definida: {selectedShippingQuote.name || selectedShippingQuote.carrier}
+                  </span>
+                  <span className="font-black shrink-0">
+                    {shippingCents === 0 ? "Grátis" : formatBRL(shippingCents)}
+                  </span>
+                </div>
+              ) : (
+                <div className="p-2.5 rounded-xl bg-blue-50/70 dark:bg-slate-900/80 border border-blue-200/70 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-300 font-medium">
+                  Frete e retirada grátis em SP podem ser definidos pelo CEP acima ou na próxima etapa (Checkout).
+                </div>
+              )}
+
               <Button
                 variant="primary"
                 size="lg"
-                onClick={() => {
-                  const clean = shippingCep.replace(/\D/g, "");
-                  if (typeof window !== "undefined" && clean.length === 8) {
-                    sessionStorage.setItem("totem_shipping_cep", clean);
-                    if (selectedShippingId) {
-                      sessionStorage.setItem("totem_shipping_option_id", selectedShippingId);
-                    }
-                  }
-                  trackEvent(ANALYTICS_EVENTS.BEGIN_CHECKOUT, {
-                    totalItems,
-                    totalPriceCents,
-                    shippingCents,
-                  });
-                  onProceedToCheckout();
-                }}
-                className="w-full font-bold shadow-blue-500/25 shadow-lg bg-[#0071e3] hover:bg-[#0077ed]"
+                onClick={handleProceedToCheckout}
+                className="w-full min-h-[50px] font-extrabold shadow-blue-500/25 shadow-lg text-sm bg-[#0071e3] hover:bg-[#0077ed] active:scale-[0.99] transition-transform"
               >
                 Avançar para o Checkout <ArrowRight className="w-4 h-4 ml-2" />
               </Button>
+              <p className="text-[11px] text-center text-slate-500 dark:text-slate-400 font-medium">
+                Pagamento seguro via <strong>PIX à vista</strong> ou <strong>Cartão até 10x</strong> (Mercado Pago)
+              </p>
 
-              <button
-                type="button"
-                onClick={() =>
-                  setShareModalState({ isOpen: true, items, mode: "cart" })
-                }
-                className="w-full py-2.5 px-3.5 rounded-xl bg-blue-500/10 hover:bg-blue-500/15 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 border border-[#0071e3]/35 text-[#0071e3] dark:text-cyan-300 text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm"
-              >
-                <Share2 className="w-4 h-4 shrink-0" />
-                <span>Compartilhar Link Desta Montagem</span>
-              </button>
+              <div className="pt-2 border-t border-black/10 dark:border-slate-800 space-y-2">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 text-center">
+                  Precisa aprovar internamente antes?
+                </span>
 
-              {/* BOTÃO DE CAPTURA B2B: RECEBER ORÇAMENTO FORMAL EM PDF NO WHATSAPP */}
-              <button
-                type="button"
-                onClick={() => setShowQuoteForm((prev) => !prev)}
-                className="w-full py-2.5 px-3.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/50 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm"
-              >
-                <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>Receber Orçamento Formal em PDF no WhatsApp</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setShareModalState({ isOpen: true, items, mode: "cart" })
+                  }
+                  className="w-full py-2 px-3 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900/70 dark:hover:bg-slate-800 border border-black/10 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-[#0071e3] dark:text-cyan-300 shrink-0" />
+                  <span>Compartilhar Link Desta Montagem</span>
+                </button>
+
+                {/* BOTÃO DE CAPTURA B2B: RECEBER ORÇAMENTO FORMAL EM PDF NO WHATSAPP */}
+                <button
+                  type="button"
+                  onClick={() => setShowQuoteForm((prev) => !prev)}
+                  className="w-full py-2 px-3 rounded-xl bg-white hover:bg-emerald-50/60 dark:bg-slate-900/70 dark:hover:bg-emerald-950/30 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>Receber Orçamento Formal em PDF (WhatsApp)</span>
+                </button>
+              </div>
 
               {showQuoteForm && (
                 <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/90 border border-emerald-500/40 space-y-2.5 text-xs animate-in fade-in duration-200">
@@ -1805,6 +1946,38 @@ export const CartView: React.FC<CartViewProps> = ({
               )}
             </div>
           </Card>
+        </div>
+      </div>
+
+      {/* Barra Fixa Mobile para Ir Direto ao Checkout sem Rolar Todo o Carrinho */}
+      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-950/95 border-t border-black/10 dark:border-slate-800/90 backdrop-blur-2xl px-3.5 py-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] shadow-[0_-8px_30px_rgba(0,0,0,0.08)] dark:shadow-[0_-10px_30px_rgba(0,0,0,0.6)]">
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                {selectedShippingQuote ? "Total c/ frete" : "Total no PIX"}
+              </span>
+              <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-400 uppercase">
+                PIX
+              </span>
+            </div>
+            <div className="text-lg font-black text-emerald-600 dark:text-emerald-400 leading-tight whitespace-nowrap">
+              {formatBRL(finalPixTotal + shippingCents)}
+            </div>
+            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+              Cartão 1x {formatBRL(cartCardBreakdown.safeCardChargeCents)} · 10x ~{formatBRL(cartCardBreakdown.buyer10xInstallmentCents)}
+            </div>
+          </div>
+
+          <Button
+            variant="primary"
+            size="md"
+            onClick={handleProceedToCheckout}
+            className="min-h-[44px] px-4 font-extrabold text-xs sm:text-sm bg-[#0071e3] hover:bg-[#0077ed] shadow-lg shadow-blue-500/25 shrink-0 whitespace-nowrap"
+          >
+            <span>Finalizar Compra</span>
+            <ArrowRight className="w-4 h-4 ml-1.5 shrink-0" />
+          </Button>
         </div>
       </div>
 

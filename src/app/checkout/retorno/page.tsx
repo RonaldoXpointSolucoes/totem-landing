@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useCart } from "@/modules/cart/CartContext";
 import { formatBRL, estimateMercadoPago10xFromCardCharge } from "@/modules/pricing/pricingEngine";
-import { trackEvent, ANALYTICS_EVENTS } from "@/lib/analytics/tracker";
+import { markAndTrackConfirmedPurchase } from "@/lib/analytics/purchaseRecovery";
 import {
   CheckCircle2,
   AlertTriangle,
@@ -107,24 +107,21 @@ function PaymentReturnContent() {
 
         if (data.isPaid) {
           clearCart();
-          if (!sessionStorage.getItem(`purchase_confirmed_${orderId}`)) {
-            trackEvent(ANALYTICS_EVENTS.PURCHASE, {
+          markAndTrackConfirmedPurchase(
+            {
               orderId,
               orderNumber: data.orderNumber,
               totalCents: data.totalCents,
-              totalPriceCents: data.totalCents,
               shippingCents: data.shippingCents,
               paymentMethod: data.method,
-              customerName: data.customerName,
-              customerEmail: data.customerEmail,
-              customerWhatsapp: data.customerWhatsapp,
-              customerDocument: data.customerDocument,
-              address: data.customerAddress,
+              name: data.customerName,
+              email: data.customerEmail,
+              whatsapp: data.customerWhatsapp,
               cep: data.customerAddress?.cep,
-              city: data.customerAddress?.city,
-              state: data.customerAddress?.state,
               street: data.customerAddress?.street,
               number: data.customerAddress?.number,
+              city: data.customerAddress?.city,
+              state: data.customerAddress?.state,
               items: Array.isArray(data.items)
                 ? data.items.map((it: any) => ({
                     item_id: it.id,
@@ -137,10 +134,9 @@ function PaymentReturnContent() {
                     ),
                   }))
                 : undefined,
-              source: "mercadopago_verified",
-            });
-            sessionStorage.setItem(`purchase_confirmed_${orderId}`, "1");
-          }
+            },
+            "mercadopago_verified"
+          );
         }
       } catch {
         setError("Oscilação de conexão ao consultar pagamento. Tentando novamente...");

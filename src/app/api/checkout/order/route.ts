@@ -19,6 +19,7 @@ import { checkoutStatusToken, createMercadoPagoPayment, requirePaymentConfigurat
 import { updateMercadoPagoPayment } from "@/lib/payments/mercadoPagoStore";
 import { calculateShippingQuotes } from "@/modules/shipping";
 import { findOrCreateCustomerFromCheckout } from "@/lib/customers/customerStore";
+import { syncCustomerToAppwrite } from "@/lib/customers/customerAppwrite";
 import { saveLocalOrder } from "@/lib/orders/orderStore";
 import { setCustomerSession } from "@/lib/customers/customerSession";
 import { logEcosystemEvent } from "@/lib/logging/ecosystemLogger";
@@ -28,6 +29,7 @@ import { adsLeadsCartsStore } from "@/lib/analytics/adsLeadsCartsStore";
 interface RequestBody {
   sessionId?: string;
   paymentMethod?: "pix" | "credit_card";
+  selectedInstallments?: number;
   customer: CustomerInfo;
   deliveryAddress: DeliveryAddress;
   shippingOptionId?: string;
@@ -512,6 +514,10 @@ export async function POST(req: Request) {
     const now = new Date();
 
     // 7. Persistência e Congelamento de Snapshot Imutável de Venda no Appwrite
+    const clampedInstallments =
+      paymentMethod === "credit_card"
+        ? Math.max(1, Math.min(10, Math.round(Number(body.selectedInstallments) || 1)))
+        : undefined;
     let appwriteResult: { orderId: string; orderNumber: string } | null = null;
     try {
       appwriteResult = await saveOrderWithSnapshot({
@@ -521,6 +527,7 @@ export async function POST(req: Request) {
           ...deliveryAddress,
           basePixTotalCents,
           safeCardTotalCents,
+          ...(clampedInstallments ? { selectedInstallments: clampedInstallments } : {}),
         } as any,
         shippingMethod: selectedShippingInfo,
         couponCode: appliedCouponCode,
@@ -574,6 +581,7 @@ export async function POST(req: Request) {
       customer,
       deliveryAddress,
       method: paymentMethod,
+      defaultInstallments: clampedInstallments,
     });
     await updateMercadoPagoPayment(appwriteResult!.orderId, {
       pix_code: payment.pixCode,
@@ -596,7 +604,11 @@ export async function POST(req: Request) {
       shippingMethod: selectedShippingInfo,
       totalCents,
       status: "awaiting_payment",
-      payment: { ...payment, statusToken: checkoutStatusToken(appwriteResult!.orderId) },
+      payment: {
+        ...payment,
+        statusToken: checkoutStatusToken(appwriteResult!.orderId),
+        ...(clampedInstallments ? { selectedInstallments: clampedInstallments } : {}),
+      },
       manufacturingSheets,
     };
 
@@ -631,6 +643,7 @@ export async function POST(req: Request) {
         .catch(() => {});
       const customerAccount = findOrCreateCustomerFromCheckout(customer, deliveryAddress, totalCents);
       await setCustomerSession(customerAccount);
+      syncCustomerToAppwrite(customerAccount).catch(() => {});
 
       logEcosystemEvent({
         category: "orders",

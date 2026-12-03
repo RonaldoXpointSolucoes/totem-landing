@@ -17,6 +17,26 @@ async function verifyAuth(): Promise<boolean> {
   return token === SESSION_SECRET;
 }
 
+function notifyChatBootCatalogSync(trigger: string) {
+  const baseUrl = String(process.env.CHATBOOT_API_URL || "").trim().replace(/\/$/, "");
+  const tenantId = String(
+    process.env.CHATBOOT_XPOINT_TENANT_ID || "8b1e427b-2321-4ea7-9d7e-90f7d5cbad21"
+  ).trim();
+  if (!baseUrl) return;
+
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const secret = String(process.env.CHATBOOT_INTEGRATION_SECRET || "").trim();
+  if (secret) headers["x-integration-secret"] = secret;
+
+  fetch(`${baseUrl}/api/v1/knowledge/sync-totem-pro`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ tenantId, trigger }),
+  }).catch((err) => {
+    console.warn("[Totem Catalog Sync] Aviso ao notificar ChatBoot RAG:", err?.message || err);
+  });
+}
+
 export async function GET() {
   const isAuth = await verifyAuth();
   if (!isAuth) {
@@ -210,6 +230,7 @@ export async function PATCH(req: Request) {
 
     const cleanUpdates = sanitizeAttributes(collectionType, updates);
     const updatedDoc = await updateCatalogItemAdmin(targetCollection, documentId, cleanUpdates);
+    notifyChatBootCatalogSync(`admin_patch_${collectionType}`);
 
     return NextResponse.json({
       ok: true,
@@ -249,6 +270,7 @@ export async function POST(req: Request) {
 
     const cleanData = sanitizeAttributes(collectionType, data);
     const newDoc = await createCatalogItemAdmin(targetCollection, cleanData);
+    notifyChatBootCatalogSync(`admin_create_${collectionType}`);
 
     return NextResponse.json({
       ok: true,
@@ -286,6 +308,7 @@ export async function DELETE(req: Request) {
     }
 
     await deleteCatalogItemAdmin(targetCollection, documentId);
+    notifyChatBootCatalogSync(`admin_delete_${collectionType}`);
 
     return NextResponse.json({
       ok: true,

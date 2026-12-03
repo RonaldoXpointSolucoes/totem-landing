@@ -17,6 +17,11 @@ export async function POST(req: Request) {
         ? "pix"
         : undefined;
 
+    const selectedInstallments =
+      typeof body?.selectedInstallments === "number"
+        ? body.selectedInstallments
+        : Number(body?.selectedInstallments) || undefined;
+
     if (!orderId || !token) {
       return NextResponse.json(
         { ok: false, error: "Identificação do pedido obrigatória." },
@@ -34,6 +39,7 @@ export async function POST(req: Request) {
     const regenerated = await regenerateOrderPayment({
       orderId,
       targetMethod,
+      selectedInstallments,
       actor: "Cliente (Checkout)",
     });
 

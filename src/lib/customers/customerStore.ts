@@ -243,10 +243,10 @@ export function findOrCreateCustomerFromCheckout(
 /**
  * Cria ou autentica cliente via WhatsApp.
  */
-export function loginOrCreateWithWhatsapp(
+export function loginOrCreateWithWhatsappResult(
   rawPhone: string,
   name?: string
-): CustomerAccount {
+): { customer: CustomerAccount; isNewAccount: boolean } {
   const cleanPhone = normalizePhone(rawPhone);
   if (!cleanPhone || cleanPhone.length < 10) {
     throw new Error("Número de WhatsApp inválido. Digite DDD + número (ex: 11988887777).");
@@ -262,7 +262,7 @@ export function loginOrCreateWithWhatsapp(
     if (name && (!existing.name || existing.name === "Cliente WhatsApp")) {
       existing.name = name.trim();
     }
-    return saveCustomer(existing);
+    return { customer: saveCustomer(existing), isNewAccount: false };
   }
 
   const newAccount: CustomerAccount = {
@@ -280,17 +280,24 @@ export function loginOrCreateWithWhatsapp(
     totalSpentCents: 0,
   };
 
-  return saveCustomer(newAccount);
+  return { customer: saveCustomer(newAccount), isNewAccount: true };
+}
+
+export function loginOrCreateWithWhatsapp(
+  rawPhone: string,
+  name?: string
+): CustomerAccount {
+  return loginOrCreateWithWhatsappResult(rawPhone, name).customer;
 }
 
 /**
- * Cria ou autentica cliente via Conta Google.
+ * Cria ou autentica cliente via Conta Google (com indicador de conta nova).
  */
-export function loginOrCreateWithGoogle(
+export function loginOrCreateWithGoogleResult(
   email: string,
   name: string,
   avatarUrl?: string
-): CustomerAccount {
+): { customer: CustomerAccount; isNewAccount: boolean } {
   const cleanEmail = email.trim().toLowerCase();
   if (!cleanEmail || !cleanEmail.includes("@")) {
     throw new Error("E-mail Google inválido.");
@@ -304,10 +311,10 @@ export function loginOrCreateWithGoogle(
   if (existing) {
     existing.lastLoginAt = now;
     if (avatarUrl) existing.avatarUrl = avatarUrl;
-    if (name && (!existing.name || existing.name === cleanEmail.split("@")[0])) {
+    if (name && (!existing.name || existing.name === cleanEmail.split("@")[0] || existing.name === "Cliente Google")) {
       existing.name = name.trim();
     }
-    return saveCustomer(existing);
+    return { customer: saveCustomer(existing), isNewAccount: false };
   }
 
   const newAccount: CustomerAccount = {
@@ -326,7 +333,15 @@ export function loginOrCreateWithGoogle(
     totalSpentCents: 0,
   };
 
-  return saveCustomer(newAccount);
+  return { customer: saveCustomer(newAccount), isNewAccount: true };
+}
+
+export function loginOrCreateWithGoogle(
+  email: string,
+  name: string,
+  avatarUrl?: string
+): CustomerAccount {
+  return loginOrCreateWithGoogleResult(email, name, avatarUrl).customer;
 }
 
 /**

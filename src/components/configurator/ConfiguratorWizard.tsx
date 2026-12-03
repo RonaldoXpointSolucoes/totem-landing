@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import {
   CABINET_MODELS,
   COLOR_OPTIONS,
@@ -29,6 +30,8 @@ import {
   mergeServerCatalogKitItems,
   doesKitIncludeMonitor,
   doesKitIncludePrinter,
+  buildUpsellKitMonitor,
+  EquipmentUpsellPreset,
 } from "@/modules/catalog/kitDefaults";
 import { TotemConfiguration } from "@/types/order";
 import { useCart } from "@/modules/cart/CartContext";
@@ -72,6 +75,7 @@ interface ConfiguratorWizardProps {
   initialModelId?: string;
   initialStep?: number;
   onOpenCart?: () => void;
+  onGoToCheckout?: () => void;
   onBackToHome?: () => void;
 }
 
@@ -112,8 +116,10 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
   initialModelId,
   initialStep,
   onOpenCart,
+  onGoToCheckout,
   onBackToHome,
 }) => {
+  const router = useRouter();
   const { items: cartItems, appliedCoupon, addItem, updateItem, editingItem, setEditingItem } = useCart();
 
   // Snapshot inicial da query string antes que qualquer sincronização de URL rode
@@ -331,9 +337,9 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
     if (editingItem) return !!editingItem.configuration.barcodeReader;
     if (typeof window !== "undefined") {
       const rdrParam = new URLSearchParams(window.location.search).get("leitor");
-      if (rdrParam === "none") return false;
+      if (rdrParam && rdrParam !== "none") return true;
     }
-    return true;
+    return false;
   });
 
   const [selectedReader, setSelectedReader] = useState<BarcodeReaderOption | null>(() => {
@@ -350,11 +356,10 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
 
   const [readerConfigured, setReaderConfigured] = useState<boolean>(() => {
     if (editingItem) return true;
-    if (typeof window !== "undefined") {
-      return Boolean(new URLSearchParams(window.location.search).get("leitor"));
-    }
-    return false;
+    return true;
   });
+
+  const lastCutoutMonitorRef = React.useRef<MonitorOption | null>(null);
 
   const [customizationNotes, setCustomizationNotes] = useState<string>(() => {
     if (editingItem) return editingItem.configuration.customizationNotes || "";
@@ -739,12 +744,12 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
     (step === 5 && !isKitSelected && useReader && !selectedReader);
 
   // Troca imediata para Rota A ("Quero APENAS o Gabinete") -> pula direto para escolha de Monitor
-  const handleChooseCabinetMode = () => {
+  const handleChooseCabinetMode = (stayOnCurrentStep = false) => {
     userSwitchedModeBeforeCatalogRef.current = true;
     setPurchaseMode("cabinet");
     setIncludeAssemblyService(false);
     if (isItemKit(selectedMonitor)) {
-      const cutout = selectedMonitor?.cutoutMonitor;
+      const cutout = selectedMonitor?.cutoutMonitor || lastCutoutMonitorRef.current;
       let recoveredMonitor: MonitorOption | null = null;
       if (cutout && !isItemKit(cutout)) {
         if (cutout.isCustom) {
@@ -756,19 +761,28 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
       }
       setSelectedMonitor(recoveredMonitor);
     }
-    setStep(3);
-    setStep3View("cabinet-monitor");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (!selectedReader) {
+      setUseReader(false);
+      setReaderConfigured(true);
+    }
+    if (!stayOnCurrentStep) {
+      setStep(3);
+      setStep3View("cabinet-monitor");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   };
 
   // Troca imediata para Rota B ("Quero Gabinete + Kit de Montagem") -> abre personalização do Kit + Montagem
   const handleChooseKitMode = () => {
     userSwitchedModeBeforeCatalogRef.current = true;
+    if (selectedMonitor && !isItemKit(selectedMonitor)) {
+      lastCutoutMonitorRef.current = selectedMonitor;
+    }
     setPurchaseMode("kit");
     // Limpa eventual leitor selecionado na rota "Apenas Gabinete" para não vazar cobrança oculta no Kit
     setSelectedReader(null);
     setUseReader(false);
-    setReaderConfigured(false);
+    setReaderConfigured(true);
     if (!isItemKit(selectedMonitor) && defaultKitMonitor) {
       const effectiveItems = getEffectiveKitItems(defaultKitMonitor);
       const totalCents = calculateKitTotalCents(effectiveItems);
@@ -792,6 +806,32 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
     setStep(3);
     setStep3View("kit-config");
     window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  // Aplica Upsell de Equipamentos no final da rota "Apenas Gabinete" mantendo recortes CNC
+  const handleApplyEquipmentUpsell = (kitOption: MonitorOption, preset: EquipmentUpsellPreset) => {
+    userSwitchedModeBeforeCatalogRef.current = true;
+    if (selectedMonitor && !isItemKit(selectedMonitor)) {
+      lastCutoutMonitorRef.current = selectedMonitor;
+    }
+    const baseCutoutMonitor =
+      selectedMonitor && !isItemKit(selectedMonitor)
+        ? selectedMonitor
+        : lastCutoutMonitorRef.current;
+
+    const upsellKit = buildUpsellKitMonitor(kitOption, preset, baseCutoutMonitor);
+    setPurchaseMode("kit");
+    setSelectedMonitor(upsellKit);
+    setSelectedReader(null);
+    setUseReader(false);
+    setReaderConfigured(true);
+    if (doesKitIncludePrinter(upsellKit.kitItems || [])) {
+      setSelectedPrinter(null);
+    }
+    trackEvent(ANALYTICS_EVENTS.SELECT_MONITOR, {
+      monitorId: upsellKit.id,
+      monitorName: `${upsellKit.displayName} (Upsell ${preset})`,
+    });
   };
 
   // Troca entre versões de Kit no catálogo (ex: Kit Grasep 21,5" Touch i7 vs Kit Aytek)
@@ -1135,9 +1175,9 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
     setSelectedColor(COLOR_OPTIONS[0]);
     setSelectedMonitor(null);
     setSelectedPrinter(null);
-    setUseReader(true);
+    setUseReader(false);
     setSelectedReader(null);
-    setReaderConfigured(false);
+    setReaderConfigured(true);
     setCustomizationNotes("");
     setIncludeAssemblyService(false);
     setPurchaseMode(null);
@@ -1673,11 +1713,50 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
           {/* Coluna Direita: Área do Passo Ativo (Espaço Integral em Mobile, Tablet, Notebook e Desktop) */}
           <div className="lg:col-span-8 flex flex-col justify-start pb-8">
             {step === 1 && (
-              <StepModel
-                models={catalog.models}
-                selectedModel={selectedModel}
-                onSelectModel={handleSelectModel}
-              />
+              <>
+                {/* Banner Compacto Mobile: Prova Social, Economia -50% e Acesso Imediato às Fotos Reais */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileViewerOpen(true);
+                    trackEvent(ANALYTICS_EVENTS.VIEW_3D_MODEL, {
+                      modelId: selectedModel.id,
+                      modelName: selectedModel.name,
+                      source: "mobile_step1_banner",
+                    });
+                  }}
+                  className="lg:hidden mb-3 w-full px-3 py-2 rounded-2xl bg-gradient-to-r from-emerald-500/12 via-blue-50/80 to-indigo-50/80 dark:from-emerald-950/50 dark:via-slate-900 dark:to-indigo-950/40 border border-emerald-500/25 dark:border-indigo-800/70 flex items-center justify-between gap-2.5 text-left active:scale-[0.99] transition-transform cursor-pointer shadow-xs"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-white dark:bg-slate-950 border border-black/10 dark:border-slate-800 p-1 flex items-center justify-center shrink-0">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={selectedModel.mainImage || "/models/cabinet-wall.svg"}
+                        alt={selectedModel.name}
+                        className="h-full w-auto object-contain"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                        ✓ Direto da Fábrica • Economize +50%
+                      </span>
+                      <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate">
+                        Furação CNC grátis para suas peças · Envio Brasil
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-white/95 dark:bg-slate-900 border border-[#0071e3]/30 text-[#0071e3] dark:text-cyan-300 text-[10px] font-extrabold shrink-0 whitespace-nowrap flex items-center gap-1">
+                    <ImageIcon className="w-3 h-3" />
+                    Fotos
+                  </span>
+                </button>
+
+                <StepModel
+                  models={catalog.models}
+                  selectedModel={selectedModel}
+                  onSelectModel={handleSelectModel}
+                />
+              </>
             )}
 
             {step === 2 && (
@@ -1732,7 +1811,7 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                     : previewKitPausedMonitor?.pausedReason ||
                       "Configuração atual do Kit sem PC/Monitor incluso (furação CNC para sua tela grátis)."
                 }
-                onSelectCabinet={handleChooseCabinetMode}
+                onSelectCabinet={() => handleChooseCabinetMode(false)}
                 onSelectKit={handleChooseKitMode}
               />
             )}
@@ -1769,7 +1848,7 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                 includeAssemblyService={includeAssemblyService}
                 onToggleAssemblyService={setIncludeAssemblyService}
                 onUpdateKitItems={handleUpdateKitItems}
-                onSwitchToCabinet={handleChooseCabinetMode}
+                onSwitchToCabinet={() => handleChooseCabinetMode(false)}
                 selectedCutoutMonitorName={selectedCutoutMonitor?.displayName || null}
                 selectedCutoutPrinterName={selectedPrinter?.displayName || null}
                 onJumpToCutoutMonitor={() => {
@@ -1849,7 +1928,9 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                   setStep3View("kit-cutout-monitor");
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
-                onRemoveKit={handleChooseCabinetMode}
+                availableKits={availableKits}
+                onApplyEquipmentUpsell={handleApplyEquipmentUpsell}
+                onRemoveKit={() => handleChooseCabinetMode(true)}
                 onAddToCart={handleAddToCart}
               />
             )}
@@ -2022,39 +2103,68 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
             Você pode montar outro gabinete com configuração diferente ou ir para o carrinho para duplicar em lote e finalizar via Pix.
           </p>
         </div>
-        <div className="mt-5 flex flex-col sm:flex-row justify-end gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleResetForNewTotem}
-          >
-            <RotateCcw className="w-3.5 h-3.5 mr-1" />
-            Configurar Outro Gabinete
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              setIsCartSuccessModalOpen(false);
-              setIsShareAfterBuildOpen(true);
-            }}
-            className="text-[#0071e3] dark:text-cyan-300 border border-[#0071e3]/30"
-          >
-            <Share2 className="w-3.5 h-3.5 mr-1.5" />
-            Compartilhar Montagem
-          </Button>
+        <div className="mt-5 flex flex-col gap-2">
           <Button
             variant="primary"
-            size="sm"
+            size="lg"
             onClick={() => {
               setIsCartSuccessModalOpen(false);
-              if (onOpenCart) onOpenCart();
+              trackEvent(ANALYTICS_EVENTS.BEGIN_CHECKOUT, {
+                totalItems: cartItems.length || 1,
+                totalPriceCents: pricing.pixTotalPriceCents,
+                source: "configurator_success_modal",
+              });
+              if (onGoToCheckout) {
+                onGoToCheckout();
+              } else {
+                router.push("/checkout");
+              }
             }}
+            className="w-full font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/25 border-transparent"
           >
-            <ShoppingCart className="w-3.5 h-3.5 mr-1.5" />
-            Ir para o Carrinho
+            <CheckCircle2 className="w-4 h-4 mr-1.5" />
+            Finalizar Compra Agora (PIX ou Cartão)
+            <ArrowRight className="w-4 h-4 ml-1.5" />
           </Button>
+
+          <div className="flex flex-col sm:flex-row justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleResetForNewTotem}
+            >
+              <RotateCcw className="w-3.5 h-3.5 mr-1" />
+              Configurar Outro Gabinete
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setIsCartSuccessModalOpen(false);
+                setIsShareAfterBuildOpen(true);
+              }}
+              className="text-[#0071e3] dark:text-cyan-300 border border-[#0071e3]/30"
+            >
+              <Share2 className="w-3.5 h-3.5 mr-1.5" />
+              Compartilhar Montagem
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setIsCartSuccessModalOpen(false);
+                if (onOpenCart) {
+                  onOpenCart();
+                } else {
+                  router.push("/carrinho");
+                }
+              }}
+            >
+              <ShoppingCart className="w-3.5 h-3.5 mr-1.5" />
+              Ver Carrinho / Frete
+            </Button>
+          </div>
         </div>
       </Modal>
 

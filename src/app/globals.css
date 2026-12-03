@@ -165,8 +165,12 @@ body {
 .admin-light .bg-slate-950,
 .admin-light .bg-slate-950\/90,
 .admin-light .bg-slate-950\/80,
+.admin-light .bg-slate-950\/70,
 .admin-light .bg-slate-950\/60,
-.admin-light .bg-slate-950\/40 {
+.admin-light .bg-slate-950\/50,
+.admin-light .bg-slate-950\/40,
+.admin-light .bg-slate-950\/30,
+.admin-light [class*="bg-slate-950/"]:not(.admin-pwa-header):not(.fixed) {
   background-color: #f1f5f9 !important;
   color: #0f172a !important;
 }
@@ -180,7 +184,7 @@ body {
 .admin-light .bg-slate-900\/60,
 .admin-light .bg-slate-900\/50,
 .admin-light .bg-slate-900\/40,
-.admin-light [class*="bg-slate-900"] {
+.admin-light [class*="bg-slate-900"]:not(.admin-pwa-header) {
   background-color: #ffffff !important;
   color: #0f172a !important;
 }
@@ -190,7 +194,8 @@ body {
 .admin-light .bg-slate-800\/80,
 .admin-light .bg-slate-800\/60,
 .admin-light .bg-slate-800\/50,
-.admin-light .bg-slate-800\/40 {
+.admin-light .bg-slate-800\/40,
+.admin-light [class*="bg-slate-800/"]:not(button):not([role="button"]) {
   background-color: #f1f5f9 !important;
   color: #1e293b !important;
 }
@@ -198,6 +203,7 @@ body {
 /* Hover states */
 .admin-light .hover\:bg-slate-800:hover,
 .admin-light .hover\:bg-slate-800\/60:hover,
+.admin-light .hover\:bg-slate-800\/50:hover,
 .admin-light .hover\:bg-slate-700:hover {
   background-color: #e2e8f0 !important;
 }
@@ -213,8 +219,10 @@ body {
 .admin-light .border-slate-800\/50,
 .admin-light .border-slate-800\/40,
 .admin-light .border-slate-700,
+.admin-light .border-slate-700\/80,
 .admin-light .border-slate-700\/60,
-.admin-light .border-slate-700\/40 {
+.admin-light .border-slate-700\/40,
+.admin-light [class*="border-slate-800"] {
   border-color: #e2e8f0 !important;
 }
 
@@ -240,11 +248,11 @@ body {
 }
 
 .admin-light .text-slate-400 {
-  color: #64748b !important;
+  color: #475569 !important;
 }
 
 .admin-light .text-slate-500 {
-  color: #94a3b8 !important;
+  color: #64748b !important;
 }
 
 /* Elementos ativos e botões que DEVEM manter o texto branco */
@@ -269,6 +277,23 @@ body {
 .admin-light a[class*="bg-gradient-to-tr"] span,
 .admin-light a[class*="bg-gradient-to-r"] span {
   color: #ffffff !important;
+}
+
+/* Badges internos em abas e botões ativos devem manter contraste translúcido sobre índigo */
+.admin-light button.bg-indigo-600 span.admin-tab-pill {
+  background-color: rgba(255, 255, 255, 0.22) !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.3) !important;
+}
+.admin-light button:not(.bg-indigo-600) span.admin-tab-pill {
+  background-color: #e2e8f0 !important;
+  color: #334155 !important;
+  border-color: #cbd5e1 !important;
+}
+.admin-light button:not(.bg-indigo-600) span.admin-tab-pill-active-kit {
+  background-color: #ecfdf5 !important;
+  color: #047857 !important;
+  border-color: #a7f3d0 !important;
 }
 
 /* Formulários: Inputs, Textareas e Selects */
@@ -546,9 +571,16 @@ body {
 
 /* Caixas de Alerta e Detalhes Especiais (Ex: Medidas CNC) */
 .admin-light div.bg-black\/50,
-.admin-light div[class*="bg-black/50"] {
+.admin-light div[class*="bg-black/50"],
+.admin-light div[class*="bg-black/60"],
+.admin-light div[class*="bg-black/70"] {
   background-color: #fffbeb !important;
   border-color: #fde68a !important;
+  color: #78350f !important;
+}
+.admin-light div[class*="bg-black/50"] p,
+.admin-light div[class*="bg-black/60"] p,
+.admin-light div[class*="bg-black/70"] p {
   color: #78350f !important;
 }
 

@@ -156,15 +156,15 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
 
   return (
     <div
-      className={`relative rounded-2xl border shadow-xl backdrop-blur-md transition-all overflow-hidden group ${
+      className={`relative rounded-2xl border shadow-sm transition-all overflow-hidden group ${
         isPaused
           ? "bg-amber-950/15 border-amber-500/45 hover:border-amber-400/70"
-          : "bg-slate-900/80 border-slate-800 hover:border-slate-700/90"
+          : "bg-slate-900 border-slate-800 hover:border-indigo-500/40"
       }`}
     >
       {/* Barra de Acentos Superior Sutil */}
       <div
-        className={`h-0.5 w-full bg-gradient-to-r ${
+        className={`h-1 w-full bg-gradient-to-r ${
           isPaused
             ? "from-amber-500 via-rose-500 to-transparent"
             : subItem.category === "monitor"
@@ -175,18 +175,18 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
             ? "from-amber-500 via-orange-500 to-transparent"
             : subItem.category === "pc"
             ? "from-purple-500 via-pink-500 to-transparent"
-            : "from-indigo-500 via-slate-600 to-transparent"
+            : "from-indigo-500 via-cyan-500 to-transparent"
         }`}
       />
 
-      {/* Header do Card com Controles de Posição, Categoria e Ações */}
-      <div className="p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3 bg-slate-950/50 border-b border-slate-800/80">
-        <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+      {/* Header do Card Coeso (Light & Dark Mode) */}
+      <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-950 border-b border-slate-800">
+        <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap min-w-0">
           {/* Botão de Expandir / Recolher */}
           <button
             type="button"
             onClick={() => setIsExpanded(!isExpanded)}
-            className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-all"
+            className="w-8 h-8 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-white flex items-center justify-center transition-all shrink-0 cursor-pointer"
             title={isExpanded ? "Recolher detalhes" : "Expandir detalhes"}
           >
             <ChevronRight
@@ -197,7 +197,7 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
           </button>
 
           {/* Ordem Numérica com Botões de Reordenação */}
-          <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl overflow-hidden p-0.5 shadow-inner">
+          <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl overflow-hidden p-0.5 shrink-0">
             <span className="px-2 py-0.5 text-xs font-mono font-black text-slate-300">
               #{index + 1}
             </span>
@@ -206,7 +206,7 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
                 type="button"
                 disabled={index === 0}
                 onClick={() => onMoveUp(index)}
-                className="px-1 py-0.5 hover:bg-slate-800 text-slate-400 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent transition-all"
+                className="px-1 py-0.5 hover:bg-slate-800 text-slate-400 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent transition-all cursor-pointer"
                 title="Mover para cima"
               >
                 <ChevronUp className="w-3 h-3" />
@@ -215,7 +215,7 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
                 type="button"
                 disabled={index >= totalCount - 1}
                 onClick={() => onMoveDown(index)}
-                className="px-1 py-0.5 hover:bg-slate-800 text-slate-400 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent transition-all"
+                className="px-1 py-0.5 hover:bg-slate-800 text-slate-400 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent transition-all cursor-pointer"
                 title="Mover para baixo"
               >
                 <ChevronDown className="w-3 h-3" />
@@ -225,7 +225,7 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
 
           {/* Badge da Categoria */}
           <span
-            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 shadow-sm ${catMeta.badgeColor}`}
+            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 whitespace-nowrap shrink-0 ${catMeta.badgeColor}`}
           >
             <CatIcon className="w-3.5 h-3.5 shrink-0" />
             <span>{catMeta.label}</span>
@@ -233,26 +233,26 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
 
           {/* Título Resumido quando recolhido */}
           {!isExpanded && (
-            <span className={`text-xs font-bold truncate max-w-[200px] sm:max-w-xs ${isPaused ? "text-amber-200 line-through opacity-80" : "text-slate-200"}`}>
+            <span className={`text-xs font-bold truncate max-w-[200px] sm:max-w-xs ${isPaused ? "text-amber-300 line-through opacity-80" : "text-slate-200"}`}>
               {subItem.name || "Componente sem nome"}
             </span>
           )}
 
           {isPaused && (
-            <span className="px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1 shadow-sm">
+            <span className="px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-500/40 flex items-center gap-1 whitespace-nowrap shrink-0">
               <PauseCircle className="w-3 h-3 shrink-0" />
-              <span>PAUSADO • SEM ESTOQUE</span>
+              <span>PAUSADO</span>
             </span>
           )}
         </div>
 
         {/* Lado Direito: Pausar/Reativar, Incluso no Kit Base, Preço e Botões */}
-        <div className="flex items-center gap-2 sm:gap-2.5 ml-auto flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap sm:justify-end shrink-0">
           {/* Botão Pausar / Reativar Item por Estoque */}
           <button
             type="button"
             onClick={handleTogglePause}
-            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer ${
+            className={`min-h-[34px] px-2.5 py-1 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0 ${
               isPaused
                 ? "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/35"
                 : "bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30"
@@ -265,12 +265,12 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
           >
             {isPaused ? (
               <>
-                <PlayCircle className="w-3.5 h-3.5" />
+                <PlayCircle className="w-3.5 h-3.5 shrink-0" />
                 <span>Reativar</span>
               </>
             ) : (
               <>
-                <PauseCircle className="w-3.5 h-3.5" />
+                <PauseCircle className="w-3.5 h-3.5 shrink-0" />
                 <span>Pausar</span>
               </>
             )}
@@ -278,10 +278,10 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
 
           {/* Toggle Incluso no Kit Base */}
           <label
-            className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border text-xs font-semibold transition-all select-none ${
+            className={`min-h-[34px] flex items-center gap-2 px-2.5 py-1 rounded-xl border text-xs font-semibold transition-all select-none whitespace-nowrap shrink-0 ${
               isPaused
-                ? "bg-slate-950/60 border-slate-800 text-slate-500 opacity-60 cursor-not-allowed"
-                : "bg-slate-900/90 border-slate-800 hover:border-slate-700 cursor-pointer text-slate-300"
+                ? "bg-slate-900 border-slate-800 text-slate-500 opacity-60 cursor-not-allowed"
+                : "bg-slate-900 border-slate-800 hover:border-indigo-500/50 cursor-pointer text-slate-300"
             }`}
           >
             <input
@@ -289,7 +289,7 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
               disabled={isPaused}
               checked={!isPaused && Boolean(subItem.selected)}
               onChange={(e) => onUpdate(index, { selected: e.target.checked })}
-              className="w-3.5 h-3.5 rounded text-indigo-600 bg-slate-950 border-slate-700 focus:ring-indigo-500 focus:ring-offset-0 disabled:opacity-50"
+              className="w-3.5 h-3.5 rounded text-indigo-600 bg-slate-950 border-slate-700 focus:ring-indigo-500 focus:ring-offset-0 disabled:opacity-50 shrink-0"
             />
             <span className="hidden sm:inline">
               {isPaused ? "Indisponível" : subItem.selected ? "Incluso na base" : "Opcional no pedido"}
@@ -300,7 +300,7 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
           </label>
 
           {/* Badge de Preço */}
-          <span className="text-xs font-mono font-black text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-xl border border-emerald-500/25 shadow-sm">
+          <span className="min-h-[34px] text-xs font-mono font-black text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-xl border border-emerald-500/25 flex items-center whitespace-nowrap shrink-0">
             {formatBRL(subItem.priceCents || 0)}
           </span>
 
@@ -308,7 +308,7 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
           <button
             type="button"
             onClick={() => onDuplicate(index)}
-            className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700/80 transition-all active:scale-95"
+            className="w-8 h-8 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 flex items-center justify-center transition-all active:scale-95 shrink-0 cursor-pointer"
             title="Duplicar este componente"
           >
             <Copy className="w-3.5 h-3.5" />
@@ -318,7 +318,7 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
           <button
             type="button"
             onClick={() => onRemove(index)}
-            className="p-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 transition-all active:scale-95"
+            className="w-8 h-8 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 flex items-center justify-center transition-all active:scale-95 shrink-0 cursor-pointer"
             title="Remover este componente do kit"
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -351,9 +351,9 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
                 )}
 
                 {/* Badge de Categoria Flutuante */}
-                <div className="absolute top-1.5 left-1.5">
-                  <span className="w-5 h-5 rounded-lg bg-slate-900/90 border border-slate-700/80 flex items-center justify-center shadow">
-                    <CatIcon className="w-2.5 h-2.5 text-indigo-400" />
+                <div className="absolute top-2 left-2">
+                  <span className="w-6 h-6 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center shadow-xs">
+                    <CatIcon className="w-3 h-3 text-indigo-400" />
                   </span>
                 </div>
               </div>
@@ -369,11 +369,11 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
             </div>
 
             {/* Coluna dos Campos de Edição */}
-            <div className="lg:col-span-9 space-y-3.5">
+            <div className="lg:col-span-9 space-y-4">
               {/* Linha 1: Nome do Componente e Categoria */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                <div className="sm:col-span-7">
-                  <label className="block text-[11px] font-black text-slate-300 uppercase tracking-wider mb-1">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+                <div className="sm:col-span-7 min-w-0">
+                  <label className="block text-[11px] font-black text-slate-300 uppercase tracking-wider mb-1.5 min-h-[20px]">
                     Nome do Componente *
                   </label>
                   <input
@@ -386,8 +386,8 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
                   />
                 </div>
 
-                <div className="sm:col-span-5">
-                  <label className="block text-[11px] font-black text-slate-300 uppercase tracking-wider mb-1">
+                <div className="sm:col-span-5 min-w-0">
+                  <label className="block text-[11px] font-black text-slate-300 uppercase tracking-wider mb-1.5 min-h-[20px]">
                     Categoria do Equipamento *
                   </label>
                   <select
@@ -408,19 +408,19 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
               </div>
 
               {/* Linha 2: Valor Individual (R$) e Identificador Técnico (ID) */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                 {/* Valor Individual */}
-                <div className="sm:col-span-6">
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-[11px] font-black text-slate-300 uppercase tracking-wider">
+                <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-2 min-h-[22px] mb-1.5">
+                    <label className="text-[11px] font-black text-slate-300 uppercase tracking-wider whitespace-nowrap">
                       Valor Individual (R$) *
                     </label>
-                    <span className="text-[10px] text-emerald-400 font-mono font-bold">
+                    <span className="text-[11px] text-emerald-400 font-mono font-extrabold whitespace-nowrap shrink-0">
                       {formatBRL(subItem.priceCents || 0)}
                     </span>
                   </div>
-                  <div className="relative">
-                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-indigo-400 select-none">
+                  <div className="flex items-stretch">
+                    <span className="px-3 py-2.5 bg-slate-950 border border-r-0 border-slate-800 rounded-l-xl text-xs font-extrabold text-indigo-400 flex items-center select-none shrink-0">
                       R$
                     </span>
                     <input
@@ -451,25 +451,25 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
                         }
                       }}
                       placeholder="0.00"
-                      className="w-full pl-10 pr-3.5 py-2.5 bg-slate-950 border border-indigo-500/40 rounded-xl text-indigo-300 font-mono font-black text-xs focus:border-indigo-400 focus:ring-1 focus:ring-indigo-400 focus:outline-none transition-all"
+                      className="flex-1 min-w-0 px-3 py-2.5 bg-slate-950 border border-slate-800 rounded-r-xl text-indigo-300 font-mono font-black text-xs focus:border-indigo-400 focus:ring-1 focus:ring-indigo-400 focus:outline-none transition-all"
                     />
                   </div>
                   <span className="text-[10px] text-slate-500 mt-1 block">
-                    Valor adicionado ao total quando o cliente mantiver este componente.
+                    Valor somado ao Kit quando este componente está ativo.
                   </span>
                 </div>
 
                 {/* Identificador Técnico (ID) */}
-                <div className="sm:col-span-6">
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-[11px] font-black text-slate-300 uppercase tracking-wider">
-                      Identificador Técnico (ID) *
+                <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-2 min-h-[22px] mb-1.5">
+                    <label className="text-[11px] font-black text-slate-300 uppercase tracking-wider whitespace-nowrap">
+                      ID Técnico *
                     </label>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
                       <button
                         type="button"
                         onClick={handleAutoGenerateId}
-                        className="text-[10px] text-indigo-400 hover:text-indigo-300 font-bold transition-all"
+                        className="text-[10px] text-indigo-400 hover:text-indigo-300 font-bold transition-all whitespace-nowrap cursor-pointer"
                         title="Gerar ID automático a partir do nome"
                       >
                         Auto-Gerar
@@ -480,11 +480,11 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
                           <button
                             type="button"
                             onClick={handleCopyId}
-                            className="text-[10px] text-slate-400 hover:text-slate-200 transition-all flex items-center gap-0.5"
+                            className="text-[10px] text-slate-400 hover:text-slate-200 transition-all flex items-center gap-0.5 whitespace-nowrap cursor-pointer"
                             title="Copiar ID técnico"
                           >
                             {copiedId ? (
-                              <Check className="w-2.5 h-2.5 text-emerald-400" />
+                              <Check className="w-3 h-3 text-emerald-400" />
                             ) : (
                               <span>Copiar</span>
                             )}
@@ -502,7 +502,7 @@ export const KitSubItemCard = React.memo(function KitSubItemCard({
                     className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono text-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 focus:outline-none transition-all placeholder:text-slate-600"
                   />
                   <span className="text-[10px] text-slate-500 mt-1 block">
-                    Chave única no payload do pedido e na ordem de fabricação CNC.
+                    Chave única no payload do pedido e ordem CNC.
                   </span>
                 </div>
               </div>

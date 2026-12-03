@@ -567,9 +567,10 @@ export async function refreshMercadoPagoOrder(
 export async function regenerateOrderPayment(params: {
   orderId: string;
   targetMethod?: "pix" | "credit_card";
+  selectedInstallments?: number;
   actor?: string;
 }) {
-  const { orderId, targetMethod, actor = "Cliente" } = params;
+  const { orderId, targetMethod, selectedInstallments, actor = "Cliente" } = params;
   const details = await getOrderWithDetails(orderId);
   if (!details || !details.order || !details.payment) {
     throw new Error("Pedido não localizado para regeneração de pagamento.");
@@ -665,6 +666,17 @@ export async function regenerateOrderPayment(params: {
   const effectiveAmountCents = method === "credit_card" ? safeCardTotalCents : basePixTotalCents;
   const effectiveSubtotalCents = Math.max(0, effectiveAmountCents - (Number(order.shipping_cents) || 0));
 
+  const clampedInstallments =
+    method === "credit_card"
+      ? Math.max(
+          1,
+          Math.min(
+            10,
+            Math.round(Number(selectedInstallments ?? parsedAddress.selectedInstallments) || 1)
+          )
+        )
+      : undefined;
+
   const attemptKey = `regen-${Date.now()}`;
   const created = await createMercadoPagoPayment({
     orderId: order.$id,
@@ -673,6 +685,7 @@ export async function regenerateOrderPayment(params: {
     customer,
     deliveryAddress,
     method,
+    defaultInstallments: clampedInstallments,
     attemptKey,
     customDescription: `Pedido ${order.order_number} - Totem X-Point${extrasSummary}`,
   });
@@ -737,6 +750,7 @@ export async function regenerateOrderPayment(params: {
     paymentMethod: method,
     basePixTotalCents,
     safeCardTotalCents,
+    ...(clampedInstallments ? { selectedInstallments: clampedInstallments } : {}),
   });
 
   return {
@@ -750,6 +764,7 @@ export async function regenerateOrderPayment(params: {
       provider: "mercadopago",
       method,
       status: "pending",
+      selectedInstallments: clampedInstallments,
       pixCode: created.pixCode || "",
       qrCodeUrl: created.qrCodeUrl || "",
       checkoutUrl: created.checkoutUrl || "",

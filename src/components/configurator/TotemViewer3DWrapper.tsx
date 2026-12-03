@@ -26,7 +26,7 @@ export const TotemViewer3DWrapper: React.FC<TotemViewer3DWrapperProps> = ({
   selectedMonitor,
   selectedPrinter,
   selectedReader,
-  useReader = true,
+  useReader = false,
   currentStep = 1,
 }) => {
   // Lista de fotos reais do modelo selecionado (filtrando SVGs se houver fotos reais)

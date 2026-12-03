@@ -42,6 +42,7 @@ function MonteSeuTotemContent() {
       initialModelId={modeloParam}
       initialStep={etapaParam}
       onOpenCart={() => router.push("/carrinho")}
+      onGoToCheckout={() => router.push("/checkout")}
       onBackToHome={() => router.push("/")}
     />
   );

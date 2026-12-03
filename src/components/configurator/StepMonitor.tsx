@@ -261,11 +261,6 @@ export const StepMonitor: React.FC<StepMonitorProps> = ({
                         {mon.sizeInches}&quot;
                       </span>
                     )}
-                    {!isCutoutForKitFlow && (mon.priceAdjustmentCents || 0) > 0 && (
-                      <span className="text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 px-1.5 py-0.2 rounded border border-emerald-500/30">
-                        + {formatBRL(mon.priceAdjustmentCents || 0)}
-                      </span>
-                    )}
                   </div>
                   <h3 className="text-xs font-bold text-[#1d1d1f] dark:text-white truncate">
                     {mon.displayName}
@@ -273,8 +268,6 @@ export const StepMonitor: React.FC<StepMonitorProps> = ({
                   <p className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold truncate">
                     {isCutoutForKitFlow
                       ? "Furação CNC p/ seu Monitor (+ R$ 0,00)"
-                      : (mon.priceAdjustmentCents || 0) > 0
-                      ? `Só Gabinete • Ajuste p/ tela (+ ${formatBRL(mon.priceAdjustmentCents || 0)})`
                       : "Só Gabinete • Furação grátis (+ R$ 0,00)"}
                   </p>
                 </div>

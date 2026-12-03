@@ -1100,3 +1100,112 @@ export function buildOrderDeliveryChecklist(params: {
 
   return checklist;
 }
+
+export type EquipmentUpsellPreset = "full" | "pc_only" | "printer_only";
+
+export interface EquipmentUpsellSummary {
+  kitOption: MonitorOption;
+  pcItem: KitSubItem | null;
+  printerItem: KitSubItem | null;
+  electricalItemsCount: number;
+  electricalTotalCents: number;
+  fullKitTotalCents: number;
+  pcOnlyTotalCents: number;
+  printerOnlyTotalCents: number;
+}
+
+/**
+ * Resolve o melhor Kit ativo com PC disponível para oferta de Upsell na revisão/carrinho.
+ */
+export function resolveEquipmentUpsellSummary(
+  monitors: MonitorOption[]
+): EquipmentUpsellSummary | null {
+  const kits = (monitors || []).filter((m) => isItemKit(m) && m.active !== false);
+  if (kits.length === 0) return null;
+
+  const preferredKit =
+    kits.find((k) => {
+      const items = getEffectiveKitItems(k);
+      return items.some((s) => s.category === "monitor" && s.selected && !s.paused);
+    }) || kits[0];
+
+  const effectiveItems = getEffectiveKitItems(preferredKit);
+  const pcItem =
+    effectiveItems.find((s) => s.category === "monitor" && !s.paused) || null;
+  const printerItem =
+    effectiveItems.find((s) => s.category === "printer" && !s.paused) || null;
+  const electricalItems = effectiveItems.filter(
+    (s) => s.category !== "monitor" && s.category !== "printer" && s.category !== "reader" && !s.paused
+  );
+  const electricalTotalCents = electricalItems.reduce(
+    (acc, s) => acc + Math.max(0, s.priceCents || 0),
+    0
+  );
+
+  const fullItems = effectiveItems.map((s) => ({
+    ...s,
+    selected: !s.paused && (s.category === "reader" ? Boolean(s.selected) : true),
+  }));
+
+  return {
+    kitOption: preferredKit,
+    pcItem,
+    printerItem,
+    electricalItemsCount: electricalItems.length,
+    electricalTotalCents,
+    fullKitTotalCents: calculateKitTotalCents(fullItems),
+    pcOnlyTotalCents: pcItem ? Math.max(0, pcItem.priceCents || 0) : 0,
+    printerOnlyTotalCents: printerItem ? Math.max(0, printerItem.priceCents || 0) : 0,
+  };
+}
+
+/**
+ * Constrói um MonitorOption de Kit configurado via Upsell para recálculo 100% seguro no servidor.
+ */
+export function buildUpsellKitMonitor(
+  baseKit: MonitorOption,
+  preset: EquipmentUpsellPreset,
+  cutoutMonitor?: MonitorOption | null
+): MonitorOption {
+  const baseItems = getEffectiveKitItems(baseKit);
+
+  const nextItems: KitSubItem[] = baseItems.map((sub) => {
+    if (sub.paused) {
+      return { ...sub, selected: false };
+    }
+    if (preset === "full") {
+      return {
+        ...sub,
+        selected: sub.category === "reader" ? Boolean(sub.selected) : true,
+      };
+    }
+    if (preset === "pc_only") {
+      return {
+        ...sub,
+        selected: sub.category === "monitor",
+      };
+    }
+    // printer_only
+    return {
+      ...sub,
+      selected: sub.category === "printer",
+    };
+  });
+
+  const includesMon = doesKitIncludeMonitor(nextItems);
+  const totalCents = calculateKitTotalCents(nextItems);
+
+  return {
+    ...baseKit,
+    isKit: true,
+    kitItems: nextItems,
+    priceAdjustmentCents: totalCents,
+    cutoutMonitor: includesMon
+      ? null
+      : cutoutMonitor && !isItemKit(cutoutMonitor)
+      ? { ...cutoutMonitor, isKit: false, priceAdjustmentCents: 0 }
+      : null,
+    notes: JSON.stringify({ isKit: true, kitItems: nextItems }),
+  };
+}
+

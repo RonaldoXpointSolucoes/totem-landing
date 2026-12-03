@@ -719,10 +719,10 @@ export function CatalogManager({
                       </div>
 
                       {/* Especificações de Engenharia CNC */}
-                      <div className="p-3 bg-slate-950/70 rounded-2xl border border-slate-800/80 text-[11px] space-y-2 text-slate-300">
-                        <div className="grid grid-cols-2 gap-2">
+                      <div className="p-3.5 bg-slate-950 rounded-2xl border border-slate-800 text-[11px] space-y-2.5 text-slate-300">
+                        <div className="grid grid-cols-2 gap-2.5">
                           <div>
-                            <span className="text-slate-500 block text-[9px] uppercase font-bold tracking-wider">
+                            <span className="text-slate-400 block text-[9px] uppercase font-bold tracking-wider">
                               Dimensões CNC
                             </span>
                             <span className="font-mono font-bold text-white">
@@ -732,10 +732,10 @@ export function CatalogManager({
                             </span>
                           </div>
                           <div>
-                            <span className="text-slate-500 block text-[9px] uppercase font-bold tracking-wider">
+                            <span className="text-slate-400 block text-[9px] uppercase font-bold tracking-wider">
                               Material Base CNC
                             </span>
-                            <span className="font-bold truncate block text-indigo-300">
+                            <span className="font-bold truncate block text-indigo-400" title={dimensions.material && !dimensions.material.includes("SAE 1020") ? dimensions.material : "MaDeFibra BP 15mm"}>
                               {dimensions.material && !dimensions.material.includes("SAE 1020")
                                 ? dimensions.material
                                 : "MaDeFibra BP 15mm"}
@@ -744,7 +744,7 @@ export function CatalogManager({
                         </div>
 
                         {/* Badges de Compatibilidade & Slots */}
-                        <div className="pt-1.5 border-t border-slate-800/60 flex flex-wrap gap-1.5 text-[10px]">
+                        <div className="pt-2 border-t border-slate-800 flex flex-wrap gap-1.5 text-[10px]">
                           <span className="px-2 py-0.5 rounded-md bg-slate-900 text-cyan-400 font-semibold border border-slate-800">
                             🖥️ Telas {dimensions.supportedScreenSizes || "15.6\" a 23.8\""}
                           </span>
@@ -761,7 +761,7 @@ export function CatalogManager({
                       </div>
 
                       {/* Bloco de Preço Detalhado (PIX vs Cartão 10x) */}
-                      <div className="p-3.5 bg-slate-950 rounded-2xl border border-slate-800/80 space-y-2">
+                      <div className="p-3.5 bg-slate-950 rounded-2xl border border-slate-800 space-y-2">
                         <div className="flex items-center justify-between">
                           <div>
                             <span className="text-[10px] text-emerald-400 uppercase font-bold tracking-wider flex items-center gap-1">
@@ -792,7 +792,7 @@ export function CatalogManager({
                         </div>
 
                         {/* Meta Líquida no Bolso */}
-                        <div className="pt-2 border-t border-white/5 flex items-center justify-between text-[11px]">
+                        <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-[11px]">
                           <span className="text-slate-400">Meta Líquida (No Bolso):</span>
                           <span className="font-extrabold text-cyan-400">
                             {formatBRL(

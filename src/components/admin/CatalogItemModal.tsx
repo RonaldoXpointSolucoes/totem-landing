@@ -654,62 +654,64 @@ export function CatalogItemModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-xl p-3 sm:p-6 overflow-y-auto">
-      <div className="relative w-full max-w-3xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden my-auto animate-in zoom-in-95 duration-200">
-        {/* Cabeçalho do Modal */}
-        <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center shadow-lg shadow-indigo-600/20">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-md p-0 sm:p-5 overflow-hidden">
+      <div className="relative w-full max-w-4xl bg-slate-900 border border-slate-800 rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col max-h-[94vh] sm:max-h-[90vh] overflow-hidden animate-in zoom-in-95 duration-200">
+        {/* Cabeçalho do Modal Fixo */}
+        <div className="shrink-0 px-5 sm:px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-3 bg-slate-900">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center shadow-lg shadow-indigo-600/20 shrink-0">
               <Layers className="w-5 h-5 text-white" />
             </div>
-            <div>
-              <h2 className="text-lg font-black text-white tracking-tight">{getTitle()}</h2>
-              <span className="text-[11px] text-slate-400 font-medium">
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-black text-white tracking-tight truncate">{getTitle()}</h2>
+              <span className="text-[11px] text-slate-400 font-medium block truncate">
                 {isEditing ? `ID: ${initialItem.$id}` : "Preencha os dados técnicos e comerciais"}
               </span>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-all active:scale-95"
+            aria-label="Fechar modal"
+            className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all active:scale-95 shrink-0 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Abas Internas */}
-        <div className="flex items-center gap-2 px-6 pt-3 pb-1 border-b border-slate-800 bg-slate-950/30 overflow-x-auto">
+        {/* Abas Internas Fixas */}
+        <div className="shrink-0 flex items-center gap-2 px-5 sm:px-6 py-3 border-b border-slate-800 bg-slate-950 overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => setActiveTab("general")}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
+            className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 whitespace-nowrap cursor-pointer active:scale-[0.98] ${
               activeTab === "general"
-                ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
+                ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/25"
                 : "text-slate-400 hover:text-white hover:bg-slate-800/50"
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span>Dados Comerciais</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab("media")}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
+            className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 whitespace-nowrap cursor-pointer active:scale-[0.98] ${
               activeTab === "media"
-                ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
+                ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/25"
                 : "text-slate-400 hover:text-white hover:bg-slate-800/50"
             }`}
           >
-            <ImageIcon className="w-3.5 h-3.5" />
+            <ImageIcon className="w-3.5 h-3.5 shrink-0" />
             <span>Fotos & Mídia</span>
             <div className="flex items-center gap-1">
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/40 text-slate-200" title="Fotos">
-                📷 {galleryImages.length}
+              <span className="admin-tab-pill px-2 py-0.5 rounded-full text-[10px] font-bold border" title="Fotos">
+                {galleryImages.length}
               </span>
               {instagramVideos.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-gradient-to-r from-amber-500 to-rose-500 text-white font-bold" title="Vídeos Instagram">
-                  🎬 {instagramVideos.length}
+                <span className="px-2 py-0.5 rounded-full text-[10px] bg-gradient-to-r from-amber-500 to-rose-500 text-white font-bold" title="Vídeos Instagram">
+                  {instagramVideos.length}
                 </span>
               )}
             </div>
@@ -719,13 +721,13 @@ export function CatalogItemModal({
             <button
               type="button"
               onClick={() => setActiveTab("engineering")}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
+              className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 whitespace-nowrap cursor-pointer active:scale-[0.98] ${
                 activeTab === "engineering"
-                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
+                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/25"
                   : "text-slate-400 hover:text-white hover:bg-slate-800/50"
               }`}
             >
-              <Wrench className="w-3.5 h-3.5" />
+              <Wrench className="w-3.5 h-3.5 shrink-0" />
               <span>Engenharia CNC & Dimensões</span>
             </button>
           )}
@@ -734,23 +736,19 @@ export function CatalogItemModal({
             <button
               type="button"
               onClick={() => setActiveTab("kitItems")}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
+              className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 whitespace-nowrap cursor-pointer active:scale-[0.98] ${
                 activeTab === "kitItems"
-                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
+                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/25"
                   : "text-slate-400 hover:text-white hover:bg-slate-800/50"
               }`}
             >
-              <Boxes className="w-3.5 h-3.5" />
+              <Boxes className="w-3.5 h-3.5 shrink-0" />
               <span>Sub-Itens do Kit</span>
               <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                  isKitEnabled
-                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                    : "bg-black/40 text-slate-300"
-                }`}
+                className={`admin-tab-pill ${isKitEnabled ? "admin-tab-pill-active-kit" : ""} px-2 py-0.5 rounded-full text-[10px] font-bold border`}
                 title="Componentes inclusos no Kit de Montagem"
               >
-                📦 {kitSubItems.length}
+                {kitSubItems.length}
               </span>
             </button>
           )}
@@ -758,14 +756,15 @@ export function CatalogItemModal({
 
         {/* Mensagem de Erro */}
         {errorMessage && (
-          <div className="mx-6 mt-4 p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-400 text-xs flex items-center gap-2">
+          <div className="shrink-0 mx-5 sm:mx-6 mt-3 p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-400 text-xs flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{errorMessage}</span>
           </div>
         )}
 
-        {/* Formulário com Scroll Suave */}
-        <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-6 space-y-5">
+        {/* Formulário com Corpo Rolável e Rodapé Fixo */}
+        <form onSubmit={handleSave} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-5">
           {/* ======================================================== */}
           {/* ABA 1: DADOS COMERCIAIS */}
           {/* ======================================================== */}
@@ -2372,27 +2371,29 @@ export function CatalogItemModal({
           {activeTab === "kitItems" && collectionType === "monitors" && (
             <div className="space-y-5">
               {/* Cabeçalho da Aba de Sub-Itens */}
-              <div className="p-4 sm:p-5 bg-gradient-to-br from-indigo-950/60 via-slate-900 to-slate-950 rounded-3xl border border-indigo-500/40 shadow-xl space-y-4">
+              <div className="p-4 sm:p-5 bg-slate-950 rounded-2xl border border-indigo-500/30 shadow-sm space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-indigo-600/30 shrink-0">
-                      <Boxes className="w-6 h-6" />
+                  <div className="flex items-start sm:items-center gap-3 min-w-0">
+                    <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center text-white shadow-md shadow-indigo-600/25 shrink-0">
+                      <Boxes className="w-5 h-5" />
                     </div>
-                    <div>
-                      <h3 className="text-base font-black text-white tracking-tight flex items-center gap-2">
-                        <span>Componentes e Sub-Itens do Kit de Montagem</span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-mono border border-indigo-500/30">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-sm sm:text-base font-black text-white tracking-tight">
+                          Componentes e Sub-Itens do Kit de Montagem
+                        </h3>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 font-mono font-bold border border-indigo-500/30 whitespace-nowrap">
                           COMBO HARDWARE
                         </span>
-                      </h3>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        Adicione, edite fotos, descrições e valores individuais de cada equipamento integrante do kit.
+                      </div>
+                      <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
+                        Adicione, pause, edite fotos, descrições e valores individuais de cada equipamento do kit.
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 self-end sm:self-center">
-                    <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700/80 cursor-pointer hover:border-slate-600 transition-all text-xs font-bold text-white">
+                  <div className="flex items-center self-start sm:self-center shrink-0">
+                    <label className="min-h-[38px] flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 cursor-pointer hover:border-indigo-500/50 transition-all text-xs font-bold text-white whitespace-nowrap select-none">
                       <input
                         type="checkbox"
                         checked={isKitEnabled}
@@ -2403,7 +2404,7 @@ export function CatalogItemModal({
                             setKitSubItems(ensureKitUid(DEFAULT_KIT_SUB_ITEMS));
                           }
                         }}
-                        className="w-4 h-4 text-indigo-600 rounded bg-slate-950 border-slate-700 focus:ring-indigo-500"
+                        className="w-4 h-4 text-indigo-600 rounded bg-slate-950 border-slate-700 focus:ring-indigo-500 shrink-0"
                       />
                       <span>Modo Kit Ativo</span>
                     </label>
@@ -2411,16 +2412,16 @@ export function CatalogItemModal({
                 </div>
 
                 {/* Métricas e Botões de Ação */}
-                <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <div className="px-3 py-1.5 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center gap-2 text-xs">
-                      <Package className="w-3.5 h-3.5 text-indigo-400" />
+                <div className="pt-3.5 border-t border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 flex items-center gap-1.5 text-xs whitespace-nowrap">
+                      <Package className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                       <span className="text-slate-400">Total:</span>
                       <strong className="text-white font-mono">{kitSubItems.length} itens</strong>
                     </div>
 
-                    <div className="px-3 py-1.5 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center gap-2 text-xs">
-                      <PackageCheck className="w-3.5 h-3.5 text-cyan-400" />
+                    <div className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 flex items-center gap-1.5 text-xs whitespace-nowrap">
+                      <PackageCheck className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                       <span className="text-slate-400">Inclusos:</span>
                       <strong className="text-white font-mono">
                         {kitSubItems.filter((i) => i.selected !== false && !i.paused).length} ativos
@@ -2428,15 +2429,15 @@ export function CatalogItemModal({
                     </div>
 
                     {kitSubItems.some((i) => i.paused) && (
-                      <div className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center gap-2 text-xs">
+                      <div className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center gap-1.5 text-xs whitespace-nowrap">
                         <span className="text-amber-300 font-bold">
-                          ⏸ Pausados: {kitSubItems.filter((i) => i.paused).length}
+                          Pausados: {kitSubItems.filter((i) => i.paused).length}
                         </span>
                       </div>
                     )}
 
-                    <div className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-2 text-xs">
-                      <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
+                    <div className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-1.5 text-xs whitespace-nowrap">
+                      <DollarSign className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                       <span className="text-emerald-300">Valor Total do Kit:</span>
                       <strong className="text-emerald-400 font-extrabold text-sm font-mono">
                         {formatBRL(
@@ -2448,23 +2449,23 @@ export function CatalogItemModal({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
                     <button
                       type="button"
                       onClick={handleResetKitDefaults}
-                      className="flex-1 sm:flex-none px-3 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all"
-                      title="Restaurar lista com os 4 componentes industriais padrão"
+                      className="flex-1 md:flex-none min-h-[40px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap cursor-pointer active:scale-[0.98]"
+                      title="Restaurar lista com os componentes padrão"
                     >
-                      <RefreshCw className="w-3.5 h-3.5" />
+                      <RefreshCw className="w-3.5 h-3.5 shrink-0" />
                       <span>Restaurar Padrões</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={handleAddKitItem}
-                      className="flex-1 sm:flex-none px-4 py-2 bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-indigo-600/30 active:scale-95"
+                      className="flex-1 md:flex-none min-h-[40px] px-4 py-2 bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-md shadow-indigo-600/25 active:scale-[0.98] whitespace-nowrap cursor-pointer"
                     >
-                      <Plus className="w-4 h-4" />
+                      <Plus className="w-4 h-4 shrink-0" />
                       <span>Adicionar Componente</span>
                     </button>
                   </div>
@@ -2474,21 +2475,21 @@ export function CatalogItemModal({
               {/* Lista dos Sub-Itens Cadastrados */}
               <div className="space-y-4">
                 {kitSubItems.length === 0 ? (
-                  <div className="py-12 border-2 border-dashed border-slate-800 rounded-3xl flex flex-col items-center justify-center text-center p-6 space-y-3 bg-slate-950/40">
-                    <div className="w-14 h-14 rounded-2xl bg-indigo-600/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center shadow-lg">
+                  <div className="py-12 border-2 border-dashed border-slate-800 rounded-2xl flex flex-col items-center justify-center text-center p-6 space-y-3 bg-slate-950">
+                    <div className="w-14 h-14 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 text-indigo-400 flex items-center justify-center shadow-sm">
                       <Boxes className="w-7 h-7" />
                     </div>
                     <div className="max-w-md">
                       <h4 className="text-sm font-bold text-white">Nenhum componente vinculado a este kit</h4>
                       <p className="text-xs text-slate-400 mt-1">
-                        Você pode carregar automaticamente os 4 componentes homologados da fábrica ou adicionar itens personalizados com foto e valor.
+                        Você pode carregar automaticamente os componentes homologados da fábrica ou adicionar itens personalizados com foto e valor.
                       </p>
                     </div>
                     <div className="flex items-center gap-2 pt-2">
                       <button
                         type="button"
                         onClick={handleResetKitDefaults}
-                        className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-md shadow-indigo-600/30"
+                        className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-md shadow-indigo-600/25 cursor-pointer"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                         <span>Carregar Componentes Padrão</span>
@@ -2496,7 +2497,7 @@ export function CatalogItemModal({
                       <button
                         type="button"
                         onClick={handleAddKitItem}
-                        className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all"
+                        className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Criar Item Vazio</span>
@@ -2521,7 +2522,7 @@ export function CatalogItemModal({
               </div>
 
               {/* Box Informativo / Lembrete */}
-              <div className="p-4 bg-indigo-950/30 border border-indigo-500/20 rounded-2xl flex items-start gap-3 text-xs text-indigo-300">
+              <div className="p-4 bg-indigo-500/10 border border-indigo-500/25 rounded-2xl flex items-start gap-3 text-xs text-indigo-300">
                 <Sparkles className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
                 <p className="leading-relaxed">
                   <strong>Integração em Tempo Real:</strong> Ao clicar em <em>Salvar no Appwrite</em>, toda esta estrutura de sub-itens é gravada no banco de dados e refletida imediatamente no configurador público do cliente (<code>/monte-seu-totem</code>), com suporte à seleção e exclusão dinâmica de cada componente.
@@ -2529,9 +2530,10 @@ export function CatalogItemModal({
               </div>
             </div>
           )}
+          </div>
 
-          {/* Rodapé de Ações */}
-          <div className="pt-4 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3">
+          {/* Rodapé Fixo de Ações */}
+          <div className="shrink-0 px-5 sm:px-6 py-3.5 border-t border-slate-800 bg-slate-950 flex flex-col sm:flex-row items-center justify-between gap-3">
             <div>
               {isEditing && onDelete && (
                 <div>
@@ -2541,14 +2543,14 @@ export function CatalogItemModal({
                         type="button"
                         onClick={handleDelete}
                         disabled={isDeleting}
-                        className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition-all"
+                        className="min-h-[38px] px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
                       >
                         {isDeleting ? "Excluindo..." : "Confirmar Exclusão"}
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmDelete(false)}
-                        className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold"
+                        className="min-h-[38px] px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold cursor-pointer"
                       >
                         Cancelar
                       </button>
@@ -2557,7 +2559,7 @@ export function CatalogItemModal({
                     <button
                       type="button"
                       onClick={() => setConfirmDelete(true)}
-                      className="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all"
+                      className="min-h-[38px] px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Excluir Item</span>
@@ -2571,14 +2573,14 @@ export function CatalogItemModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 sm:flex-none px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold transition-all"
+                className="flex-1 sm:flex-none min-h-[40px] px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold transition-all cursor-pointer active:scale-[0.98]"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
                 disabled={isSaving}
-                className="flex-1 sm:flex-none px-6 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-lg shadow-indigo-600/30 disabled:opacity-50"
+                className="flex-1 sm:flex-none min-h-[40px] px-6 py-2 bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-md shadow-indigo-600/25 disabled:opacity-50 cursor-pointer active:scale-[0.98]"
               >
                 {isSaving ? (
                   <>

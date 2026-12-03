@@ -7,6 +7,11 @@ import {
   recordClientBreadcrumb,
 } from "@/lib/telemetry/clientTelemetry";
 import { captureAndPersistAdsAttribution } from "@/lib/analytics/tracker";
+import {
+  clearPendingPurchaseCheck,
+  getPendingPurchaseCheck,
+  markAndTrackConfirmedPurchase,
+} from "@/lib/analytics/purchaseRecovery";
 
 /**
  * Monitor interno de rotas e parâmetros
@@ -33,6 +38,46 @@ export const SiteTelemetryWatcher: React.FC = () => {
   // Inicializa a escuta de runtime, promises e interceptação de APIs no cliente
   useEffect(() => {
     initClientTelemetry();
+
+    // Recuperação cross-tab/revisit para pagamentos Pix ou Cartão concluídos fora da aba do checkout
+    const pending = getPendingPurchaseCheck();
+    if (!pending) return;
+
+    fetch(
+      `/api/checkout/status?orderId=${encodeURIComponent(pending.orderId)}&token=${encodeURIComponent(pending.statusToken)}&forceSync=1`,
+      { cache: "no-store" }
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data?.ok) return;
+        if (data.isPaid) {
+          markAndTrackConfirmedPurchase(
+            {
+              orderId: pending.orderId,
+              orderNumber: data.orderNumber || pending.orderNumber,
+              totalCents: data.totalCents || pending.totalCents,
+              shippingCents: data.shippingCents ?? pending.shippingCents,
+              paymentMethod: data.method || pending.method,
+              name: data.customerName || pending.customer?.name,
+              email: data.customerEmail || pending.customer?.email,
+              whatsapp: data.customerWhatsapp || pending.customer?.whatsapp,
+              cep: data.customerAddress?.cep || pending.deliveryAddress?.cep,
+              street: data.customerAddress?.street || pending.deliveryAddress?.street,
+              number: data.customerAddress?.number || pending.deliveryAddress?.number,
+              city: data.customerAddress?.city || pending.deliveryAddress?.city,
+              state: data.customerAddress?.state || pending.deliveryAddress?.state,
+              items: Array.isArray(data.items) && data.items.length > 0 ? data.items : pending.items,
+            },
+            "cross_session_recovery"
+          );
+          try {
+            localStorage.removeItem("totem_pro_cart_items_v1");
+          } catch {}
+        } else if (["failed", "cancelled", "refunded", "charged_back"].includes(data.paymentStatus)) {
+          clearPendingPurchaseCheck();
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Monitora cliques em botões de ação e links para histórico de navegação

@@ -4,8 +4,8 @@ import React, { useState } from "react";
 import { CabinetModel, ColorOption, MonitorOption, PrinterOption, BarcodeReaderOption } from "@/types/catalog";
 import { formatBRL, PriceBreakdown, simulateMercadoPagoCardBreakdown } from "@/modules/pricing/pricingEngine";
 import { Card, Button, Badge } from "@/components/ui";
-import { Edit3, ShoppingCart, ShieldCheck, Boxes, Check, PackageCheck, AlertCircle, Tag, Loader2, Zap, CreditCard, Wrench, Package, Sparkles, XCircle } from "lucide-react";
-import { isItemKit, getEffectiveKitItems, calculateKitTotalCents } from "@/modules/catalog/kitDefaults";
+import { Edit3, ShoppingCart, ShieldCheck, Boxes, Check, PackageCheck, AlertCircle, Tag, Loader2, Zap, CreditCard, Wrench, Package, Sparkles, XCircle, Monitor, Printer, PlusCircle } from "lucide-react";
+import { isItemKit, getEffectiveKitItems, calculateKitTotalCents, resolveEquipmentUpsellSummary, EquipmentUpsellPreset } from "@/modules/catalog/kitDefaults";
 import { useCart } from "@/modules/cart/CartContext";
 
 interface StepReviewProps {
@@ -20,6 +20,8 @@ interface StepReviewProps {
   onToggleAssemblyService?: (include: boolean) => void;
   customizationNotes?: string;
   onChangeNotes?: (notes: string) => void;
+  availableKits?: MonitorOption[];
+  onApplyEquipmentUpsell?: (kitOption: MonitorOption, preset: EquipmentUpsellPreset) => void;
   onEditStep: (stepNumber: number) => void;
   onEditCutoutMonitor?: () => void;
   onRemoveKit?: () => void;
@@ -38,6 +40,8 @@ export const StepReview: React.FC<StepReviewProps> = ({
   onToggleAssemblyService,
   customizationNotes = "",
   onChangeNotes,
+  availableKits = [],
+  onApplyEquipmentUpsell,
   onEditStep,
   onEditCutoutMonitor,
   onRemoveKit,
@@ -481,9 +485,9 @@ export const StepReview: React.FC<StepReviewProps> = ({
                     : "Não incluso no Kit"
                   : monitor?.displayName || "—"}
               </strong>
-              {!isKit && (monitor?.priceAdjustmentCents || 0) > 0 && (
-                <span className="text-[10px] font-extrabold text-emerald-600 dark:text-emerald-400 shrink-0">
-                  (+{formatBRL(monitor?.priceAdjustmentCents || 0)})
+              {!isKit && (
+                <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                  (Furação Grátis)
                 </span>
               )}
               <button
@@ -534,9 +538,9 @@ export const StepReview: React.FC<StepReviewProps> = ({
                     : "Não inclusa no Kit"
                   : printer?.displayName || "—"}
               </strong>
-              {!isKit && (printer?.priceAdjustmentCents || 0) > 0 && (
-                <span className="text-[10px] font-extrabold text-emerald-600 dark:text-emerald-400 shrink-0">
-                  (+{formatBRL(printer?.priceAdjustmentCents || 0)})
+              {!isKit && (
+                <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                  (Berço Grátis)
                 </span>
               )}
               <button
@@ -563,9 +567,9 @@ export const StepReview: React.FC<StepReviewProps> = ({
                     ? (readerSubItem?.name || "Incluso no Kit (2D QR Code)")
                     : (useReader ? reader?.displayName || "Sim" : "Sem leitor")}
                 </strong>
-                {!isKit && useReader && (reader?.priceAdjustmentCents || 0) > 0 && (
-                  <span className="text-[10px] font-extrabold text-emerald-600 dark:text-emerald-400 shrink-0">
-                    (+{formatBRL(reader?.priceAdjustmentCents || 0)})
+                {!isKit && useReader && (
+                  <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                    (Recorte Grátis)
                   </span>
                 )}
                 <button
@@ -632,6 +636,137 @@ export const StepReview: React.FC<StepReviewProps> = ({
             />
           </div>
         )}
+
+        {/* UPSELL DE EQUIPAMENTOS NO FINAL DA ROTA "APENAS GABINETE" */}
+        {!isKit && onApplyEquipmentUpsell && (() => {
+          const upsell = resolveEquipmentUpsellSummary(availableKits);
+          if (!upsell) return null;
+
+          return (
+            <div className="p-3.5 sm:p-4 rounded-2xl border border-[#0071e3]/25 bg-gradient-to-br from-blue-50/80 via-indigo-50/50 to-emerald-50/40 dark:from-indigo-950/40 dark:via-slate-900 dark:to-emerald-950/20 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#0071e3] to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#0071e3]/10 text-[#0071e3] dark:text-cyan-300 border border-[#0071e3]/20">
+                        Oferta Opcional • Upsell
+                      </span>
+                      <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                        Você escolheu apenas o gabinete
+                      </span>
+                    </div>
+                    <h4 className="text-xs sm:text-sm font-black text-[#1d1d1f] dark:text-white leading-snug">
+                      Deseja aproveitar e incluir equipamentos compatíveis junto com seu {model.name}?
+                    </h4>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                {/* Opção 1: Kit Completo */}
+                <button
+                  type="button"
+                  onClick={() => onApplyEquipmentUpsell(upsell.kitOption, "full")}
+                  className="text-left p-3 rounded-xl bg-white/95 dark:bg-slate-900 border border-[#0071e3]/35 hover:border-[#0071e3] shadow-xs hover:shadow-md transition-all active:scale-[0.98] flex flex-col justify-between gap-2 cursor-pointer"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-black uppercase text-[#0071e3] dark:text-cyan-400 flex items-center gap-1">
+                        <Boxes className="w-3.5 h-3.5" />
+                        Kit Completo
+                      </span>
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                        Mais Vendido
+                      </span>
+                    </div>
+                    <p className="text-xs font-extrabold text-[#1d1d1f] dark:text-white leading-tight">
+                      {upsell.pcItem ? upsell.pcItem.name : "PC All-in-One Touch"} + Impressora 80mm + {upsell.electricalItemsCount} itens elétricos
+                    </p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                      Pronto para montar (ou peça montado de fábrica). Windows 10 Pro Trial • Garantia 3 meses.
+                    </p>
+                  </div>
+                  <div className="pt-2 border-t border-black/5 dark:border-slate-800 flex items-center justify-between gap-2">
+                    <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">
+                      + {formatBRL(upsell.fullKitTotalCents)}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#0071e3] dark:text-cyan-300">
+                      <PlusCircle className="w-3.5 h-3.5" />
+                      Incluir Kit
+                    </span>
+                  </div>
+                </button>
+
+                {/* Opção 2: Somente PC All-in-One Touch */}
+                {upsell.pcItem && upsell.pcOnlyTotalCents > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onApplyEquipmentUpsell(upsell.kitOption, "pc_only")}
+                    className="text-left p-3 rounded-xl bg-white/95 dark:bg-slate-900 border border-black/10 dark:border-slate-800 hover:border-[#0071e3] shadow-xs hover:shadow-md transition-all active:scale-[0.98] flex flex-col justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-black uppercase text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
+                        <Monitor className="w-3.5 h-3.5" />
+                        Só o PC Touch
+                      </span>
+                      <p className="text-xs font-extrabold text-[#1d1d1f] dark:text-white leading-tight">
+                        {upsell.pcItem.name}
+                      </p>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                        {[upsell.pcItem.osNotice ? "Windows 10 Pro Trial" : null, upsell.pcItem.warrantyInfo ? `Garantia ${upsell.pcItem.warrantyInfo}` : null]
+                          .filter(Boolean)
+                          .join(" • ") || "Tela Touch Core i7 pronta p/ totem"}. Mantém sua impressora.
+                      </p>
+                    </div>
+                    <div className="pt-2 border-t border-black/5 dark:border-slate-800 flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">
+                        + {formatBRL(upsell.pcOnlyTotalCents)}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#0071e3] dark:text-cyan-300">
+                        <PlusCircle className="w-3.5 h-3.5" />
+                        Adicionar
+                      </span>
+                    </div>
+                  </button>
+                )}
+
+                {/* Opção 3: Somente Impressora Térmica 80mm */}
+                {upsell.printerItem && upsell.printerOnlyTotalCents > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onApplyEquipmentUpsell(upsell.kitOption, "printer_only")}
+                    className="text-left p-3 rounded-xl bg-white/95 dark:bg-slate-900 border border-black/10 dark:border-slate-800 hover:border-[#0071e3] shadow-xs hover:shadow-md transition-all active:scale-[0.98] flex flex-col justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-black uppercase text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                        <Printer className="w-3.5 h-3.5" />
+                        Só a Impressora
+                      </span>
+                      <p className="text-xs font-extrabold text-[#1d1d1f] dark:text-white leading-tight">
+                        {upsell.printerItem.name}
+                      </p>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                        Impressora térmica 80mm compatível + berço exato. Mantém a furação do seu monitor.
+                      </p>
+                    </div>
+                    <div className="pt-2 border-t border-black/5 dark:border-slate-800 flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">
+                        + {formatBRL(upsell.printerOnlyTotalCents)}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#0071e3] dark:text-cyan-300">
+                        <PlusCircle className="w-3.5 h-3.5" />
+                        Adicionar
+                      </span>
+                    </div>
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Linha Financeira e Ações Rápidas */}
         <div className="pt-3 border-t border-black/10 dark:border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">

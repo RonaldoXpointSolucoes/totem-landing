@@ -2,7 +2,6 @@
 
 import React from "react";
 import { BarcodeReaderOption } from "@/types/catalog";
-import { formatBRL } from "@/modules/pricing/pricingEngine";
 import { Card } from "@/components/ui";
 import { Check, QrCode, Ban, HelpCircle } from "lucide-react";
 
@@ -31,9 +30,7 @@ export const StepReader: React.FC<StepReaderProps> = ({
             Seu Gabinete utilizará leitor de código de barras?
           </h2>
           <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-500/20">
-            {useReader && selectedReader && (selectedReader.priceAdjustmentCents || 0) > 0
-              ? `Item Cobrado (+ ${formatBRL(selectedReader.priceAdjustmentCents || 0)})`
-              : "Janela Angular Homologada (+ R$ 0)"}
+            Janela Angular Homologada (+ R$ 0,00)
           </span>
         </div>
         <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
@@ -59,9 +56,16 @@ export const StepReader: React.FC<StepReaderProps> = ({
             <Ban className="w-4 h-4" />
           </div>
           <div>
-            <h3 className="text-xs font-bold text-[#1d1d1f] dark:text-white">Não utilizarei leitor</h3>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <h3 className="text-xs font-bold text-[#1d1d1f] dark:text-white">Não utilizarei leitor</h3>
+              {!useReader && (
+                <span className="text-[9px] font-extrabold text-[#0071e3] dark:text-cyan-300 bg-blue-500/10 px-1.5 py-0.5 rounded-full border border-blue-500/20">
+                  Selecionado
+                </span>
+              )}
+            </div>
             <p className="text-[10px] text-slate-500 dark:text-slate-400">
-              Gabinete liso sem recorte frontal.
+              Gabinete liso sem recorte frontal (+ R$ 0,00).
             </p>
           </div>
         </Card>
@@ -132,11 +136,9 @@ export const StepReader: React.FC<StepReaderProps> = ({
                         <span className="text-[9px] font-bold text-[#0071e3] dark:text-cyan-400 uppercase">
                           {reader.brand}
                         </span>
-                        {(reader.priceAdjustmentCents || 0) > 0 && (
-                          <span className="text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 px-1.5 py-0.2 rounded border border-emerald-500/30">
-                            + {formatBRL(reader.priceAdjustmentCents || 0)}
-                          </span>
-                        )}
+                        <span className="text-[9px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.2 rounded">
+                          Recorte + R$ 0,00
+                        </span>
                       </div>
                       <h4 className="text-xs font-bold text-[#1d1d1f] dark:text-white truncate">{reader.displayName}</h4>
                     </div>

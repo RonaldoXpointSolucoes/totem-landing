@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { CustomerAccount, CustomerSessionPayload } from "@/types/customer";
-import { findCustomerById } from "./customerStore";
+import { findCustomerById, findCustomerByEmail, saveCustomer } from "./customerStore";
+import { findCustomerInAppwriteById, findCustomerInAppwriteByEmail } from "./customerAppwrite";
 
 export const CUSTOMER_COOKIE_NAME = "totem_customer_session";
 
@@ -67,5 +68,16 @@ export async function getCustomerSession(): Promise<CustomerAccount | null> {
   const payload = decodeCustomerSession(token);
   if (!payload) return null;
 
-  return findCustomerById(payload.customerId);
+  const localMatch = findCustomerById(payload.customerId) || (payload.email ? findCustomerByEmail(payload.email) : null);
+  if (localMatch) return localMatch;
+
+  const remoteMatch =
+    (await findCustomerInAppwriteById(payload.customerId)) ||
+    (payload.email ? await findCustomerInAppwriteByEmail(payload.email) : null);
+
+  if (remoteMatch) {
+    return saveCustomer(remoteMatch);
+  }
+
+  return null;
 }

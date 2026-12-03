@@ -243,7 +243,15 @@ export function translateMercadoPagoStatusDetail(
   };
 }
 
-export async function mercadoPagoRequest<T>(path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
+export async function mercadoPagoRequest<T>(
+  path: string,
+  body?: unknown,
+  idempotencyKey?: string,
+  options?: {
+    extraHeaders?: Record<string, string>;
+    throwDetailedError?: boolean;
+  }
+): Promise<T> {
   const token = process.env.MERCADOPAGO_ACCESS_TOKEN;
   if (!token) throw new Error("Pagamento temporariamente indisponível.");
   const response = await fetch(`${API}${path}`, {
@@ -252,6 +260,7 @@ export async function mercadoPagoRequest<T>(path: string, body?: unknown, idempo
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
       ...(idempotencyKey ? { "X-Idempotency-Key": idempotencyKey } : {}),
+      ...(options?.extraHeaders || {}),
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
     cache: "no-store",
@@ -285,6 +294,16 @@ export async function mercadoPagoRequest<T>(path: string, body?: unknown, idempo
         },
       });
     } catch {}
+    if (options?.throwDetailedError) {
+      const err = new Error(
+        safeReason && safeReason !== "HTTP_ERROR"
+          ? `Mercado Pago (${response.status}): ${safeReason}`
+          : "Não foi possível processar o cartão no Mercado Pago. Confira os dados e tente novamente."
+      ) as Error & { status?: number; causes?: unknown };
+      err.status = response.status;
+      err.causes = (result as any)?.cause;
+      throw err;
+    }
     throw new Error("Não foi possível iniciar ou consultar o pagamento no Mercado Pago. Tente novamente.");
   }
   return result as T;
@@ -325,6 +344,10 @@ export interface MercadoPagoPayment {
   };
   metadata?: { order_id?: string; order_number?: string };
   order?: { id?: string | number; type?: string };
+  three_ds_info?: {
+    external_resource_url?: string;
+    creq?: string;
+  };
   point_of_interaction?: { transaction_data?: { qr_code?: string; qr_code_base64?: string; ticket_url?: string } };
 }
 
@@ -439,10 +462,11 @@ export async function createMercadoPagoPayment(params: {
   customer: CustomerInfo;
   deliveryAddress?: DeliveryAddress;
   method: "pix" | "credit_card";
+  defaultInstallments?: number;
   attemptKey?: string;
   customDescription?: string;
 }) {
-  const { orderId, orderNumber, amountCents, customer, deliveryAddress, method, attemptKey, customDescription } = params;
+  const { orderId, orderNumber, amountCents, customer, deliveryAddress, method, defaultInstallments, attemptKey, customDescription } = params;
   const site = (process.env.NEXT_PUBLIC_SITE_URL || "https://totem.xpointsolucoes.com.br").replace(/\/$/, "");
   const payer = buildMercadoPagoPayer(customer, deliveryAddress);
   const idempSuffix = attemptKey ? `-${attemptKey}` : "";
@@ -513,6 +537,13 @@ export async function createMercadoPagoPayment(params: {
 
   const expiresAt = new Date(Date.now() + CARD_PREFERENCE_EXPIRATION_MS).toISOString();
   const returnUrl = `${site}/checkout/retorno?orderId=${encodeURIComponent(orderId)}&token=${checkoutStatusToken(orderId)}`;
+  const clampedDefaultInstallments =
+    typeof defaultInstallments === "number" &&
+    Number.isInteger(defaultInstallments) &&
+    defaultInstallments >= 1 &&
+    defaultInstallments <= MAX_CARD_INSTALLMENTS
+      ? defaultInstallments
+      : undefined;
   const preference = await mercadoPagoRequest<{ id: string; init_point: string; sandbox_init_point?: string }>(
     "/checkout/preferences",
     {
@@ -531,6 +562,7 @@ export async function createMercadoPagoPayment(params: {
       payment_methods: {
         default_payment_method_id: null,
         installments: MAX_CARD_INSTALLMENTS,
+        ...(clampedDefaultInstallments ? { default_installments: clampedDefaultInstallments } : {}),
         excluded_payment_types: [{ id: "ticket" }, { id: "bank_transfer" }, { id: "atm" }],
       },
       back_urls: {
@@ -559,7 +591,7 @@ export async function createMercadoPagoPayment(params: {
       level: "info",
       action: attemptKey ? "Link de Cartão Regenerado (72h)" : "Checkout Cartão Criado (72h)",
       target: `Pedido #${orderNumber}`,
-      details: `Preferência Checkout Pro criada no Mercado Pago (${preference.id}) no valor de R$ ${(amountCents / 100).toFixed(2)} em até ${MAX_CARD_INSTALLMENTS}x (validade 72h).`,
+      details: `Preferência Checkout Pro criada no Mercado Pago (${preference.id}) no valor de R$ ${(amountCents / 100).toFixed(2)} em até ${MAX_CARD_INSTALLMENTS}x${clampedDefaultInstallments ? ` (padrão ${clampedDefaultInstallments}x)` : ""} (validade 72h).`,
       actor: attemptKey ? "Recuperação / Checkout" : "Checkout Cliente",
       metadata: {
         orderId,
@@ -567,6 +599,7 @@ export async function createMercadoPagoPayment(params: {
         gatewayPreferenceId: preference.id,
         checkoutUrl,
         amountCents,
+        defaultInstallments: clampedDefaultInstallments || null,
         expiresAt,
         customerName: customer.name,
         customerEmail: customer.email,
@@ -584,4 +617,168 @@ export async function createMercadoPagoPayment(params: {
     pixCode: "",
     expiresAt,
   };
+}
+
+/**
+ * Processa cobrança direta de Cartão de Crédito (Checkout Transparente PCI-Compliant)
+ * via `/v1/payments` utilizando o token criptografado gerado pelo Mercado Pago JS SDK v2.
+ */
+export async function createTransparentCardPayment(params: {
+  orderId: string;
+  orderNumber: string;
+  amountCents: number;
+  token: string;
+  installments: number;
+  paymentMethodId: string;
+  issuerId?: string | number | null;
+  payerEmail?: string;
+  payerIdentification?: { type?: string; number?: string };
+  cardholderName?: string;
+  customer: CustomerInfo;
+  deliveryAddress?: DeliveryAddress;
+  items?: Array<{
+    id?: string;
+    title: string;
+    description?: string;
+    quantity: number;
+    unitPriceCents: number;
+  }>;
+  deviceSessionId?: string;
+  attemptKey?: string;
+}): Promise<MercadoPagoPayment> {
+  const {
+    orderId,
+    orderNumber,
+    amountCents,
+    token,
+    installments,
+    paymentMethodId,
+    issuerId,
+    payerEmail,
+    payerIdentification,
+    cardholderName,
+    customer,
+    deliveryAddress,
+    items,
+    deviceSessionId,
+    attemptKey,
+  } = params;
+
+  const site = (process.env.NEXT_PUBLIC_SITE_URL || "https://totem.xpointsolucoes.com.br").replace(/\/$/, "");
+  const basePayer = buildMercadoPagoPayer(customer, deliveryAddress);
+
+  const cleanCardholder = String(cardholderName || "").trim();
+  let firstName = basePayer.first_name;
+  let lastName = basePayer.last_name;
+  if (cleanCardholder.length >= 3) {
+    const chParts = cleanCardholder.split(/\s+/);
+    firstName = (chParts[0] || basePayer.first_name).slice(0, 60);
+    lastName = (chParts.slice(1).join(" ") || basePayer.last_name || firstName).slice(0, 60);
+  }
+
+  const cleanEmail = String(payerEmail || basePayer.email || "").trim().toLowerCase();
+  const rawDocDigits = String(payerIdentification?.number || basePayer.identification?.number || "").replace(/\D/g, "");
+  const docType =
+    payerIdentification?.type === "CNPJ" || rawDocDigits.length > 11
+      ? "CNPJ"
+      : "CPF";
+
+  const clampedInstallments = Math.max(
+    1,
+    Math.min(MAX_CARD_INSTALLMENTS, Math.round(Number(installments) || 1))
+  );
+
+  const numericIssuer = issuerId !== undefined && issuerId !== null && /^\d+$/.test(String(issuerId).trim())
+    ? Number(String(issuerId).trim())
+    : undefined;
+
+  const additionalItems =
+    Array.isArray(items) && items.length > 0
+      ? items.map((it, idx) => ({
+          id: it.id || `item-${idx + 1}`,
+          title: String(it.title || "Gabinete Totem Pro").slice(0, 250),
+          description: String(it.description || it.title || "Gabinete de Autoatendimento Totem Pro").slice(0, 250),
+          category_id: "electronics",
+          quantity: Math.max(1, Number(it.quantity) || 1),
+          unit_price: Number((Math.max(100, Number(it.unitPriceCents) || amountCents) / 100).toFixed(2)),
+        }))
+      : [
+          {
+            id: orderId,
+            title: `Pedido ${orderNumber} - Gabinete Totem X-Point`,
+            description: `Gabinete Totem Pro #${orderNumber}`,
+            category_id: "electronics",
+            quantity: 1,
+            unit_price: Number((amountCents / 100).toFixed(2)),
+          },
+        ];
+
+  const cleanCep = String(deliveryAddress?.cep || "").replace(/\D/g, "");
+  const cleanStreetNum = String(deliveryAddress?.number || "").replace(/\D/g, "");
+
+  const requestBody: Record<string, unknown> = {
+    transaction_amount: Number((amountCents / 100).toFixed(2)),
+    token: String(token).trim(),
+    description: `Pedido ${orderNumber} - Totem Pro X-Point`.slice(0, 240),
+    installments: clampedInstallments,
+    payment_method_id: String(paymentMethodId || "visa").trim().toLowerCase(),
+    ...(numericIssuer ? { issuer_id: numericIssuer } : {}),
+    statement_descriptor: "XPOINT TOTEM",
+    capture: true,
+    binary_mode: false,
+    three_d_secure_mode: "optional",
+    external_reference: orderId,
+    notification_url: `${site}/api/webhooks/mercadopago`,
+    metadata: {
+      order_id: orderId,
+      order_number: orderNumber,
+      integration: "totem_xpoint",
+      payment_method: "credit_card",
+      checkout_mode: "transparent",
+      selected_installments: clampedInstallments,
+    },
+    payer: {
+      email: cleanEmail,
+      first_name: firstName,
+      last_name: lastName,
+      ...(rawDocDigits ? { identification: { type: docType, number: rawDocDigits } } : {}),
+    },
+    additional_info: {
+      items: additionalItems,
+      payer: {
+        first_name: basePayer.first_name,
+        last_name: basePayer.last_name,
+        ...(basePayer.phone ? { phone: basePayer.phone } : {}),
+        ...(basePayer.address ? { address: basePayer.address } : {}),
+      },
+      ...(cleanCep.length === 8 && deliveryAddress?.street
+        ? {
+            shipments: {
+              receiver_address: {
+                zip_code: cleanCep,
+                street_name: deliveryAddress.street.slice(0, 200),
+                street_number: Number(cleanStreetNum) || 0,
+                city_name: (deliveryAddress.city || "").slice(0, 100),
+                state_name: (deliveryAddress.state || "").slice(0, 50),
+              },
+            },
+          }
+        : {}),
+    },
+  };
+
+  const extraHeaders: Record<string, string> = {};
+  if (deviceSessionId && String(deviceSessionId).trim().length > 4) {
+    extraHeaders["X-Meli-Session-Id"] = String(deviceSessionId).trim();
+  }
+
+  return mercadoPagoRequest<MercadoPagoPayment>(
+    "/v1/payments",
+    requestBody,
+    `totem-cardpay-${orderId}-${attemptKey || Date.now()}`,
+    {
+      extraHeaders,
+      throwDetailedError: true,
+    }
+  );
 }
