@@ -23,7 +23,10 @@ import {
   OrdersTrelloKanbanBoard,
   TrelloCardMetadata,
 } from "@/components/admin/OrdersTrelloKanbanBoard";
-import { extractProductionCardSummary } from "@/lib/production/cabinetVisuals";
+import {
+  extractProductionCardSummary,
+  handleCabinetImageError,
+} from "@/lib/production/cabinetVisuals";
 import { ColorSwatchDot } from "@/components/production/ProductionKanbanCard";
 import CorreiosLabelModal from "@/components/admin/CorreiosLabelModal";
 import { CatalogManager } from "@/components/admin/CatalogManager";
@@ -2767,11 +2770,11 @@ export default function AdminPage() {
             <button
               type="button"
               onClick={handleOpenProductionAccessModal}
-              className="px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 active:scale-95 text-emerald-200 border border-emerald-400/45 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm"
+              className="px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white border border-emerald-400/50 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm"
               title="Abrir App PWA da Marcenaria (/producao) e Gerenciar PIN do Chão de Fábrica"
             >
-              <Factory className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-              <span className="hidden lg:inline text-[11px] sm:text-xs text-white pwa-keep-white">Fábrica</span>
+              <Factory className="w-3.5 h-3.5 text-white shrink-0" />
+              <span className="hidden lg:inline text-[11px] sm:text-xs text-white">Fábrica</span>
             </button>
 
             {/* Alternador Rápido de Alerta Sonoro de Novo Pedido */}
@@ -3845,13 +3848,22 @@ export default function AdminPage() {
                           {/* 2. ITEM PRINCIPAL RESUMIDO (FOTO, QTD, GABINETE + COR REAL + HARDWARE) (3 colunas no PC) */}
                           <div className="lg:col-span-3 flex items-center gap-2.5 p-2 lg:p-0 rounded-xl lg:rounded-none bg-slate-950/80 lg:bg-transparent border border-slate-800/70 lg:border-0 lg:border-l lg:border-slate-800/80 lg:pl-3 min-w-0">
                             {rowCabinetThumb && (
-                              <div className="relative w-11 h-11 rounded-xl bg-white border border-slate-700 overflow-hidden flex items-center justify-center p-0.5 shrink-0 shadow-sm">
-                                <img
-                                  src={rowCabinetThumb}
-                                  alt={firstVisualItem?.cabinetShortLabel || "Gabinete"}
-                                  className="w-full h-full object-contain"
-                                />
-                                <span className="absolute -top-1 -right-1 px-1 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-black leading-none shadow-sm">
+                              <div className="relative w-11 h-11 shrink-0">
+                                <div className="w-full h-full rounded-xl bg-white border border-slate-700 overflow-hidden flex items-center justify-center p-0.5 shadow-sm">
+                                  <img
+                                    src={rowCabinetThumb}
+                                    alt={firstVisualItem?.cabinetShortLabel || "Gabinete"}
+                                    onError={(e) =>
+                                      handleCabinetImageError(
+                                        e,
+                                        firstVisualItem?.cabinetName || firstItem?.cabinet_name,
+                                        firstVisualItem?.color?.label || firstItem?.color_name
+                                      )
+                                    }
+                                    className="w-full h-full object-contain"
+                                  />
+                                </div>
+                                <span className="absolute -top-1.5 -right-1.5 z-10 px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[9px] font-black leading-none shadow-sm ring-1 ring-white/25">
                                   {visualSummary.totalUnits}x
                                 </span>
                               </div>
@@ -8333,12 +8345,21 @@ export default function AdminPage() {
                   </div>
                 )}
 
-                {prodConfigUpdatedAt && (
-                  <p className="text-[11px] text-slate-400 font-mono">
-                    Última atualização salva no Appwrite:{" "}
-                    {new Date(prodConfigUpdatedAt).toLocaleString("pt-BR")}
-                  </p>
-                )}
+                {prodConfigUpdatedAt && (() => {
+                  const dt = new Date(prodConfigUpdatedAt);
+                  if (Number.isNaN(dt.getTime()) || dt.getFullYear() <= 1971) {
+                    return (
+                      <p className="text-[11px] text-slate-400">
+                        Usando configuração padrão do servidor (salve uma vez para persistir no Appwrite).
+                      </p>
+                    );
+                  }
+                  return (
+                    <p className="text-[11px] text-slate-400 font-mono">
+                      Última atualização salva no Appwrite: {dt.toLocaleString("pt-BR")}
+                    </p>
+                  );
+                })()}
 
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
                   <button

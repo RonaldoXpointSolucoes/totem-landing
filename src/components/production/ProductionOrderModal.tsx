@@ -25,7 +25,10 @@ import {
   PRODUCTION_STAGE_COLUMNS,
   ProductionStageKey,
 } from "@/lib/production/productionStages";
-import { extractProductionCardSummary } from "@/lib/production/cabinetVisuals";
+import {
+  extractProductionCardSummary,
+  handleCabinetImageError,
+} from "@/lib/production/cabinetVisuals";
 import { ColorSwatchDot } from "./ProductionKanbanCard";
 import { resolveKitEquipmentSummary, buildOrderDeliveryChecklist } from "@/modules/catalog/kitDefaults";
 
@@ -390,6 +393,9 @@ export function ProductionOrderModal({
                         <img
                           src={itemSum.imageUrl}
                           alt={it.cabinet_name}
+                          onError={(e) =>
+                            handleCabinetImageError(e, it.cabinet_name, it.color_name)
+                          }
                           className="w-full h-full object-contain"
                         />
                       </button>

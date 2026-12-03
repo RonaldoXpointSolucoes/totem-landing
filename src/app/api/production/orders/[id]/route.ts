@@ -8,6 +8,7 @@ import {
   getAllLocalOrders,
   updateLocalOrderAdmin,
 } from "@/lib/orders/orderStore";
+import { normalizeLocalOrderToConsolidated } from "@/lib/orders/loadConsolidatedOrders";
 import {
   ProductionStageKey,
   isValidProductionStage,
@@ -66,19 +67,7 @@ export async function PATCH(
           items: appwriteRes.items || [],
           payment: appwriteRes.payment || null,
         }
-      : {
-          $id: localMatch!.id,
-          order_number: localMatch!.orderNumber,
-          status: localMatch!.status,
-          customer_name: localMatch!.customer?.name,
-          delivery_address: localMatch!.deliveryAddress,
-          delivery_address_json: JSON.stringify(localMatch!.deliveryAddress || {}),
-          shipping_method: localMatch!.shippingMethod || null,
-          manufacturing_sheets: localMatch!.manufacturingSheets || [],
-          $createdAt: localMatch!.createdAt,
-          items: localMatch!.items || [],
-          payment: localMatch!.payment || null,
-        };
+      : normalizeLocalOrderToConsolidated(localMatch!);
 
     if (!isOrderEligibleForProduction(baseOrder, { includeDelivered: true })) {
       return NextResponse.json(

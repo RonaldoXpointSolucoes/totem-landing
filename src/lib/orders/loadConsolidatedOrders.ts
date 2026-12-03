@@ -9,6 +9,72 @@ export interface ConsolidatedOrdersResult {
 }
 
 /**
+ * Normaliza um pedido local (`OrderDetails`) no mesmo shape estruturado de `loadConsolidatedOrders`.
+ */
+export function normalizeLocalOrderToConsolidated(o: any) {
+  return {
+    $id: o.id,
+    order_number: o.orderNumber,
+    status: o.status,
+    customer_name: o.customer?.name,
+    customer_document: o.customer?.document,
+    customer_email: o.customer?.email,
+    customer_whatsapp: o.customer?.whatsapp,
+    delivery_address_json: JSON.stringify(o.deliveryAddress || {}),
+    delivery_address: o.deliveryAddress || null,
+    shipping_method: o.shippingMethod || null,
+    manufacturing_sheets: o.manufacturingSheets || [],
+    subtotal_cents: o.subtotalCents,
+    shipping_cents: o.shippingCents,
+    total_cents: o.totalCents,
+    $createdAt: o.createdAt,
+    items: (o.items || []).map((it: any) => {
+      const resolved = resolveKitEquipmentSummary({
+        monitor: it.configuration?.monitor,
+        monitorName: it.configuration?.monitor?.displayName,
+        printerName: it.configuration?.printer?.displayName,
+        readerName: it.configuration?.barcodeReader?.displayName,
+      });
+      const deliveryChecklist = buildOrderDeliveryChecklist({
+        cabinetName: it.configuration?.model?.name || "Gabinete",
+        colorName: it.configuration?.color?.name || "",
+        quantity: it.quantity || 1,
+        monitor: it.configuration?.monitor,
+        monitorName: it.configuration?.monitor?.displayName,
+        printerName: it.configuration?.printer?.displayName,
+        readerName: it.configuration?.barcodeReader?.displayName,
+        includeAssemblyService: it.configuration?.includeAssemblyService,
+      });
+      return {
+        cabinet_name: it.configuration?.model?.name || "Gabinete Padrão",
+        color_name: it.configuration?.color?.name || "",
+        monitor_name: resolved.monitorDisplay,
+        printer_name: resolved.printerDisplay,
+        reader_name: resolved.isKit
+          ? resolved.hasReader
+            ? resolved.readerDisplay
+            : resolved.accessoriesSummary || "Kit Completo (Coolers + Régua + Cabos)"
+          : resolved.readerDisplay,
+        is_kit: resolved.isKit,
+        has_monitor_in_kit: resolved.hasMonitorInKit,
+        has_printer_in_kit: resolved.hasPrinterInKit,
+        delivery_checklist: deliveryChecklist,
+        quantity: it.quantity || 1,
+        unit_price_cents: it.unitPriceCents || 0,
+        subtotal_cents: it.subtotalCents || 0,
+      };
+    }),
+    payment: {
+      provider: o.payment?.provider || "mercadopago",
+      amount_cents: o.totalCents,
+      status: o.payment?.status || (o.status === "paid" ? "paid" : "pending"),
+      pix_code: o.payment?.pixCode || "",
+      payment_method: o.payment?.method || "pix",
+    },
+  };
+}
+
+/**
  * Consolida e normaliza todos os pedidos do Appwrite e do fallback local (`orders_local.json`),
  * servindo como fonte única de verdade para o Escritório e (após sanitização) para a Marcenaria.
  */
@@ -145,66 +211,7 @@ export async function loadConsolidatedOrders(): Promise<ConsolidatedOrdersResult
   localOrders.forEach((o) => {
     const existing = orderMap.get(o.orderNumber);
     if (!existing) {
-      orderMap.set(o.orderNumber, {
-        $id: o.id,
-        order_number: o.orderNumber,
-        status: o.status,
-        customer_name: o.customer.name,
-        customer_document: o.customer.document,
-        customer_email: o.customer.email,
-        customer_whatsapp: o.customer.whatsapp,
-        delivery_address_json: JSON.stringify(o.deliveryAddress || {}),
-        delivery_address: o.deliveryAddress || null,
-        shipping_method: o.shippingMethod || null,
-        manufacturing_sheets: o.manufacturingSheets || [],
-        subtotal_cents: o.subtotalCents,
-        shipping_cents: o.shippingCents,
-        total_cents: o.totalCents,
-        $createdAt: o.createdAt,
-        items: o.items.map((it) => {
-          const resolved = resolveKitEquipmentSummary({
-            monitor: it.configuration.monitor,
-            monitorName: it.configuration.monitor?.displayName,
-            printerName: it.configuration.printer?.displayName,
-            readerName: it.configuration.barcodeReader?.displayName,
-          });
-          const deliveryChecklist = buildOrderDeliveryChecklist({
-            cabinetName: it.configuration.model.name,
-            colorName: it.configuration.color.name,
-            quantity: it.quantity || 1,
-            monitor: it.configuration.monitor,
-            monitorName: it.configuration.monitor?.displayName,
-            printerName: it.configuration.printer?.displayName,
-            readerName: it.configuration.barcodeReader?.displayName,
-            includeAssemblyService: it.configuration.includeAssemblyService,
-          });
-          return {
-            cabinet_name: it.configuration.model.name,
-            color_name: it.configuration.color.name,
-            monitor_name: resolved.monitorDisplay,
-            printer_name: resolved.printerDisplay,
-            reader_name: resolved.isKit
-              ? resolved.hasReader
-                ? resolved.readerDisplay
-                : resolved.accessoriesSummary || "Kit Completo (Coolers + Régua + Cabos)"
-              : resolved.readerDisplay,
-            is_kit: resolved.isKit,
-            has_monitor_in_kit: resolved.hasMonitorInKit,
-            has_printer_in_kit: resolved.hasPrinterInKit,
-            delivery_checklist: deliveryChecklist,
-            quantity: it.quantity,
-            unit_price_cents: it.unitPriceCents,
-            subtotal_cents: it.subtotalCents,
-          };
-        }),
-        payment: {
-          provider: o.payment?.provider || "mercadopago",
-          amount_cents: o.totalCents,
-          status: o.payment?.status || (o.status === "paid" ? "paid" : "pending"),
-          pix_code: o.payment?.pixCode || "",
-          payment_method: o.payment?.method || "pix",
-        },
-      });
+      orderMap.set(o.orderNumber, normalizeLocalOrderToConsolidated(o));
     }
   });
 

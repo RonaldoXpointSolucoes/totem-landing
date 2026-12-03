@@ -9,8 +9,11 @@ import {
 import {
   extractColorSwatch,
   resolveCabinetImageUrl,
+  resolveLocalCabinetFallbackImageUrl,
+  handleCabinetImageError,
   extractProductionCardSummary,
 } from "../src/lib/production/cabinetVisuals";
+import { normalizeLocalOrderToConsolidated } from "../src/lib/orders/loadConsolidatedOrders";
 import {
   encodeProductionToken,
   decodeProductionToken,
@@ -412,6 +415,74 @@ function runTask3Tests() {
   console.log("✅ [Task 3] Contagem de colunas e pipeline validados!");
 }
 
+function runTask7Tests() {
+  console.log("🧪 [Task 7] Validando fallback de imagens e normalização local -> produção...");
+
+  assert.equal(
+    resolveLocalCabinetFallbackImageUrl("Gabinete de Parede", "Black White Bicolor"),
+    "/images/totems/wall/wall-black-white-39.webp"
+  );
+  assert.equal(
+    resolveLocalCabinetFallbackImageUrl("Gabinete Balcão Compacto", "Preto TX"),
+    "/images/totems/countertop/countertop-black-13.webp"
+  );
+
+  const fakeImg = {
+    src: "https://broken.example.com/bad.png",
+    dataset: {} as Record<string, string>,
+  } as unknown as HTMLImageElement;
+  handleCabinetImageError({ currentTarget: fakeImg }, "Gabinete de Parede", "Branco TX");
+  assert.equal(fakeImg.src, "/images/totems/wall/wall-white-1.webp");
+  assert.equal(fakeImg.dataset.fallbackApplied, "1");
+
+  // Chamada subsequente não sobrescreve nem entra em loop
+  fakeImg.src = "/custom-override.webp";
+  handleCabinetImageError({ currentTarget: fakeImg }, "Gabinete de Parede", "Preto TX");
+  assert.equal(fakeImg.src, "/custom-override.webp");
+
+  const normalizedLocal = normalizeLocalOrderToConsolidated({
+    id: "loc_1",
+    orderNumber: "TOT-2026-LOC1",
+    status: "paid",
+    createdAt: "2026-12-02T12:00:00Z",
+    subtotalCents: 200000,
+    shippingCents: 0,
+    totalCents: 200000,
+    customer: {
+      name: "Cliente Local",
+      document: "111.222.333-44",
+      email: "local@test.com",
+      whatsapp: "11999990000",
+    },
+    deliveryAddress: { city: "Taboão da Serra", state: "SP" },
+    items: [
+      {
+        quantity: 3,
+        unitPriceCents: 66666,
+        subtotalCents: 200000,
+        configuration: {
+          model: { name: "Gabinete de Parede" },
+          color: { name: "Preto TX" },
+          monitor: { displayName: "Dell 24" },
+          printer: { displayName: "Epson TM-T20X" },
+          barcodeReader: { displayName: "Control iD" },
+        },
+      },
+    ],
+    payment: { provider: "mercadopago", status: "paid", method: "pix" },
+  });
+
+  assert.equal(normalizedLocal.items[0].cabinet_name, "Gabinete de Parede");
+  assert.equal(normalizedLocal.items[0].color_name, "Preto TX");
+  assert.equal(normalizedLocal.items[0].quantity, 3);
+  const sanitized = sanitizeOrderForProduction(normalizedLocal);
+  assert.equal(sanitized.items[0].cabinet_name, "Gabinete de Parede");
+  assert.equal(sanitized.production_stage, "pre_production");
+
+  console.log("✅ [Task 7] Fallbacks visuais e normalização local verificados!");
+}
+
 runTask1Tests();
 runTask2Tests();
 runTask3Tests();
+runTask7Tests();

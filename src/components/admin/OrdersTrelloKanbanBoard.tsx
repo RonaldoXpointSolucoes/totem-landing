@@ -37,7 +37,10 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { resolveKitEquipmentSummary } from "@/modules/catalog/kitDefaults";
-import { extractProductionCardSummary } from "@/lib/production/cabinetVisuals";
+import {
+  extractProductionCardSummary,
+  handleCabinetImageError,
+} from "@/lib/production/cabinetVisuals";
 import { ColorSwatchDot } from "@/components/production/ProductionKanbanCard";
 
 export interface TrelloLabelItem {
@@ -1196,13 +1199,22 @@ export function OrdersTrelloKanbanBoard({
                               >
                                 <div className="flex items-start gap-2.5">
                                   {cardThumb && (
-                                    <div className="relative w-12 h-12 rounded-xl bg-white border border-slate-700 overflow-hidden flex items-center justify-center p-1 shrink-0 shadow-sm">
-                                      <img
-                                        src={cardThumb}
-                                        alt={firstVis?.cabinetShortLabel || "Gabinete"}
-                                        className="w-full h-full object-contain"
-                                      />
-                                      <span className="absolute -top-1 -right-1 px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-black leading-none shadow-sm">
+                                    <div className="relative w-12 h-12 shrink-0">
+                                      <div className="w-full h-full rounded-xl bg-white border border-slate-700 overflow-hidden flex items-center justify-center p-1 shadow-sm">
+                                        <img
+                                          src={cardThumb}
+                                          alt={firstVis?.cabinetShortLabel || "Gabinete"}
+                                          onError={(e) =>
+                                            handleCabinetImageError(
+                                              e,
+                                              firstVis?.cabinetName || firstItem?.cabinet_name,
+                                              firstVis?.color?.label || firstItem?.color_name
+                                            )
+                                          }
+                                          className="w-full h-full object-contain"
+                                        />
+                                      </div>
+                                      <span className="absolute -top-1.5 -right-1.5 z-10 px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-black leading-none shadow-sm ring-1 ring-white/30">
                                         {visualSummary.totalUnits}x
                                       </span>
                                     </div>

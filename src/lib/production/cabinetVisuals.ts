@@ -117,6 +117,50 @@ function resolveShortCabinetType(cabinetName?: string | null): string {
 }
 
 /**
+ * Retorna a imagem WebP local homologada conforme modelo do gabinete e cor escolhida.
+ */
+export function resolveLocalCabinetFallbackImageUrl(
+  cabinetName?: string | null,
+  colorName?: string | null
+): string {
+  const nameLower = String(cabinetName || "").toLowerCase();
+  const swatch = extractColorSwatch(colorName);
+  const isBlack = swatch.primaryHex === "#18181b" && !swatch.isDual;
+
+  if (nameLower.includes("balc") || nameLower.includes("mesa")) {
+    return isBlack
+      ? "/images/totems/countertop/countertop-black-13.webp"
+      : "/images/totems/countertop/countertop-white-1.webp";
+  }
+
+  if (nameLower.includes("parede")) {
+    if (swatch.isDual) return "/images/totems/wall/wall-black-white-39.webp";
+    return isBlack
+      ? "/images/totems/wall/wall-black-18.webp"
+      : "/images/totems/wall/wall-white-1.webp";
+  }
+
+  if (swatch.isDual) return "/images/totems/led/led-black-white-8.webp";
+  return isBlack
+    ? "/images/totems/floor/floor-black-31.webp"
+    : "/images/totems/floor/floor-white-1.webp";
+}
+
+/**
+ * Handler reutilizável de fallback visual caso uma URL remota antiga falhe no carregamento.
+ */
+export function handleCabinetImageError(
+  event: { currentTarget: HTMLImageElement },
+  cabinetName?: string | null,
+  colorName?: string | null
+): void {
+  const img = event.currentTarget;
+  if (!img || img.dataset.fallbackApplied === "1") return;
+  img.dataset.fallbackApplied = "1";
+  img.src = resolveLocalCabinetFallbackImageUrl(cabinetName, colorName);
+}
+
+/**
  * Resolve a foto real do gabinete considerando ficha salva, catálogo dinâmico e imagens locais WebP homologadas.
  */
 export function resolveCabinetImageUrl(
@@ -178,23 +222,7 @@ export function resolveCabinetImageUrl(
     }
   }
 
-  if (nameLower.includes("balc") || nameLower.includes("mesa")) {
-    return isBlack
-      ? "/images/totems/countertop/countertop-black-13.webp"
-      : "/images/totems/countertop/countertop-white-1.webp";
-  }
-
-  if (nameLower.includes("parede")) {
-    if (swatch.isDual) return "/images/totems/wall/wall-black-white-39.webp";
-    return isBlack
-      ? "/images/totems/wall/wall-black-18.webp"
-      : "/images/totems/wall/wall-white-1.webp";
-  }
-
-  if (swatch.isDual) return "/images/totems/led/led-black-white-8.webp";
-  return isBlack
-    ? "/images/totems/floor/floor-black-31.webp"
-    : "/images/totems/floor/floor-white-1.webp";
+  return resolveLocalCabinetFallbackImageUrl(item?.cabinet_name, item?.color_name);
 }
 
 function compactMonitorName(rawMonitor?: string | null, cutoutMonitorName?: string): string {

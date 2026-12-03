@@ -20,7 +20,10 @@ import {
   ProductionStageKey,
 } from "@/lib/production/productionStages";
 import { SanitizedProductionOrder } from "@/lib/production/sanitizeOrderForProduction";
-import { extractProductionCardSummary } from "@/lib/production/cabinetVisuals";
+import {
+  extractProductionCardSummary,
+  handleCabinetImageError,
+} from "@/lib/production/cabinetVisuals";
 import { ProductionKanbanCard } from "./ProductionKanbanCard";
 import { ProductionOrderModal } from "./ProductionOrderModal";
 import {
@@ -621,6 +624,7 @@ export function ProductionKanbanBoard({
               <img
                 src={zoomPhoto.url}
                 alt={zoomPhoto.title}
+                onError={(e) => handleCabinetImageError(e, zoomPhoto.title, zoomPhoto.title)}
                 className="max-h-[70vh] w-auto object-contain"
               />
             </div>

@@ -28,6 +28,7 @@ import {
 import {
   ColorSwatchSpec,
   extractProductionCardSummary,
+  handleCabinetImageError,
 } from "@/lib/production/cabinetVisuals";
 
 export interface ProductionKanbanCardProps {
@@ -242,6 +243,13 @@ export function ProductionKanbanCard({
             <img
               src={summary.primaryImageUrl}
               alt={firstItem?.cabinetName || "Gabinete"}
+              onError={(e) =>
+                handleCabinetImageError(
+                  e,
+                  firstItem?.cabinetName || order.items?.[0]?.cabinet_name,
+                  firstItem?.color?.label || order.items?.[0]?.color_name
+                )
+              }
               className="w-full h-full object-contain"
             />
             <span className="absolute bottom-1 right-1 p-0.5 rounded bg-slate-900/75 text-white opacity-0 group-hover/img:opacity-100 transition-opacity">
