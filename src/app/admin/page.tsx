@@ -23,6 +23,8 @@ import {
   OrdersTrelloKanbanBoard,
   TrelloCardMetadata,
 } from "@/components/admin/OrdersTrelloKanbanBoard";
+import { extractProductionCardSummary } from "@/lib/production/cabinetVisuals";
+import { ColorSwatchDot } from "@/components/production/ProductionKanbanCard";
 import CorreiosLabelModal from "@/components/admin/CorreiosLabelModal";
 import { CatalogManager } from "@/components/admin/CatalogManager";
 import { MarketingSettingsManager } from "@/components/admin/MarketingSettingsManager";
@@ -112,6 +114,8 @@ import {
   Wifi,
   WifiOff,
   Download,
+  Factory,
+  KeyRound,
 } from "lucide-react";
 
 interface OrderItem {
@@ -337,6 +341,76 @@ export default function AdminPage() {
   const [lastSyncTimeStr, setLastSyncTimeStr] = useState<string>("");
   const wakeLockSentinelRef = React.useRef<any>(null);
   const knownOrderIdsRef = React.useRef<Set<string>>(new Set());
+
+  // Estados do PWA Exclusivo da Marcenaria (/producao) & PIN do Chão de Fábrica
+  const [showProductionAccessModal, setShowProductionAccessModal] = useState(false);
+  const [prodConfigPin, setProdConfigPin] = useState("");
+  const [prodConfigBoardTitle, setProdConfigBoardTitle] = useState("Totem Pro • Linha CNC & Marcenaria");
+  const [prodConfigUpdatedAt, setProdConfigUpdatedAt] = useState<string | null>(null);
+  const [prodConfigLoading, setProdConfigLoading] = useState(false);
+  const [prodConfigSaving, setProdConfigSaving] = useState(false);
+  const [prodConfigError, setProdConfigError] = useState("");
+  const [prodConfigCopied, setProdConfigCopied] = useState(false);
+
+  const loadProductionWorkshopConfig = async () => {
+    setProdConfigLoading(true);
+    setProdConfigError("");
+    try {
+      const res = await fetch("/api/admin/production-config", { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setProdConfigError(data.error || "Não foi possível carregar o PIN da Marcenaria.");
+        return;
+      }
+      setProdConfigPin(data.config?.pin || "");
+      setProdConfigBoardTitle(data.config?.boardTitle || "Totem Pro • Linha CNC & Marcenaria");
+      setProdConfigUpdatedAt(data.config?.updatedAt || null);
+    } catch {
+      setProdConfigError("Erro de rede ao consultar configuração da Marcenaria.");
+    } finally {
+      setProdConfigLoading(false);
+    }
+  };
+
+  const handleOpenProductionAccessModal = () => {
+    setShowProductionAccessModal(true);
+    loadProductionWorkshopConfig();
+  };
+
+  const handleSaveProductionWorkshopConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedPin = prodConfigPin.trim();
+    if (cleanedPin.length < 4) {
+      setProdConfigError("Informe um PIN com pelo menos 4 caracteres.");
+      return;
+    }
+    setProdConfigSaving(true);
+    setProdConfigError("");
+    try {
+      const res = await fetch("/api/admin/production-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pin: cleanedPin,
+          boardTitle: prodConfigBoardTitle.trim() || "Totem Pro • Linha CNC & Marcenaria",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setProdConfigError(data.error || "Falha ao atualizar PIN da Marcenaria.");
+        return;
+      }
+      setProdConfigPin(data.config?.pin || cleanedPin);
+      setProdConfigBoardTitle(data.config?.boardTitle || prodConfigBoardTitle);
+      setProdConfigUpdatedAt(data.config?.updatedAt || new Date().toISOString());
+      setSaveSuccessMsg("PIN e título do PWA da Marcenaria atualizados com segurança!");
+      setTimeout(() => setSaveSuccessMsg(""), 4000);
+    } catch {
+      setProdConfigError("Erro ao salvar configuração do PWA da Marcenaria.");
+    } finally {
+      setProdConfigSaving(false);
+    }
+  };
 
   // Estados de Remarketing & Recuperação Comercial (Instância Comercial X-Point)
   const [showRemarketingPanel, setShowRemarketingPanel] = useState(false);
@@ -2689,6 +2763,17 @@ export default function AdminPage() {
               )}
             </button>
 
+            {/* Botão Direto: App PWA da Marcenaria (/producao) & PIN */}
+            <button
+              type="button"
+              onClick={handleOpenProductionAccessModal}
+              className="px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 active:scale-95 text-emerald-200 border border-emerald-400/45 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm"
+              title="Abrir App PWA da Marcenaria (/producao) e Gerenciar PIN do Chão de Fábrica"
+            >
+              <Factory className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              <span className="hidden lg:inline text-[11px] sm:text-xs text-white pwa-keep-white">Fábrica</span>
+            </button>
+
             {/* Alternador Rápido de Alerta Sonoro de Novo Pedido */}
             <button
               type="button"
@@ -3176,11 +3261,11 @@ export default function AdminPage() {
         {/* ======================================================== */}
         {activeTab === "orders" && (
           <div className="space-y-3.5 sm:space-y-5">
-            {/* Barra de Filtros, Busca e Modo de Visualização (2 Faixas Horizontais Proporcionais no PC / Deslizante no Mobile) */}
-            <div className="p-2.5 sm:p-3.5 rounded-2xl bg-slate-900/60 border border-slate-800/80 space-y-2.5 sm:space-y-3">
-              {/* FAIXA 1: Alternador de Visão + Busca + Ferramentas Comerciais (100% horizontal no PC) */}
+            {/* Barra de Filtros, Busca, Modo de Visualização & Atalho PWA Marcenaria */}
+            <div className="p-3 sm:p-4 rounded-2xl bg-slate-900/80 backdrop-blur-md border border-slate-800/80 shadow-xl space-y-3">
+              {/* FAIXA 1: Alternador de Visão + Busca + PWA Marcenaria + Ferramentas Comerciais */}
               <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5">
-                {/* Esquerda: Alternador Lista Simplificada vs Visão Detalhada vs Quadro Trello + Status de Sync Oculto */}
+                {/* Esquerda: Alternador Lista Executiva vs Visão Detalhada vs Quadro Kanban + Sync Oculto */}
                 <div className="flex items-center justify-between lg:justify-start gap-2.5 shrink-0">
                   <div className="inline-flex items-center p-1 bg-slate-950/90 border border-slate-800 rounded-xl shrink-0 w-full sm:w-auto">
                     <button
@@ -3191,10 +3276,10 @@ export default function AdminPage() {
                           ? "bg-indigo-600 text-white shadow-sm"
                           : "text-slate-400 hover:text-white"
                       }`}
-                      title="Visualização em lista simplificada e ágil"
+                      title="Visualização executiva compacta com resumo financeiro, logística e hardware"
                     >
                       <List className="w-3.5 h-3.5" />
-                      <span>Lista Simplificada</span>
+                      <span>Lista Executiva</span>
                     </button>
                     <button
                       type="button"
@@ -3204,7 +3289,7 @@ export default function AdminPage() {
                           ? "bg-indigo-600 text-white shadow-sm"
                           : "text-slate-400 hover:text-white"
                       }`}
-                      title="Visualização completa com todas as 3 colunas de produção abertas"
+                      title="Visualização completa com todas as 3 colunas de produção e auditoria abertas"
                     >
                       <Maximize2 className="w-3.5 h-3.5" />
                       <span>Visão Detalhada</span>
@@ -3217,10 +3302,10 @@ export default function AdminPage() {
                           ? "bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md shadow-indigo-500/30 border border-indigo-400/50"
                           : "text-indigo-300 hover:text-white hover:bg-indigo-500/10"
                       }`}
-                      title="Quadro Trello (Kanban) de alta performance com arrastar e soltar, etiquetas, checklists, prazos SLA e tela cheia"
+                      title="Quadro Kanban (Trello Escritório) com arrastar e soltar, valores, etiquetas, checklists e prazos"
                     >
                       <Columns3 className="w-3.5 h-3.5" />
-                      <span>Quadro Trello</span>
+                      <span>Quadro Kanban</span>
                     </button>
                   </div>
 
@@ -3230,12 +3315,12 @@ export default function AdminPage() {
                       title="Sincronização oculta ativa: verifica em segundo plano a cada 45s e só atualiza se houver mudança real"
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                      <span>Sync oculto • {lastSyncTimeStr}</span>
+                      <span>Sync • {lastSyncTimeStr}</span>
                     </span>
                   )}
                 </div>
 
-                {/* Direita: Campo de Busca + Central Remarketing + Calculadora MP */}
+                {/* Direita: Campo de Busca + PWA Marcenaria + Central Remarketing + Calculadora MP */}
                 <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 lg:justify-end">
                   {/* Campo de Busca */}
                   <div className="relative flex-1 min-w-[200px] lg:max-w-xs xl:max-w-sm">
@@ -3251,6 +3336,18 @@ export default function AdminPage() {
                       className="w-full pl-8 sm:pl-9 pr-3 py-2 bg-slate-950/90 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
                     />
                   </div>
+
+                  {/* Atalho Direto: PWA Exclusivo da Marcenaria (/producao) + PIN */}
+                  <button
+                    type="button"
+                    onClick={handleOpenProductionAccessModal}
+                    className="px-2.5 sm:px-3 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/45 transition-all active:scale-95 shrink-0 cursor-pointer"
+                    title="Abrir Kanban Exclusivo do Chão de Fábrica / Marcenaria (/producao) e gerenciar PIN"
+                  >
+                    <Factory className="w-3.5 h-3.5 shrink-0" />
+                    <span className="sm:hidden">Marcenaria</span>
+                    <span className="hidden sm:inline">PWA Marcenaria</span>
+                  </button>
 
                   {/* Botão Central de Remarketing & Recuperação Comercial (Comercial X-Point) */}
                   <button
@@ -3286,13 +3383,13 @@ export default function AdminPage() {
                   >
                     <CreditCard className="w-3.5 h-3.5 shrink-0" />
                     <span className="sm:hidden">Calc. MP</span>
-                    <span className="hidden sm:inline">Calculadora Cartão MP (100% PIX)</span>
+                    <span className="hidden sm:inline">Calculadora Cartão MP</span>
                   </button>
                 </div>
               </div>
 
-              {/* FAIXA 2: Filtros por Status ocupando 100% da largura horizontal no PC */}
-              <div className="flex items-center flex-nowrap lg:flex-wrap gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar -mx-1 px-1 pb-0.5 pt-2 border-t border-slate-800/70 snap-x">
+              {/* FAIXA 2: Filtros por Status Agrupados (Geral • Comercial • Fábrica & Logística) */}
+              <div className="flex items-center flex-nowrap lg:flex-wrap gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar -mx-1 px-1 pb-0.5 pt-2.5 border-t border-slate-800/70 snap-x">
                 <button
                   onClick={() => {
                     setStatusFilter("all");
@@ -3339,54 +3436,69 @@ export default function AdminPage() {
                     {adsRecords.length || 0}
                   </span>
                 </button>
-                {Object.entries(STATUS_CONFIG)
-                  .map(([key, config]) => {
-                    const count =
-                      typeof orderStatusCounts[key] === "number"
-                        ? orderStatusCounts[key]
-                        : orders.filter((o) => o.status === key).length;
-                    return { key, config, count };
-                  })
-                  .sort((a, b) => {
-                    const aHas = a.count > 0 || statusFilter === a.key ? 1 : 0;
-                    const bHas = b.count > 0 || statusFilter === b.key ? 1 : 0;
-                    return bHas - aHas;
-                  })
-                  .map(({ key, config, count }) => {
-                    const isActive = statusFilter === key;
-                    return (
-                      <button
-                        key={key}
-                        onClick={() => {
-                          setStatusFilter(key);
-                          loadOrders(key);
-                          if (key === "awaiting_payment") {
-                            setShowRemarketingPanel(true);
-                          }
-                        }}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 snap-start transition-all active:scale-95 border inline-flex items-center gap-1.5 cursor-pointer ${
-                          isActive
-                            ? "bg-indigo-600 text-white border-indigo-500 shadow-sm"
-                            : count > 0
-                            ? "bg-slate-950/90 text-slate-200 hover:bg-slate-800 border-indigo-500/35"
-                            : "bg-slate-950/60 text-slate-400 hover:bg-slate-800 border-slate-800/80"
-                        }`}
-                      >
-                        <span>{config.label}</span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold leading-none ${
-                            isActive
-                              ? "bg-white/25 text-white"
-                              : count > 0
-                              ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/35"
-                              : "bg-slate-800/80 text-slate-400 border border-slate-700/70"
-                          }`}
-                        >
-                          {count}
-                        </span>
-                      </button>
-                    );
-                  })}
+
+                {([
+                  {
+                    groupLabel: "Comercial",
+                    keys: ["awaiting_payment", "awaiting_custom_analysis", "custom_approved", "cancelled"],
+                  },
+                  {
+                    groupLabel: "Fábrica & Envio",
+                    keys: ["paid", "in_production", "ready", "shipped", "delivered"],
+                  },
+                ] as const).map((group) => (
+                  <React.Fragment key={group.groupLabel}>
+                    <span className="h-4 w-px bg-slate-800 shrink-0 mx-0.5" aria-hidden="true" />
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 shrink-0 px-1">
+                      {group.groupLabel}:
+                    </span>
+                    {group.keys
+                      .filter((k) => Boolean(STATUS_CONFIG[k]))
+                      .map((key) => {
+                        const config = STATUS_CONFIG[key];
+                        const count =
+                          typeof orderStatusCounts[key] === "number"
+                            ? orderStatusCounts[key]
+                            : orders.filter((o) => o.status === key).length;
+                        return { key, config, count };
+                      })
+                      .map(({ key, config, count }) => {
+                        const isActive = statusFilter === key;
+                        return (
+                          <button
+                            key={key}
+                            onClick={() => {
+                              setStatusFilter(key);
+                              loadOrders(key);
+                              if (key === "awaiting_payment") {
+                                setShowRemarketingPanel(true);
+                              }
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 snap-start transition-all active:scale-95 border inline-flex items-center gap-1.5 cursor-pointer ${
+                              isActive
+                                ? "bg-indigo-600 text-white border-indigo-500 shadow-sm"
+                                : count > 0
+                                ? "bg-slate-950/90 text-slate-200 hover:bg-slate-800 border-indigo-500/35"
+                                : "bg-slate-950/60 text-slate-400 hover:bg-slate-800 border-slate-800/80 opacity-80"
+                            }`}
+                          >
+                            <span>{config.label}</span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold leading-none ${
+                                isActive
+                                  ? "bg-white/25 text-white"
+                                  : count > 0
+                                  ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/35"
+                                  : "bg-slate-800/80 text-slate-400 border border-slate-700/70"
+                              }`}
+                            >
+                              {count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                  </React.Fragment>
+                ))}
               </div>
             </div>
 
@@ -3596,6 +3708,9 @@ export default function AdminPage() {
                   const firstSheet = sheets[0] || null;
                   const firstItemThumb = firstItem ? getItemCabinetImage(firstItem, firstSheet) : "";
                   const totalItemsQty = (order.items || []).reduce((acc, curr) => acc + (curr.quantity || 1), 0) || 1;
+                  const visualSummary = extractProductionCardSummary(order as any);
+                  const firstVisualItem = visualSummary.itemsSummary[0] || null;
+                  const rowCabinetThumb = visualSummary.primaryImageUrl || firstItemThumb;
                   const resolvedFirstItem = firstItem
                     ? resolveKitEquipmentSummary({
                         kitItemsSnapshot:
@@ -3727,25 +3842,64 @@ export default function AdminPage() {
                             </div>
                           </div>
 
-                          {/* 2. ITEM PRINCIPAL RESUMIDO (GABINETE + COR + EQUIPAMENTO PRINCIPAL) (3 colunas no PC) */}
-                          <div className="lg:col-span-3 flex items-center gap-2.5 p-2 lg:p-0 rounded-xl lg:rounded-none bg-slate-950/55 lg:bg-transparent border border-slate-800/70 lg:border-0 lg:border-l lg:border-slate-800/80 lg:pl-3 min-w-0">
-                            {firstItemThumb && (
-                              <div className="w-10 h-10 rounded-lg bg-white border border-slate-700 overflow-hidden flex items-center justify-center p-0.5 shrink-0">
-                                <img src={firstItemThumb} alt="Gabinete" className="w-full h-full object-contain" />
+                          {/* 2. ITEM PRINCIPAL RESUMIDO (FOTO, QTD, GABINETE + COR REAL + HARDWARE) (3 colunas no PC) */}
+                          <div className="lg:col-span-3 flex items-center gap-2.5 p-2 lg:p-0 rounded-xl lg:rounded-none bg-slate-950/80 lg:bg-transparent border border-slate-800/70 lg:border-0 lg:border-l lg:border-slate-800/80 lg:pl-3 min-w-0">
+                            {rowCabinetThumb && (
+                              <div className="relative w-11 h-11 rounded-xl bg-white border border-slate-700 overflow-hidden flex items-center justify-center p-0.5 shrink-0 shadow-sm">
+                                <img
+                                  src={rowCabinetThumb}
+                                  alt={firstVisualItem?.cabinetShortLabel || "Gabinete"}
+                                  className="w-full h-full object-contain"
+                                />
+                                <span className="absolute -top-1 -right-1 px-1 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-black leading-none shadow-sm">
+                                  {visualSummary.totalUnits}x
+                                </span>
                               </div>
                             )}
                             <div className="min-w-0 flex-1 space-y-1">
-                              <p className="font-bold text-slate-100 text-xs leading-snug break-words">
+                              <p className="font-extrabold text-slate-100 text-xs leading-snug break-words">
                                 {totalItemsQty}x{" "}
                                 {order.items?.map((it) => it.cabinet_name).join(", ") || "Gabinete Padrão"}
                               </p>
                               <div className="flex items-center gap-1 flex-wrap text-[10px]">
-                                {firstItem?.color_name && (
+                                {firstVisualItem ? (
+                                  <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 font-semibold">
+                                    <ColorSwatchDot swatch={firstVisualItem.color} size="sm" />
+                                    <span>{firstVisualItem.color.label}</span>
+                                  </span>
+                                ) : firstItem?.color_name ? (
                                   <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 font-semibold">
                                     {firstItem.color_name}
                                   </span>
-                                )}
-                                {resolvedFirstItem?.isKit ? (
+                                ) : null}
+                                {firstVisualItem ? (
+                                  <>
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded font-bold border truncate max-w-[155px] ${
+                                        firstVisualItem.monitorRemoved
+                                          ? "bg-rose-500/15 text-rose-300 border-rose-500/40"
+                                          : firstVisualItem.monitorCustom
+                                          ? "bg-amber-500/15 text-amber-300 border-amber-500/40"
+                                          : "bg-cyan-950/60 text-cyan-300 border-cyan-500/35"
+                                      }`}
+                                      title={`Tela/Monitor: ${firstVisualItem.monitorLabel}`}
+                                    >
+                                      🖥 {firstVisualItem.monitorRemoved ? "Sem Tela" : firstVisualItem.monitorLabel}
+                                    </span>
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded font-bold border truncate max-w-[155px] ${
+                                        firstVisualItem.printerRemoved
+                                          ? "bg-rose-500/15 text-rose-300 border-rose-500/40"
+                                          : firstVisualItem.printerCustom
+                                          ? "bg-amber-500/15 text-amber-300 border-amber-500/40"
+                                          : "bg-slate-800 text-slate-200 border-slate-700"
+                                      }`}
+                                      title={`Impressora: ${firstVisualItem.printerLabel}`}
+                                    >
+                                      🖨 {firstVisualItem.printerRemoved ? "Sem Impr." : firstVisualItem.printerLabel}
+                                    </span>
+                                  </>
+                                ) : resolvedFirstItem?.isKit ? (
                                   <span
                                     className={`px-1.5 py-0.5 rounded font-bold border ${
                                       !resolvedFirstItem.hasMonitorInKit || !resolvedFirstItem.hasPrinterInKit
@@ -3759,8 +3913,8 @@ export default function AdminPage() {
                                       : !resolvedFirstItem.hasMonitorInKit
                                       ? "Kit s/ Tela (+ Impr. 80mm)"
                                       : !resolvedFirstItem.hasPrinterInKit
-                                      ? "Kit Touch 23.8\" (s/ Impr.)"
-                                      : "Kit Completo (Touch 23.8\" + Impr.)"}
+                                      ? 'Kit Touch 23.8" (s/ Impr.)'
+                                      : 'Kit Completo (Touch 23.8" + Impr.)'}
                                   </span>
                                 ) : resolvedFirstItem?.monitorDisplay ? (
                                   <span
@@ -8060,6 +8214,162 @@ export default function AdminPage() {
             loadOrders();
           }}
         />
+      )}
+
+      {/* ======================================================== */}
+      {/* MODAL: ACESSO PWA DA MARCENARIA (/producao) & PIN DE FÁBRICA */}
+      {/* ======================================================== */}
+      {showProductionAccessModal && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-lg rounded-3xl bg-slate-900 border border-emerald-500/40 shadow-2xl overflow-hidden">
+            <div className="p-5 sm:p-6 border-b border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center shrink-0">
+                  <Factory className="w-5 h-5 text-emerald-300" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-white">
+                    PWA Exclusivo da Marcenaria
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Kanban isolado de produção CNC (sem preços, pagamentos ou dados fiscais)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowProductionAccessModal(false)}
+                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6 space-y-5">
+              {/* Atalhos Diretos da Fábrica */}
+              <div className="p-4 rounded-2xl bg-slate-950/90 border border-slate-800 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-emerald-400">
+                    Rota do Chão de Fábrica
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    /producao • PWA Independente
+                  </span>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <a
+                    href="/producao"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-extrabold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 transition-all"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    <span>Abrir Quadro da Marcenaria</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const prodUrl =
+                        typeof window !== "undefined"
+                          ? `${window.location.origin}/producao`
+                          : "https://totem.xpointsolucoes.com.br/producao";
+                      navigator.clipboard
+                        ?.writeText(`${prodUrl}\nPIN de Produção: ${prodConfigPin || "(consulte o admin)"}`)
+                        .then(() => {
+                          setProdConfigCopied(true);
+                          setTimeout(() => setProdConfigCopied(false), 3000);
+                        })
+                        .catch(() => {});
+                    }}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 border border-slate-700 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{prodConfigCopied ? "Link + PIN Copiados!" : "Copiar Link + PIN"}</span>
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  No tablet ou computador da marcenaria, acesse <strong className="text-slate-200 font-mono">/producao</strong> e clique em <strong className="text-slate-200">&ldquo;Instalar App da Fábrica&rdquo;</strong> para abrir em tela cheia sem acesso ao painel financeiro.
+                </p>
+              </div>
+
+              {/* Formulário Persistente de PIN da Marcenaria */}
+              <form onSubmit={handleSaveProductionWorkshopConfig} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+                    <span>PIN / Senha Fixa do Chão de Fábrica (mín. 4 dígitos)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={prodConfigLoading ? "Carregando..." : prodConfigPin}
+                    disabled={prodConfigLoading || prodConfigSaving}
+                    onChange={(e) => setProdConfigPin(e.target.value)}
+                    placeholder="Ex: cnc2026"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm font-mono font-bold text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-300">
+                    Título Exibido no Cabeçalho da Fábrica
+                  </label>
+                  <input
+                    type="text"
+                    value={prodConfigBoardTitle}
+                    disabled={prodConfigLoading || prodConfigSaving}
+                    onChange={(e) => setProdConfigBoardTitle(e.target.value)}
+                    placeholder="Totem Pro • Linha CNC & Marcenaria"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs font-semibold text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                {prodConfigError && (
+                  <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300 font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{prodConfigError}</span>
+                  </div>
+                )}
+
+                {prodConfigUpdatedAt && (
+                  <p className="text-[11px] text-slate-400 font-mono">
+                    Última atualização salva no Appwrite:{" "}
+                    {new Date(prodConfigUpdatedAt).toLocaleString("pt-BR")}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setShowProductionAccessModal(false)}
+                    className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs cursor-pointer"
+                  >
+                    Fechar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={prodConfigLoading || prodConfigSaving}
+                    className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-lg shadow-indigo-600/25 transition-all cursor-pointer"
+                  >
+                    {prodConfigSaving ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Salvando...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Save className="w-3.5 h-3.5" />
+                        <span>Salvar PIN da Marcenaria</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

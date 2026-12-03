@@ -37,6 +37,8 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { resolveKitEquipmentSummary } from "@/modules/catalog/kitDefaults";
+import { extractProductionCardSummary } from "@/lib/production/cabinetVisuals";
+import { ColorSwatchDot } from "@/components/production/ProductionKanbanCard";
 
 export interface TrelloLabelItem {
   id: string;
@@ -1023,6 +1025,7 @@ export function OrdersTrelloKanbanBoard({
                         (acc: number, curr: any) => acc + (curr.quantity || 1),
                         0
                       ) || 1;
+                    const visualSummary = extractProductionCardSummary(order);
                     const resolvedFirst = firstItem
                       ? resolveKitEquipmentSummary({
                           kitItemsSnapshot:
@@ -1182,61 +1185,89 @@ export function OrdersTrelloKanbanBoard({
                             )}
                           </div>
 
-                          {/* 3. RESUMO DO PRODUTO / GABINETE (OCULTÁVEL NO MODO SUPER COMPACTO) */}
-                          {!compactCardsMode && (
-                            <div
-                              onClick={() => setActiveTrelloCardOrderId(order.$id)}
-                              className="p-2 rounded-xl bg-slate-950/80 border border-slate-800/80 flex items-center gap-2.5 cursor-pointer hover:border-slate-700 transition-colors"
-                            >
-                              {firstItemThumb && (
-                                <div className="w-10 h-10 rounded-lg bg-white border border-slate-700 overflow-hidden flex items-center justify-center p-0.5 shrink-0">
-                                  <img
-                                    src={firstItemThumb}
-                                    alt="Gabinete"
-                                    className="w-full h-full object-contain"
-                                  />
-                                </div>
-                              )}
-                              <div className="min-w-0 flex-1 space-y-1">
-                                <p className="font-bold text-slate-100 text-xs leading-tight break-words">
-                                  {totalItemsQty}x{" "}
-                                  {order.items
-                                    ?.map((it: any) => it.cabinet_name)
-                                    .join(", ") || "Gabinete Padrão"}
-                                </p>
-                                <div className="flex items-center gap-1 flex-wrap text-[10px]">
-                                  {firstItem?.color_name && (
-                                    <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 font-semibold">
-                                      {cleanDisplayColor(firstItem.color_name)}
-                                    </span>
+                          {/* 3. RESUMO VISUAL DO PRODUTO / GABINETE + HARDWARE + COR REAL */}
+                          {!compactCardsMode && (() => {
+                            const firstVis = visualSummary.itemsSummary[0];
+                            const cardThumb = visualSummary.primaryImageUrl || firstItemThumb;
+                            return (
+                              <div
+                                onClick={() => setActiveTrelloCardOrderId(order.$id)}
+                                className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800/80 space-y-2 cursor-pointer hover:border-indigo-500/40 transition-colors"
+                              >
+                                <div className="flex items-start gap-2.5">
+                                  {cardThumb && (
+                                    <div className="relative w-12 h-12 rounded-xl bg-white border border-slate-700 overflow-hidden flex items-center justify-center p-1 shrink-0 shadow-sm">
+                                      <img
+                                        src={cardThumb}
+                                        alt={firstVis?.cabinetShortLabel || "Gabinete"}
+                                        className="w-full h-full object-contain"
+                                      />
+                                      <span className="absolute -top-1 -right-1 px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-black leading-none shadow-sm">
+                                        {visualSummary.totalUnits}x
+                                      </span>
+                                    </div>
                                   )}
-                                  {resolvedFirst?.isKit ? (
-                                    <span
-                                      className={`px-1.5 py-0.5 rounded font-bold border ${
-                                        !resolvedFirst.hasMonitorInKit ||
-                                        !resolvedFirst.hasPrinterInKit
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex items-start justify-between gap-1.5">
+                                      <p className="font-extrabold text-slate-100 text-xs leading-tight break-words">
+                                        {visualSummary.totalUnits}x{" "}
+                                        {visualSummary.itemsSummary
+                                          .map((it) => it.cabinetShortLabel || it.cabinetName)
+                                          .join(" + ") || "Gabinete Padrão"}
+                                      </p>
+                                    </div>
+
+                                    {firstVis && (
+                                      <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+                                        <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-md bg-slate-800 text-slate-200 border border-slate-700 font-bold">
+                                          <ColorSwatchDot swatch={firstVis.color} size="sm" />
+                                          <span>{firstVis.color.label}</span>
+                                        </span>
+                                        <span
+                                          className={`px-1.5 py-0.5 rounded-md font-bold border ${
+                                            firstVis.isOutOfStandard
+                                              ? "bg-amber-500/15 text-amber-300 border-amber-500/40"
+                                              : "bg-cyan-950/60 text-cyan-300 border-cyan-500/35"
+                                          }`}
+                                        >
+                                          {firstVis.kitModeLabel}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {firstVis && (
+                                  <div className="grid grid-cols-2 gap-1.5 text-[10px] pt-1 border-t border-slate-800/80">
+                                    <div
+                                      className={`px-1.5 py-1 rounded-lg border truncate font-semibold ${
+                                        firstVis.monitorRemoved
+                                          ? "bg-rose-500/15 text-rose-300 border-rose-500/40"
+                                          : firstVis.monitorCustom
                                           ? "bg-amber-500/15 text-amber-300 border-amber-500/40"
-                                          : "bg-cyan-950/60 text-cyan-300 border-cyan-500/35"
+                                          : "bg-slate-900/90 text-slate-200 border-slate-800"
                                       }`}
+                                      title={`Tela: ${firstVis.monitorLabel}`}
                                     >
-                                      {!resolvedFirst.hasMonitorInKit &&
-                                      !resolvedFirst.hasPrinterInKit
-                                        ? "Kit s/ Tela & s/ Impr."
-                                        : !resolvedFirst.hasMonitorInKit
-                                        ? "Kit s/ Tela (+ Impr.)"
-                                        : !resolvedFirst.hasPrinterInKit
-                                        ? 'Kit Touch 23.8" (s/ Impr.)'
-                                        : "Kit Completo"}
-                                    </span>
-                                  ) : (
-                                    <span className="px-1.5 py-0.5 rounded bg-slate-800/80 text-cyan-300 border border-cyan-500/30 font-semibold">
-                                      Só Gabinete
-                                    </span>
-                                  )}
-                                </div>
+                                      🖥 {firstVis.monitorRemoved ? "Sem Tela" : firstVis.monitorLabel}
+                                    </div>
+                                    <div
+                                      className={`px-1.5 py-1 rounded-lg border truncate font-semibold ${
+                                        firstVis.printerRemoved
+                                          ? "bg-rose-500/15 text-rose-300 border-rose-500/40"
+                                          : firstVis.printerCustom
+                                          ? "bg-amber-500/15 text-amber-300 border-amber-500/40"
+                                          : "bg-slate-900/90 text-slate-200 border-slate-800"
+                                      }`}
+                                      title={`Impressora: ${firstVis.printerLabel}`}
+                                    >
+                                      🖨 {firstVis.printerRemoved ? "Sem Impr." : firstVis.printerLabel}
+                                    </div>
+                                  </div>
+                                )}
                               </div>
-                            </div>
-                          )}
+                            );
+                          })()}
 
                           {/* 4. BARRA DE PROGRESSO DO CHECKLIST DE PRODUÇÃO (ESTILO TRELLO) */}
                           {totalChk > 0 && (

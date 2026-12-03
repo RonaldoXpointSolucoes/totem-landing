@@ -96,10 +96,17 @@ function getDueBadge(order: SanitizedProductionOrder) {
   };
 }
 
-export function ColorSwatchDot({ swatch }: { swatch: ColorSwatchSpec }) {
+export function ColorSwatchDot({
+  swatch,
+  size = "md",
+}: {
+  swatch: ColorSwatchSpec;
+  size?: "sm" | "md";
+}) {
+  const sizeClass = size === "sm" ? "w-3 h-3 border" : "w-4 h-4 border-2";
   return (
     <span
-      className="w-4 h-4 rounded-full border-2 border-white/60 shadow-sm shrink-0 inline-block"
+      className={`${sizeClass} rounded-full border-white/80 ring-1 ring-slate-400/70 shadow-sm shrink-0 inline-block`}
       style={
         swatch.isDual
           ? {
