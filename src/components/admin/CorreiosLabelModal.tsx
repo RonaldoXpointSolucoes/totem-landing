@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import QRCode from "qrcode";
 import {
   Printer,
@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   XCircle,
-  Settings,
   RefreshCw,
   X,
   Plus,
@@ -27,11 +26,47 @@ import {
   Terminal,
   Building2,
   Edit2,
-  Eye,
-  EyeOff,
   ExternalLink,
   QrCode,
+  KeyRound,
+  ArrowRight,
 } from "lucide-react";
+
+const CWS_ACCESS_TOKEN_URL = "https://cws.correios.com.br/acesso-componentes";
+
+function renderTextWithCwsLink(text: string): React.ReactNode {
+  const splitRegex = /(https?:\/\/cws\.correios\.com\.br[^\s),]*|cws\.correios\.com\.br[^\s),]*)/gi;
+  const matchRegex = /^(https?:\/\/)?cws\.correios\.com\.br/i;
+  const parts = text.split(splitRegex);
+  if (parts.length <= 1) return text;
+  return parts.map((part, idx) => {
+    if (matchRegex.test(part)) {
+      const trailingMatch = part.match(/([.,;:]+)$/);
+      const trailing = trailingMatch ? trailingMatch[1] : "";
+      const cleanPart = trailing ? part.slice(0, -trailing.length) : part;
+      const rawHref = cleanPart.startsWith("http") ? cleanPart : `https://${cleanPart}`;
+      const normalizedHref =
+        rawHref === "https://cws.correios.com.br" || rawHref === "https://cws.correios.com.br/"
+          ? CWS_ACCESS_TOKEN_URL
+          : rawHref;
+      return (
+        <React.Fragment key={idx}>
+          <a
+            href={normalizedHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline decoration-blue-500/60 text-blue-700 hover:text-blue-900 font-bold inline-flex items-center gap-0.5"
+          >
+            <span>{cleanPart}</span>
+            <ExternalLink className="w-3 h-3 inline shrink-0" />
+          </a>
+          {trailing}
+        </React.Fragment>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
 
 interface CorreiosPickupAddress {
   id: string;
@@ -140,6 +175,7 @@ interface CorreiosLabelModalProps {
   orderId: string;
   orderNumber: string;
   onClose: () => void;
+  onOpenCorreiosConfig?: () => void;
   onLabelSaved?: (shipment: CorreiosShipmentRecord) => void;
 }
 
@@ -217,14 +253,13 @@ export default function CorreiosLabelModal({
   orderId,
   orderNumber,
   onClose,
+  onOpenCorreiosConfig,
   onLabelSaved,
 }: CorreiosLabelModalProps) {
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<"shipment" | "diagnostics">("shipment");
   const [submittingMode, setSubmittingMode] = useState<"cws_live" | "simplified" | null>(null);
-  const [showActivationWizard, setShowActivationWizard] = useState(false);
-  const [showCwsPassword, setShowCwsPassword] = useState(false);
-  const [savingConfig, setSavingConfig] = useState(false);
-  const [testingCws, setTestingCws] = useState(false);
+  const [showPickupManager, setShowPickupManager] = useState(false);
   const [syncingPanel, setSyncingPanel] = useState(false);
   const [panelPrepostagens, setPanelPrepostagens] = useState<
     Array<{
@@ -248,11 +283,19 @@ export default function CorreiosLabelModal({
   const [feedback, setFeedback] = useState<{ type: "success" | "warn" | "error"; text: string } | null>(null);
   const [copiedTracking, setCopiedTracking] = useState<string | null>(null);
   const [copiedLog, setCopiedLog] = useState(false);
+  const feedbackRef = useRef<HTMLDivElement | null>(null);
+
+  const openExclusiveCorreiosScreen = () => {
+    if (onOpenCorreiosConfig) {
+      onOpenCorreiosConfig();
+    } else if (typeof window !== "undefined") {
+      window.location.href = "/admin/correios";
+    }
+  };
 
   // Estado da Trilha de Migalhas (Breadcrumbs de Diagnóstico da API)
   const [breadcrumbs, setBreadcrumbs] = useState<CorreiosApiBreadcrumb[]>([]);
   const [expandedStepNumbers, setExpandedStepNumbers] = useState<Set<number>>(new Set());
-  const [showBreadcrumbsPanel, setShowBreadcrumbsPanel] = useState(false);
 
   // Gerenciador de Endereços de Coleta / Remetente
   const [pickupAddresses, setPickupAddresses] = useState<CorreiosPickupAddress[]>([
@@ -350,14 +393,7 @@ export default function CorreiosLabelModal({
               },
             }));
 
-            // Se ainda não há Token CWS configurado e o pedido ainda não tem pré-postagem oficial na CWS,
-            // abre automaticamente o assistente para evitar geração acidental só local.
-            if (
-              !json.contractConfig.hasCwsPassword &&
-              json.existingShipment?.mode !== "cws_live"
-            ) {
-              setShowActivationWizard(true);
-            }
+            setActiveTab("shipment");
 
             if (Array.isArray(json.contractConfig.pickupAddresses) && json.contractConfig.pickupAddresses.length > 0) {
               setPickupAddresses(json.contractConfig.pickupAddresses);
@@ -646,79 +682,10 @@ export default function CorreiosLabelModal({
     }
   };
 
-  const handleSaveContractConfig = async () => {
-    setSavingConfig(true);
-    setFeedback(null);
-    try {
-      const res = await fetch(`/api/admin/orders/${orderId}/correios-label`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "save_config",
-          config: {
-            ...contractConfig,
-            pickupAddresses,
-            selectedPickupAddressId: selectedPickupId,
-          },
-        }),
-      });
-      const json = await res.json();
-      if (json.ok) {
-        if (json.contractConfig) {
-          setContractConfig((prev) => ({ ...prev, ...json.contractConfig, cwsPassword: "" }));
-        }
-        setFeedback({
-          type: json.authCheck && !json.authCheck.ok ? "warn" : "success",
-          text:
-            json.authCheck && !json.authCheck.ok
-              ? `Dados salvos! Aviso na validação do Token CWS: ${json.authCheck.error}`
-              : json.message || "Configurações do Contrato Correios salvas!",
-        });
-      } else {
-        setFeedback({ type: "error", text: json.error || "Falha ao salvar configurações." });
-      }
-    } catch (err: any) {
-      setFeedback({ type: "error", text: "Erro de rede: " + err?.message });
-    } finally {
-      setSavingConfig(false);
+  const handleSyncCwsPanel = async (switchToDiagnosticsTab = true) => {
+    if (switchToDiagnosticsTab) {
+      setActiveTab("diagnostics");
     }
-  };
-
-  const handleTestCwsConnection = async () => {
-    setTestingCws(true);
-    setFeedback(null);
-    try {
-      const res = await fetch(`/api/admin/orders/${orderId}/correios-label`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "test_cws_connection",
-          config: {
-            ...contractConfig,
-            pickupAddresses,
-            selectedPickupAddressId: selectedPickupId,
-          },
-        }),
-      });
-      const json = await res.json();
-      if (json.contractConfig) {
-        setContractConfig((prev) => ({ ...prev, ...json.contractConfig, cwsPassword: "" }));
-      }
-      setFeedback({
-        type: json.ok ? "success" : "error",
-        text: json.message || json.error || "Teste concluído.",
-      });
-      if (json.ok) {
-        void handleSyncCwsPanel();
-      }
-    } catch (err: any) {
-      setFeedback({ type: "error", text: "Erro ao testar conexão CWS: " + err?.message });
-    } finally {
-      setTestingCws(false);
-    }
-  };
-
-  const handleSyncCwsPanel = async () => {
     setSyncingPanel(true);
     try {
       const res = await fetch(`/api/admin/orders/${orderId}/correios-label`, {
@@ -818,6 +785,18 @@ export default function CorreiosLabelModal({
   };
 
   const handleGenerateLabel = async (mode: "cws_live" | "simplified") => {
+    const isCwsReady = Boolean(contractConfig.hasCwsPassword && contractConfig.cwsIsVerified);
+    if (mode === "cws_live" && !isCwsReady) {
+      setFeedback({
+        type: "error",
+        text: "A Chave API dos Correios (Token CWS) ainda não foi validada. Clique no botão 'Configurar & Validar Chave CWS' para autenticar uma única vez na tela exclusiva.",
+      });
+      setTimeout(() => {
+        feedbackRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 60);
+      return;
+    }
+
     setSubmittingMode(mode);
     setFeedback(null);
 
@@ -854,11 +833,27 @@ export default function CorreiosLabelModal({
           volumes,
         }),
       });
-      const json = await res.json();
+      const rawText = await res.text();
+      let json: any = {};
+      try {
+        json = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        json = {
+          ok: false,
+          error: `Resposta inesperada do servidor (HTTP ${res.status}): ${rawText.slice(0, 180)}`,
+        };
+      }
+
+      if (json.contractConfig) {
+        setContractConfig((prev) => ({
+          ...prev,
+          ...json.contractConfig,
+          cwsPassword: json.contractConfig.hasCwsPassword ? "" : prev.cwsPassword,
+        }));
+      }
 
       if (Array.isArray(json.breadcrumbs)) {
         setBreadcrumbs(json.breadcrumbs);
-        setShowBreadcrumbsPanel(true);
 
         const autoExpand = new Set<number>();
         for (const b of json.breadcrumbs as CorreiosApiBreadcrumb[]) {
@@ -867,15 +862,6 @@ export default function CorreiosLabelModal({
           }
         }
         setExpandedStepNumbers(autoExpand);
-
-        const credFailed = (json.breadcrumbs as CorreiosApiBreadcrumb[]).some(
-          (b) =>
-            (b.code === "CONTRACT_CREDENTIALS" || b.code === "CWS_TOKEN_AUTH") &&
-            b.status === "error"
-        );
-        if (credFailed) {
-          setShowActivationWizard(true);
-        }
       }
 
       if (json.shipment?.recipient) {
@@ -886,13 +872,18 @@ export default function CorreiosLabelModal({
       }
 
       if (!res.ok || !json.ok) {
+        const failText =
+          json.message ||
+          json.error ||
+          "Falha ao lançar pré-postagem na API dos Correios. Confira o diagnóstico passo a passo.";
         setFeedback({
           type: "error",
-          text:
-            json.message ||
-            json.error ||
-            "Falha ao lançar pré-postagem na API dos Correios. Confira abaixo a Trilha de Migalhas com o passo exato onde parou.",
+          text: failText,
         });
+        setActiveTab("diagnostics");
+        setTimeout(() => {
+          feedbackRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }, 80);
         return;
       }
 
@@ -901,13 +892,17 @@ export default function CorreiosLabelModal({
         setVolumes(json.shipment.volumes);
       }
 
+      setActiveTab("shipment");
       setFeedback({
         type: "success",
         text: json.message,
       });
+      setTimeout(() => {
+        feedbackRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 80);
 
       if (mode === "cws_live") {
-        void handleSyncCwsPanel();
+        void handleSyncCwsPanel(false);
       }
 
       if (onLabelSaved && json.shipment) {
@@ -918,6 +913,9 @@ export default function CorreiosLabelModal({
         type: "error",
         text: "Erro de comunicação ao processar pré-postagem: " + err?.message,
       });
+      setTimeout(() => {
+        feedbackRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 80);
     } finally {
       setSubmittingMode(null);
     }
@@ -1373,1514 +1371,1499 @@ export default function CorreiosLabelModal({
     } catch {}
   };
 
+  const hasCwsCredentialReady = Boolean(
+    contractConfig.hasCwsPassword && contractConfig.cwsIsVerified
+  );
   const hasFailedBreadcrumbs = breadcrumbs.some((b) => b.status === "error");
+  const failedBreadcrumbCount = breadcrumbs.filter((b) => b.status === "error").length;
+  const totalVolumeWeightKg = volumes.reduce((acc, v) => acc + (Number(v.weightGrams) || 0) / 1000, 0);
+  const totalDeclaredReais = volumes.reduce((acc, v) => acc + (Number(v.declaredValueReais) || 0), 0);
+  const isShipmentOfficiallyRegistered = Boolean(
+    generatedShipment &&
+      generatedShipment.mode === "cws_live" &&
+      generatedShipment.volumes.some((v) => Boolean(v.prepostagemId && v.trackingCode))
+  );
 
   return (
-    <div className="fixed inset-0 z-[90] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-      <div className="bg-slate-900 border border-slate-700/90 rounded-3xl w-full max-w-5xl shadow-2xl overflow-hidden my-auto max-h-[95vh] flex flex-col">
-        {/* Cabeçalho do Modal */}
-        <div className="px-4 py-3.5 sm:px-6 sm:py-4 bg-gradient-to-r from-amber-500/15 via-slate-900 to-cyan-500/10 border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0 shadow-lg shadow-amber-500/20">
-              <Printer className="w-6 h-6" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-base sm:text-lg font-black text-white tracking-tight">
-                  Etiqueta Correios & Pré-Postagem API
-                </h2>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-400/20 text-amber-300 border border-amber-400/40">
-                  Contrato AG {contractConfig.contractNumber}
-                </span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-800 text-cyan-300 border border-slate-700">
-                  Cartão {contractConfig.postcardNumber}
-                </span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 inline-flex items-center gap-1">
-                  <QrCode className="w-3 h-3" />
-                  <span>QR Code 2D Incluso</span>
-                </span>
+    <div className="fixed inset-0 z-[90] bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto">
+      <div className="bg-white border border-slate-200 rounded-t-[28px] sm:rounded-3xl w-full max-w-5xl shadow-2xl overflow-hidden max-h-[96dvh] sm:max-h-[92vh] flex flex-col text-slate-900">
+        {/* Handle visual Mobile Bottom Sheet */}
+        <div className="sm:hidden w-12 h-1.5 rounded-full bg-slate-300 mx-auto mt-2.5 mb-0.5 shrink-0" />
+
+        {/* Cabeçalho SaaS Limpo */}
+        <div className="px-4 py-3 sm:px-6 sm:py-4 bg-gradient-to-r from-slate-50 via-white to-amber-50/70 border-b border-slate-200 shrink-0 space-y-3">
+          <div className="flex items-start sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0 shadow-md shadow-amber-400/25">
+                <Printer className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
-              <p className="text-xs text-slate-400 truncate">
-                Pedido <strong className="text-white font-mono">#{orderNumber}</strong> • Coleta Ativa:{" "}
-                <strong className="text-emerald-400">{activePickup?.label || contractConfig.senderName}</strong>
-              </p>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight truncate">
+                    Etiqueta Correios & Pré-Postagem
+                  </h2>
+                  <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    <QrCode className="w-3 h-3" />
+                    <span>QR Code 2D</span>
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 truncate mt-0.5">
+                  Pedido <strong className="text-slate-900 font-mono">#{orderNumber}</strong> • Contrato{" "}
+                  <strong className="font-mono text-slate-800">{contractConfig.contractNumber}</strong> • Coleta:{" "}
+                  <strong className="text-emerald-700">{activePickup?.city || "Taboão da Serra"}/{activePickup?.state || "SP"}</strong>
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {/* Pílula Clicável para Tela Exclusiva Correios CWS */}
+              <button
+                type="button"
+                onClick={openExclusiveCorreiosScreen}
+                className={`hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold border transition-all active:scale-95 cursor-pointer ${
+                  hasCwsCredentialReady
+                    ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200"
+                    : "bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 shadow-sm"
+                }`}
+                title="Abrir Tela Exclusiva Correios CWS (Chave API & Teste)"
+              >
+                {hasCwsCredentialReady ? (
+                  <>
+                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                    <span>CWS Validado</span>
+                  </>
+                ) : (
+                  <>
+                    <KeyRound className="w-4 h-4 text-amber-600" />
+                    <span>Validar Chave CWS</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 flex items-center justify-center transition-colors active:scale-95 cursor-pointer"
+                aria-label="Fechar modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {breadcrumbs.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowBreadcrumbsPanel((prev) => !prev)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-all cursor-pointer ${
-                  hasFailedBreadcrumbs
-                    ? "bg-rose-500/20 text-rose-300 border-rose-500/50"
-                    : "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
-                }`}
-                title="Exibir ou ocultar a Trilha de Migalhas (Log de Execução da API Correios)"
-              >
-                <Terminal className="w-3.5 h-3.5" />
-                <span>Log Migalhas ({breadcrumbs.length})</span>
-              </button>
-            )}
-
+          {/* Barra de Navegação Limpa em 2 Abas (Etiqueta | Diagnóstico & Painel) */}
+          <div className="grid grid-cols-2 gap-1.5 sm:gap-2 p-1.5 bg-slate-100 rounded-2xl border border-slate-200">
             <button
               type="button"
-              onClick={() => void handleSyncCwsPanel()}
-              disabled={syncingPanel}
-              className="px-3 py-1.5 rounded-xl text-xs font-bold border bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border-cyan-500/40 flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
-              title="Consultar ao vivo na API CWS dos Correios as pré-postagens visíveis no painel prepostagem.correios.com.br"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncingPanel ? "animate-spin" : ""}`} />
-              <span>{syncingPanel ? "Consultando CWS..." : "Consultar Painel Correios"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowActivationWizard((prev) => !prev)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-all cursor-pointer ${
-                showActivationWizard
-                  ? "bg-amber-400 text-slate-950 border-amber-300"
-                  : contractConfig.hasCwsPassword
-                  ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
-                  : "bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/50"
+              onClick={() => setActiveTab("shipment")}
+              className={`min-h-[44px] px-3 sm:px-4 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer ${
+                activeTab === "shipment"
+                  ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
               }`}
-              title="Abrir Assistente Passo a Passo para configurar ou ativar o Módulo API Correios CWS"
             >
-              <Settings className="w-3.5 h-3.5" />
-              <span>
-                {contractConfig.hasCwsPassword
-                  ? "Módulo API CWS Ativo"
-                  : "Ativar API CWS (Passo a Passo)"}
+              <Package className="w-4 h-4 shrink-0 text-indigo-600" />
+              <span className="truncate">
+                <span className="sm:hidden">1. Etiqueta ({volumes.length})</span>
+                <span className="hidden sm:inline">1. Emitir Etiqueta &amp; Volumes</span>
               </span>
+              {isShipmentOfficiallyRegistered ? (
+                <span className="hidden md:inline-flex px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-black">
+                  Emitida
+                </span>
+              ) : (
+                <span className="hidden md:inline-flex px-1.5 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[10px] font-black">
+                  {volumes.length} vol
+                </span>
+              )}
             </button>
 
             <button
               type="button"
-              onClick={onClose}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
-              aria-label="Fechar modal"
+              onClick={() => setActiveTab("diagnostics")}
+              className={`min-h-[44px] px-3 sm:px-4 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer ${
+                activeTab === "diagnostics"
+                  ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+              }`}
             >
-              <X className="w-5 h-5" />
+              <Terminal
+                className={`w-4 h-4 shrink-0 ${
+                  hasFailedBreadcrumbs ? "text-rose-600" : "text-cyan-700"
+                }`}
+              />
+              <span className="truncate">
+                <span className="sm:hidden">2. Logs ({breadcrumbs.length})</span>
+                <span className="hidden sm:inline">2. Diagnóstico &amp; Painel CWS</span>
+              </span>
+              {failedBreadcrumbCount > 0 ? (
+                <span className="px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[10px] font-black shrink-0">
+                  {failedBreadcrumbCount}!
+                </span>
+              ) : breadcrumbs.length > 0 ? (
+                <span className="hidden md:inline-flex px-1.5 py-0.5 rounded-md bg-cyan-100 text-cyan-800 text-[10px] font-black">
+                  {breadcrumbs.length}
+                </span>
+              ) : null}
             </button>
           </div>
         </div>
 
-        {/* Corpo Principal com Scroll */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
+        {/* Corpo Principal */}
+        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1 bg-slate-50/70">
           {loading ? (
             <div className="py-16 text-center space-y-3">
-              <RefreshCw className="w-8 h-8 text-amber-400 animate-spin mx-auto" />
-              <p className="text-sm text-slate-300 font-semibold">
+              <RefreshCw className="w-8 h-8 text-amber-500 animate-spin mx-auto" />
+              <p className="text-sm text-slate-700 font-semibold">
                 Validando dados reais do pedido e consultando DNE Correios...
               </p>
             </div>
           ) : (
             <>
-              {/* Feedback de Operação */}
-              {panelSyncMeta && (
-                <div
-                  className={`p-3.5 rounded-2xl border text-xs space-y-2 ${
-                    panelSyncMeta.error
-                      ? "bg-rose-950/35 border-rose-500/40 text-rose-200"
-                      : "bg-cyan-950/30 border-cyan-500/40 text-cyan-100"
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="font-extrabold flex items-center gap-2">
-                      <Terminal className="w-4 h-4 text-cyan-400" />
-                      <span>
-                        {panelSyncMeta.error
-                          ? "Falha ao consultar Painel Oficial dos Correios (CWS v2)"
-                          : `Painel Correios (prepostagem.correios.com.br) — ${panelPrepostagens.length} registro(s) recente(s) encontrado(s)`}
-                      </span>
-                    </div>
-                    {panelSyncMeta.authIdCorreios && (
-                      <span className="text-[11px] font-mono text-cyan-300">
-                        idCorreios: {panelSyncMeta.authIdCorreios}
-                      </span>
-                    )}
-                  </div>
-                  {panelSyncMeta.error ? (
-                    <p className="text-[11px] text-rose-300">{panelSyncMeta.error}</p>
-                  ) : panelPrepostagens.length === 0 ? (
-                    <p className="text-[11px] text-slate-300">
-                      A API dos Correios respondeu normalmente, mas ainda não há pré-postagens ativas neste contrato/usuário.
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">
-                      {panelPrepostagens.slice(0, 8).map((item) => (
-                        <div
-                          key={`${item.id}-${item.codigoObjeto}`}
-                          className="p-2 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between gap-2 text-[11px]"
-                        >
-                          <div className="min-w-0">
-                            <div className="font-mono font-bold text-amber-300 truncate">
-                              {item.codigoObjeto || item.id}
-                            </div>
-                            <div className="text-slate-400 truncate">
-                              {item.destinatarioNome || "Destinatário"} • CEP {item.destinatarioCep}
-                            </div>
-                          </div>
-                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold text-[10px] shrink-0">
-                            {item.status}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
+              {/* Alerta Global de Operação */}
               {feedback && (
                 <div
-                  className={`p-3.5 rounded-2xl border text-xs flex items-start justify-between gap-3 ${
+                  ref={feedbackRef}
+                  className={`p-3.5 rounded-2xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm ${
                     feedback.type === "success"
-                      ? "bg-emerald-950/40 border-emerald-500/50 text-emerald-200"
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-900"
                       : feedback.type === "warn"
-                      ? "bg-amber-950/40 border-amber-500/50 text-amber-200"
-                      : "bg-rose-950/40 border-rose-500/50 text-rose-200"
+                      ? "bg-amber-50 border-amber-300 text-amber-950"
+                      : "bg-rose-50 border-rose-200 text-rose-900"
                   }`}
                 >
-                  <div className="flex items-start gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0">
                     {feedback.type === "success" ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                     ) : feedback.type === "warn" ? (
-                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                     ) : (
-                      <XCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      <XCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                     )}
-                    <span className="font-semibold leading-relaxed">{feedback.text}</span>
+                    <span className="font-semibold leading-relaxed break-words">
+                      {renderTextWithCwsLink(feedback.text)}
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setFeedback(null)}
-                    className="text-slate-400 hover:text-white"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                    {feedback.type === "error" && !hasCwsCredentialReady && (
+                      <button
+                        type="button"
+                        onClick={openExclusiveCorreiosScreen}
+                        className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] active:scale-95 cursor-pointer"
+                      >
+                        Abrir Tela Correios CWS
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setFeedback(null)}
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-black/5 cursor-pointer"
+                      aria-label="Fechar aviso"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               )}
 
-              {/* ===================================================================== */}
-              {/* ASSISTENTE COMPLETO PASSO A PASSO DE ATIVAÇÃO DO MÓDULO API CWS        */}
-              {/* ===================================================================== */}
-              {showActivationWizard && (
-                <div className="p-4 sm:p-5 rounded-2xl bg-slate-950 border-2 border-amber-500/60 space-y-4 shadow-xl">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <ShieldCheck className="w-5 h-5 text-amber-400" />
-                        <h3 className="text-sm font-black uppercase tracking-wider text-white">
-                          Assistente Passo a Passo — Ativação do Módulo Oficial API Correios (CWS)
-                        </h3>
+              {/* ================================================================= */}
+              {/* ABA 1: EMITIR ETIQUETA, DESTINATÁRIO, COLETA & VOLUMES            */}
+              {/* ================================================================= */}
+              {activeTab === "shipment" && (
+                <div className="space-y-4">
+                  {/* Aviso claro quando ainda não há Token CWS validado */}
+                  {!hasCwsCredentialReady && (
+                    <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start gap-2.5 text-xs text-amber-950">
+                        <KeyRound className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                        <span>
+                          A Chave API (Token CWS) dos Correios ainda precisa ser validada{" "}
+                          <strong>uma única vez</strong> na tela exclusiva para nunca mais ser solicitada aqui.
+                        </span>
                       </div>
-                      <p className="text-xs text-slate-400">
-                        Siga os 3 passos abaixo para conectar seu contrato{" "}
-                        <strong className="text-white">{contractConfig.contractNumber}</strong> diretamente ao sistema web
-                        dos Correios e gerar códigos de rastreio automaticamente.
-                      </p>
+                      <button
+                        type="button"
+                        onClick={openExclusiveCorreiosScreen}
+                        className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 font-black text-xs inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                      >
+                        <span>Configurar &amp; Validar Chave CWS</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowActivationWizard(false)}
-                      className="text-xs text-slate-400 hover:text-white px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 self-start"
+                  )}
+
+                  {/* Cartão da Etiqueta Já Gerada (se houver) */}
+                  {generatedShipment && (
+                    <div
+                      className={`p-4 rounded-2xl border-2 flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white shadow-sm ${
+                        isShipmentOfficiallyRegistered
+                          ? "border-emerald-300"
+                          : "border-amber-300"
+                      }`}
                     >
-                      Fechar Assistente
-                    </button>
-                  </div>
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {isShipmentOfficiallyRegistered ? (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Lançada no Painel Oficial Correios (CWS)</span>
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-900 border border-amber-300 inline-flex items-center gap-1">
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              <span>Rascunho Local — Não Lançada no Painel Correios</span>
+                            </span>
+                          )}
+                          <span className="text-xs font-extrabold text-slate-900">
+                            {generatedShipment.serviceName} (Cód. {generatedShipment.serviceCode})
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            • {generatedShipment.volumes.length} volume(s)
+                          </span>
+                        </div>
 
-                  {/* 3 Passos Visuais */}
-                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 text-xs">
-                    {/* PASSO 1 */}
-                    <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-emerald-500/40 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 font-black text-[10px] uppercase">
-                          Passo 1 • Concluído
-                        </span>
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        {!isShipmentOfficiallyRegistered && (
+                          <p className="text-xs text-amber-900 leading-relaxed">
+                            Este rascunho serve apenas para conferência local. Para aparecer em{" "}
+                            <strong>prepostagem.correios.com.br</strong>, clique em{" "}
+                            <strong>&quot;Lançar na API Correios &amp; Gerar Etiqueta&quot;</strong> no rodapé.
+                          </p>
+                        )}
+
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {generatedShipment.volumes.map((v, i) => (
+                            <div
+                              key={i}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-mono text-slate-900"
+                            >
+                              <span className="text-slate-500 font-sans text-[10px] font-bold">
+                                Vol {i + 1}:
+                              </span>
+                              <strong>
+                                {v.trackingCode ? v.trackingCode : "Aguardando CWS"}
+                              </strong>
+                              {v.prepostagemId && (
+                                <span className="text-[10px] font-sans text-emerald-700 font-bold">
+                                  (ID {v.prepostagemId.slice(0, 8)}…)
+                                </span>
+                              )}
+                              {v.trackingCode && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyTracking(v.trackingCode!)}
+                                  className="text-slate-500 hover:text-slate-900 ml-1 cursor-pointer"
+                                  title="Copiar código de rastreio"
+                                >
+                                  {copiedTracking === v.trackingCode ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                      <h4 className="font-extrabold text-white text-xs">
-                        1. Dados do Contrato & Cartão
-                      </h4>
-                      <p className="text-[11px] text-slate-400 leading-relaxed">
-                        Seu Contrato AG e Cartão de Postagem da X-Point já estão homologados:
-                      </p>
-                      <div className="grid grid-cols-2 gap-2 pt-1">
-                        <div>
-                          <label className="block text-[9px] font-bold uppercase text-slate-400 mb-0.5">
-                            Contrato AG
-                          </label>
-                          <input
-                            type="text"
-                            value={contractConfig.contractNumber}
-                            onChange={(e) =>
-                              setContractConfig((p) => ({ ...p, contractNumber: e.target.value }))
-                            }
-                            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono text-xs"
-                          />
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handlePrintLabels("thermal_100x150", generatedShipment)}
+                          className="min-h-[42px] px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
+                        >
+                          <Printer className="w-4 h-4" />
+                          <span>Etiqueta 100x150mm</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handlePrintLabels("a4_full", generatedShipment)}
+                          className="min-h-[42px] px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
+                        >
+                          <FileText className="w-4 h-4" />
+                          <span>A4 + Declaração</span>
+                        </button>
+
+                        {generatedShipment.officialLabelPdfBase64 && (
+                          <button
+                            type="button"
+                            onClick={handleDownloadOfficialCwsPdf}
+                            className="min-h-[42px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <FileText className="w-4 h-4" />
+                            <span>PDF Oficial CWS</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Endereço de Coleta / Remetente Compacto */}
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                          <Building2 className="w-4 h-4" />
                         </div>
-                        <div>
-                          <label className="block text-[9px] font-bold uppercase text-slate-400 mb-0.5">
-                            Cartão Postagem
-                          </label>
-                          <input
-                            type="text"
-                            value={contractConfig.postcardNumber}
-                            onChange={(e) =>
-                              setContractConfig((p) => ({ ...p, postcardNumber: e.target.value }))
-                            }
-                            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono text-xs"
-                          />
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-black uppercase tracking-wider text-emerald-700">
+                            Coleta / Remetente Ativo
+                          </div>
+                          {activePickup && (
+                            <p className="text-xs text-slate-700 truncate">
+                              <strong className="text-slate-900">{activePickup.label}</strong> •{" "}
+                              {activePickup.street}, {activePickup.number} — {activePickup.city}/{activePickup.state} (CEP{" "}
+                              <span className="font-mono font-bold">{formatCepMask(activePickup.cep)}</span>)
+                            </p>
+                          )}
                         </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setShowPickupManager((p) => !p)}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <span>{showPickupManager || editingPickup ? "Fechar Endereços" : "Trocar / Editar Coleta"}</span>
+                          {showPickupManager || editingPickup ? (
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          )}
+                        </button>
                       </div>
                     </div>
 
-                    {/* PASSO 2 */}
-                    <div className="p-3.5 rounded-2xl bg-slate-900/90 border-2 border-amber-500/50 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 font-black text-[10px] uppercase">
-                          Passo 2 • Credencial CWS
-                        </span>
-                        <a
-                          href="https://cws.correios.com.br"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[10px] font-bold text-cyan-300 hover:underline inline-flex items-center gap-1"
-                        >
-                          <span>Abrir Portal CWS</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      </div>
-                      <h4 className="font-extrabold text-white text-xs">
-                        2. Inserir Código de Acesso à API (Token)
-                      </h4>
-                      <ol className="text-[10px] text-slate-300 space-y-0.5 list-decimal list-inside leading-snug">
-                        <li>Acesse <strong>cws.correios.com.br</strong> com seu login Meu Correios</li>
-                        <li>Clique em <strong>Gestão de Acesso a API&apos;s</strong></li>
-                        <li>Gere/copie o <strong>Código de Acesso</strong> e cole abaixo:</li>
-                      </ol>
-                      <div className="space-y-2 pt-1">
-                        <div>
-                          <label className="block text-[9px] font-bold uppercase text-slate-400 mb-0.5">
-                            Usuário Meu Correios (idCorreios)
-                          </label>
-                          <input
-                            type="text"
-                            value={contractConfig.cwsUser}
-                            onChange={(e) =>
-                              setContractConfig((p) => ({ ...p, cwsUser: e.target.value }))
-                            }
-                            placeholder="Seu login ou CNPJ (11040282000177)"
-                            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono text-xs"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[9px] font-bold uppercase text-amber-300 mb-0.5">
-                            Código de Acesso à API (Token CWS) *
-                          </label>
-                          <div className="flex items-center gap-1">
-                            <input
-                              type={showCwsPassword ? "text" : "password"}
-                              value={contractConfig.cwsPassword}
-                              onChange={(e) =>
-                                setContractConfig((p) => ({ ...p, cwsPassword: e.target.value }))
-                              }
-                              placeholder="Cole aqui a chave gerada no CWS"
-                              className="w-full bg-slate-950 border border-amber-500/60 rounded-lg px-2.5 py-1.5 text-white font-mono text-xs"
-                            />
+                    {(showPickupManager || editingPickup) && (
+                      <div className="pt-3 border-t border-slate-200 space-y-3">
+                        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                          <div className="md:col-span-7">
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                              Unidade de Coleta / Expedição
+                            </label>
+                            <select
+                              value={selectedPickupId}
+                              onChange={(e) => handleSelectPickupAddress(e.target.value)}
+                              className="w-full min-h-[42px] bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 font-bold cursor-pointer"
+                            >
+                              {pickupAddresses.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.label} (CEP {formatCepMask(p.cep)})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="md:col-span-5 flex flex-wrap gap-2 justify-end">
                             <button
                               type="button"
-                              onClick={() => setShowCwsPassword((prev) => !prev)}
-                              className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white border border-slate-700 cursor-pointer"
-                              title="Mostrar ou ocultar Token CWS"
+                              onClick={handleStartEditPickupAddress}
+                              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                             >
-                              {showCwsPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                              <Edit2 className="w-3.5 h-3.5" />
+                              <span>Alterar Atual</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleStartNewPickupAddress}
+                              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Novo Endereço</span>
                             </button>
                           </div>
                         </div>
+
+                        {activePickup && !editingPickup && (
+                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
+                            <strong>{activePickup.senderName}</strong> • CNPJ{" "}
+                            <span className="font-mono">{formatDocMask(activePickup.cnpj)}</span> •{" "}
+                            {activePickup.street}, nº {activePickup.number}{" "}
+                            {activePickup.complement ? `(${activePickup.complement})` : ""} —{" "}
+                            {activePickup.neighborhood} • {activePickup.city}/{activePickup.state}
+                          </div>
+                        )}
+
+                        {editingPickup && (
+                          <div className="p-4 rounded-2xl bg-slate-50 border-2 border-emerald-300 space-y-3 text-xs">
+                            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                              <span className="font-black text-emerald-800 uppercase text-[11px]">
+                                {isNewPickup
+                                  ? "Cadastrar Novo Endereço de Coleta"
+                                  : "Editar Endereço de Coleta"}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {!isNewPickup && pickupAddresses.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeletePickupAddress(editingPickup.id)}
+                                    className="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Excluir</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingPickup(null)}
+                                  className="text-slate-500 hover:text-slate-900 p-1 cursor-pointer"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                              <div>
+                                <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                  Apelido da Unidade
+                                </label>
+                                <input
+                                  type="text"
+                                  value={editingPickup.label}
+                                  onChange={(e) =>
+                                    setEditingPickup((p) => (p ? { ...p, label: e.target.value } : null))
+                                  }
+                                  placeholder="Ex: Fábrica CNC / Galpão 2"
+                                  className="w-full min-h-[38px] bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-900 font-semibold"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                  Razão Social Remetente
+                                </label>
+                                <input
+                                  type="text"
+                                  value={editingPickup.senderName}
+                                  onChange={(e) =>
+                                    setEditingPickup((p) => (p ? { ...p, senderName: e.target.value } : null))
+                                  }
+                                  className="w-full min-h-[38px] bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-900"
+                                />
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                    CNPJ / CPF
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={editingPickup.cnpj}
+                                    onChange={(e) =>
+                                      setEditingPickup((p) => (p ? { ...p, cnpj: e.target.value } : null))
+                                    }
+                                    className="w-full min-h-[38px] bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-900 font-mono"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                    Telefone
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={editingPickup.phone}
+                                    onChange={(e) =>
+                                      setEditingPickup((p) => (p ? { ...p, phone: e.target.value } : null))
+                                    }
+                                    className="w-full min-h-[38px] bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-900 font-mono"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-6 gap-2.5">
+                              <div>
+                                <label className="block text-[10px] font-bold uppercase text-emerald-700 mb-1">
+                                  CEP Coleta
+                                </label>
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="text"
+                                    value={editingPickup.cep}
+                                    onChange={(e) =>
+                                      setEditingPickup((p) => (p ? { ...p, cep: e.target.value } : null))
+                                    }
+                                    placeholder="06754160"
+                                    className="w-full min-h-[38px] bg-white border border-emerald-400 rounded-xl px-2 py-1.5 text-slate-900 font-mono font-bold"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={lookingUpPickupCep}
+                                    onClick={handleLookupPickupCep}
+                                    className="min-w-[38px] min-h-[38px] rounded-xl bg-white hover:bg-slate-100 text-emerald-700 border border-slate-300 flex items-center justify-center cursor-pointer"
+                                    title="Buscar endereço pelo CEP no DNE"
+                                  >
+                                    <Search className={`w-3.5 h-3.5 ${lookingUpPickupCep ? "animate-spin" : ""}`} />
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="sm:col-span-2">
+                                <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                  Logradouro
+                                </label>
+                                <input
+                                  type="text"
+                                  value={editingPickup.street}
+                                  onChange={(e) =>
+                                    setEditingPickup((p) => (p ? { ...p, street: e.target.value } : null))
+                                  }
+                                  className="w-full min-h-[38px] bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-900"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                  Número
+                                </label>
+                                <input
+                                  type="text"
+                                  value={editingPickup.number}
+                                  onChange={(e) =>
+                                    setEditingPickup((p) => (p ? { ...p, number: e.target.value } : null))
+                                  }
+                                  className="w-full min-h-[38px] bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-900"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                  Complemento
+                                </label>
+                                <input
+                                  type="text"
+                                  value={editingPickup.complement}
+                                  onChange={(e) =>
+                                    setEditingPickup((p) => (p ? { ...p, complement: e.target.value } : null))
+                                  }
+                                  className="w-full min-h-[38px] bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-900"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                  Bairro
+                                </label>
+                                <input
+                                  type="text"
+                                  value={editingPickup.neighborhood}
+                                  onChange={(e) =>
+                                    setEditingPickup((p) =>
+                                      p ? { ...p, neighborhood: e.target.value } : null
+                                    )
+                                  }
+                                  className="w-full min-h-[38px] bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-900"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={editingPickup.city}
+                                  onChange={(e) =>
+                                    setEditingPickup((p) => (p ? { ...p, city: e.target.value } : null))
+                                  }
+                                  placeholder="Cidade"
+                                  className="min-h-[38px] bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-900 text-xs w-44"
+                                />
+                                <input
+                                  type="text"
+                                  maxLength={2}
+                                  value={editingPickup.state}
+                                  onChange={(e) =>
+                                    setEditingPickup((p) =>
+                                      p ? { ...p, state: e.target.value.toUpperCase() } : null
+                                    )
+                                  }
+                                  placeholder="UF"
+                                  className="min-h-[38px] bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-900 font-bold text-xs w-16 uppercase"
+                                />
+                              </div>
+
+                              <div className="flex items-center gap-2 justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingPickup(null)}
+                                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs cursor-pointer"
+                                >
+                                  Cancelar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleSavePickupAddressModal}
+                                  className="min-h-[40px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs cursor-pointer"
+                                >
+                                  Salvar Coleta Ativa
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Grid Principal: 1. Destinatário & Serviço | 2. Volumes & Medidas */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                    {/* COLUNA ESQUERDA: Destinatário & Modalidade */}
+                    <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-4">
+                      <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+                        <span className="text-xs font-black uppercase tracking-wider text-indigo-700 flex items-center gap-1.5">
+                          <MapPin className="w-4 h-4" />
+                          <span>1. Destinatário &amp; Serviço</span>
+                        </span>
+                        <span className="text-[11px] font-mono text-slate-500">
+                          Origem {formatCepMask(activePickup?.cep || contractConfig.senderAddress.cep)}
+                        </span>
+                      </div>
+
+                      {/* Seletor Rápido SEDEX (03220) vs PAC (03298) */}
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setServiceCode(contractConfig.sedexServiceCode || "03220")}
+                          className={`p-3 rounded-xl border text-left transition-all active:scale-95 cursor-pointer ${
+                            serviceCode !== "03298"
+                              ? "bg-amber-50 border-amber-400 text-slate-900 shadow-sm ring-1 ring-amber-300"
+                              : "bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-black text-xs text-amber-900">SEDEX</span>
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                              03220
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 mt-0.5">Seguro 019 VDS</p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setServiceCode(contractConfig.pacServiceCode || "03298")}
+                          className={`p-3 rounded-xl border text-left transition-all active:scale-95 cursor-pointer ${
+                            serviceCode === "03298"
+                              ? "bg-cyan-50 border-cyan-500 text-slate-900 shadow-sm ring-1 ring-cyan-300"
+                              : "bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-black text-xs text-cyan-900">PAC</span>
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                              03298
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 mt-0.5">Seguro 064 VDS</p>
+                        </button>
+                      </div>
+
+                      {/* Campos do Destinatário */}
+                      <div className="space-y-2.5 text-xs">
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                            Nome / Razão Social do Destinatário
+                          </label>
+                          <input
+                            type="text"
+                            value={recipient.name}
+                            onChange={(e) => setRecipient((p) => ({ ...p, name: e.target.value }))}
+                            className="w-full min-h-[40px] bg-slate-50 focus:bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-semibold"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                              CPF / CNPJ (Obrigatório API)
+                            </label>
+                            <input
+                              type="text"
+                              value={recipient.document}
+                              onChange={(e) => setRecipient((p) => ({ ...p, document: e.target.value }))}
+                              className="w-full min-h-[40px] bg-slate-50 focus:bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                              CEP Destino (DNE)
+                            </label>
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                value={recipient.cep}
+                                onChange={(e) => setRecipient((p) => ({ ...p, cep: e.target.value }))}
+                                placeholder="00000-000"
+                                className="w-full min-h-[40px] bg-slate-50 focus:bg-white border border-cyan-500 rounded-xl px-2.5 py-2 text-cyan-800 font-mono font-bold"
+                              />
+                              <button
+                                type="button"
+                                disabled={lookingUpCep}
+                                onClick={handleLookupRecipientCep}
+                                className="min-w-[40px] min-h-[40px] rounded-xl bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 flex items-center justify-center shrink-0 cursor-pointer"
+                                title="Validar e preencher endereço pelo CEP na base DNE/ViaCEP"
+                              >
+                                <Search className={`w-4 h-4 ${lookingUpCep ? "animate-spin" : ""}`} />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2">
+                          <div className="col-span-2">
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                              Logradouro (Rua / Av.)
+                            </label>
+                            <input
+                              type="text"
+                              value={recipient.street}
+                              onChange={(e) => setRecipient((p) => ({ ...p, street: e.target.value }))}
+                              className="w-full min-h-[40px] bg-slate-50 focus:bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                              Número
+                            </label>
+                            <input
+                              type="text"
+                              value={recipient.number}
+                              onChange={(e) => setRecipient((p) => ({ ...p, number: e.target.value }))}
+                              className="w-full min-h-[40px] bg-slate-50 focus:bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                              Bairro
+                            </label>
+                            <input
+                              type="text"
+                              value={recipient.neighborhood}
+                              onChange={(e) => setRecipient((p) => ({ ...p, neighborhood: e.target.value }))}
+                              className="w-full min-h-[40px] bg-slate-50 focus:bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                              Complemento
+                            </label>
+                            <input
+                              type="text"
+                              value={recipient.complement}
+                              onChange={(e) => setRecipient((p) => ({ ...p, complement: e.target.value }))}
+                              placeholder="Sala, Galpão..."
+                              className="w-full min-h-[40px] bg-slate-50 focus:bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2">
+                          <div className="col-span-2">
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                              Cidade
+                            </label>
+                            <input
+                              type="text"
+                              value={recipient.city}
+                              onChange={(e) => setRecipient((p) => ({ ...p, city: e.target.value }))}
+                              className="w-full min-h-[40px] bg-slate-50 focus:bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                              UF
+                            </label>
+                            <input
+                              type="text"
+                              maxLength={2}
+                              value={recipient.state}
+                              onChange={(e) =>
+                                setRecipient((p) => ({ ...p, state: e.target.value.toUpperCase() }))
+                              }
+                              className="w-full min-h-[40px] bg-slate-50 focus:bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-bold uppercase"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                              Nº Nota Fiscal (Opcional)
+                            </label>
+                            <input
+                              type="text"
+                              value={invoiceNumber}
+                              onChange={(e) => setInvoiceNumber(e.target.value)}
+                              placeholder="Vazio = Decl. Conteúdo"
+                              className="w-full min-h-[38px] bg-slate-50 focus:bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-slate-900 font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                              Observação na Etiqueta
+                            </label>
+                            <input
+                              type="text"
+                              value={observations}
+                              onChange={(e) => setObservations(e.target.value)}
+                              className="w-full min-h-[38px] bg-slate-50 focus:bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-slate-900"
+                            />
+                          </div>
+                        </div>
                       </div>
                     </div>
 
-                    {/* PASSO 3 */}
-                    <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-cyan-500/40 flex flex-col justify-between space-y-2.5">
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="px-2 py-0.5 rounded-md bg-cyan-500/20 text-cyan-300 font-black text-[10px] uppercase">
-                            Passo 3 • Ativação
-                          </span>
-                          <Zap className="w-4 h-4 text-cyan-400" />
+                    {/* COLUNA DIREITA: Volumes (Caixas), Pesos & Valor Declarado */}
+                    <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3.5 flex flex-col justify-between">
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-black uppercase tracking-wider text-amber-700 flex items-center gap-1.5">
+                              <Package className="w-4 h-4" />
+                              <span>2. Volumes / Embalagens ({volumes.length})</span>
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-[10px] font-bold">
+                              {totalVolumeWeightKg.toFixed(1)} kg • VD R$ {totalDeclaredReais.toFixed(0)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleAddVolume}
+                            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Adicionar Volume</span>
+                          </button>
                         </div>
-                        <h4 className="font-extrabold text-white text-xs">
-                          3. Testar & Ativar Módulo CWS
-                        </h4>
-                        <p className="text-[11px] text-slate-400 leading-relaxed">
-                          Clique no botão abaixo para salvar seu Token CWS e autenticar seu Cartão de Postagem{" "}
-                          <strong className="text-white">{contractConfig.postcardNumber}</strong> ao vivo na API dos
-                          Correios.
+
+                        <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+                          {volumes.map((vol, idx) => (
+                            <div
+                              key={idx}
+                              className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 flex-1 min-w-0">
+                                  <span className="px-2 py-1 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 font-black text-[11px] shrink-0">
+                                    VOL {idx + 1}/{volumes.length}
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={vol.label}
+                                    onChange={(e) =>
+                                      setVolumes((prev) =>
+                                        prev.map((v, i) => (i === idx ? { ...v, label: e.target.value } : v))
+                                      )
+                                    }
+                                    className="flex-1 min-w-0 min-h-[36px] bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-slate-900 font-semibold text-xs"
+                                  />
+                                </div>
+                                {volumes.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveVolume(idx)}
+                                    className="min-w-[36px] min-h-[36px] rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 flex items-center justify-center cursor-pointer"
+                                    title="Remover este volume"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </div>
+
+                              {/* Presets Rápidos Homologados */}
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span className="text-slate-500 font-bold flex items-center gap-1">
+                                  <Zap className="w-3 h-3 text-amber-600" />
+                                  <span>Presets:</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleApplyVolumePreset(idx, "balcao_16kg")}
+                                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold cursor-pointer"
+                                >
+                                  Balcão (68x65x23cm • 16kg)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleApplyVolumePreset(idx, "kit_balcao_22kg")}
+                                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold cursor-pointer"
+                                >
+                                  Kit Balcão (68x65x23cm • 22kg)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleApplyVolumePreset(idx, "parede_16kg")}
+                                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold cursor-pointer"
+                                >
+                                  Parede (90x45x20cm • 16kg)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleApplyVolumePreset(idx, "kit_completo_26kg")}
+                                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold cursor-pointer"
+                                >
+                                  Kit Reforçado (96x45x42cm • 26kg)
+                                </button>
+                              </div>
+
+                              {/* Medidas, Peso, Valor Declarado & Rastreio */}
+                              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                                <div>
+                                  <label className="block text-[9px] font-bold uppercase text-slate-600 mb-0.5">
+                                    Comp. (cm)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    value={vol.lengthCm}
+                                    onChange={(e) =>
+                                      setVolumes((prev) =>
+                                        prev.map((v, i) =>
+                                          i === idx ? { ...v, lengthCm: Number(e.target.value) } : v
+                                        )
+                                      )
+                                    }
+                                    className="w-full min-h-[38px] bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-slate-900 font-mono"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[9px] font-bold uppercase text-slate-600 mb-0.5">
+                                    Larg. (cm)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    value={vol.widthCm}
+                                    onChange={(e) =>
+                                      setVolumes((prev) =>
+                                        prev.map((v, i) =>
+                                          i === idx ? { ...v, widthCm: Number(e.target.value) } : v
+                                        )
+                                      )
+                                    }
+                                    className="w-full min-h-[38px] bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-slate-900 font-mono"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[9px] font-bold uppercase text-slate-600 mb-0.5">
+                                    Alt. (cm)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    value={vol.heightCm}
+                                    onChange={(e) =>
+                                      setVolumes((prev) =>
+                                        prev.map((v, i) =>
+                                          i === idx ? { ...v, heightCm: Number(e.target.value) } : v
+                                        )
+                                      )
+                                    }
+                                    className="w-full min-h-[38px] bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-slate-900 font-mono"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[9px] font-bold uppercase text-slate-600 mb-0.5">
+                                    Peso (kg)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    step="0.5"
+                                    value={(vol.weightGrams / 1000).toFixed(1)}
+                                    onChange={(e) =>
+                                      setVolumes((prev) =>
+                                        prev.map((v, i) =>
+                                          i === idx
+                                            ? { ...v, weightGrams: Math.round(Number(e.target.value) * 1000) }
+                                            : v
+                                        )
+                                      )
+                                    }
+                                    className="w-full min-h-[38px] bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-slate-900 font-mono"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[9px] font-bold uppercase text-amber-700 mb-0.5">
+                                    Seguro VD (R$)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    step="10"
+                                    value={vol.declaredValueReais}
+                                    onChange={(e) =>
+                                      setVolumes((prev) =>
+                                        prev.map((v, i) =>
+                                          i === idx
+                                            ? { ...v, declaredValueReais: Number(e.target.value) }
+                                            : v
+                                        )
+                                      )
+                                    }
+                                    className="w-full min-h-[38px] bg-white border border-amber-400 rounded-lg px-2 py-1.5 text-amber-900 font-mono font-bold"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[9px] font-bold uppercase text-cyan-700 mb-0.5">
+                                    Rastreio Oficial
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={vol.trackingCode || ""}
+                                    placeholder="Via API"
+                                    onChange={(e) =>
+                                      setVolumes((prev) =>
+                                        prev.map((v, i) =>
+                                          i === idx
+                                            ? { ...v, trackingCode: e.target.value.toUpperCase() }
+                                            : v
+                                        )
+                                      )
+                                    }
+                                    className="w-full min-h-[38px] bg-white border border-cyan-400 rounded-lg px-2 py-1.5 text-cyan-800 font-mono text-[11px]"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="pt-2.5 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                        <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer font-medium">
+                          <input
+                            type="checkbox"
+                            checked={includeDeclarationInPrint}
+                            onChange={(e) => setIncludeDeclarationInPrint(e.target.checked)}
+                            className="rounded border-slate-300 text-amber-500 focus:ring-amber-400 w-4 h-4"
+                          />
+                          <span>Imprimir Declaração de Conteúdo na mesma folha A4 abaixo da etiqueta</span>
+                        </label>
+                        <span className="text-[11px] text-slate-500 shrink-0">
+                          Agência: <strong className="text-slate-800">{contractConfig.agency}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ================================================================= */}
+              {/* ABA 2: DIAGNÓSTICO EM MIGALHAS & PAINEL OFICIAL CORREIOS          */}
+              {/* ================================================================= */}
+              {activeTab === "diagnostics" && (
+                <div className="space-y-4">
+                  {/* Card 1: Painel Oficial Correios ao Vivo */}
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <Terminal className="w-4 h-4 text-cyan-700" />
+                          <h3 className="text-sm font-black text-slate-900">
+                            Pré-Postagens no Painel Oficial Correios (CWS v2)
+                          </h3>
+                        </div>
+                        <p className="text-xs text-slate-600">
+                          Consulte ao vivo os objetos já registrados em{" "}
+                          <strong className="text-slate-900">prepostagem.correios.com.br</strong>.
                         </p>
                       </div>
 
-                      <div className="space-y-2 pt-1">
-                        <button
-                          type="button"
-                          disabled={testingCws || savingConfig}
-                          onClick={handleTestCwsConnection}
-                          className="w-full py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-amber-400/20 cursor-pointer disabled:opacity-50"
-                        >
-                          <RefreshCw className={`w-4 h-4 ${testingCws ? "animate-spin" : ""}`} />
-                          <span>
-                            {testingCws
-                              ? "Autenticando nos Correios..."
-                              : "Salvar & Ativar Módulo API CWS"}
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={savingConfig}
-                          onClick={handleSaveContractConfig}
-                          className="w-full py-1.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-[11px] cursor-pointer"
-                        >
-                          {savingConfig ? "Salvando..." : "Apenas Salvar Dados"}
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        disabled={syncingPanel}
+                        onClick={() => void handleSyncCwsPanel(true)}
+                        className="min-h-[42px] px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 active:scale-95 text-white font-black text-xs inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        <RefreshCw className={`w-4 h-4 ${syncingPanel ? "animate-spin" : ""}`} />
+                        <span>
+                          {syncingPanel ? "Consultando Correios..." : "Consultar Painel Correios"}
+                        </span>
+                      </button>
                     </div>
-                  </div>
-                </div>
-              )}
 
-              {/* ===================================================================== */}
-              {/* TRILHA DE MIGALHAS (BREADCRUMB LOG PASSO A PASSO DA API DOS CORREIOS) */}
-              {/* ===================================================================== */}
-              {showBreadcrumbsPanel && breadcrumbs.length > 0 && (
-                <div
-                  className={`p-4 rounded-2xl border-2 space-y-3 ${
-                    hasFailedBreadcrumbs
-                      ? "bg-rose-950/20 border-rose-500/50"
-                      : "bg-emerald-950/20 border-emerald-500/50"
-                  }`}
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <Terminal
-                        className={`w-4 h-4 ${
-                          hasFailedBreadcrumbs ? "text-rose-400" : "text-emerald-400"
+                    {panelSyncMeta && (
+                      <div
+                        className={`p-3.5 rounded-xl border text-xs space-y-2 ${
+                          panelSyncMeta.error
+                            ? "bg-rose-50 border-rose-200 text-rose-900"
+                            : "bg-cyan-50/70 border-cyan-200 text-slate-900"
                         }`}
-                      />
-                      <h3 className="text-xs font-black uppercase tracking-wider text-white">
-                        Rastreamento em Migalhas da Execução API Correios (Passo a Passo)
-                      </h3>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleCopyFullDiagnosticLog}
-                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                       >
-                        {copiedLog ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-emerald-400" />
-                            <span>Log Copiado!</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copiar Log Completo</span>
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowBreadcrumbsPanel(false)}
-                        className="text-xs text-slate-400 hover:text-white px-2 py-1"
-                      >
-                        Ocultar
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Barra Visual Horizontal de Migalhas */}
-                  <div className="flex items-center gap-1 overflow-x-auto pb-1">
-                    {breadcrumbs.map((b, idx) => {
-                      const badgeStyle =
-                        b.status === "success"
-                          ? "bg-emerald-500/20 border-emerald-500/50 text-emerald-300"
-                          : b.status === "warning"
-                          ? "bg-amber-500/20 border-amber-500/50 text-amber-300"
-                          : b.status === "error"
-                          ? "bg-rose-500/25 border-rose-500 text-rose-200 font-black"
-                          : "bg-slate-800/80 border-slate-700 text-slate-400";
-
-                      return (
-                        <React.Fragment key={b.step}>
-                          <button
-                            type="button"
-                            onClick={() => toggleBreadcrumbExpanded(b.step)}
-                            className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 shrink-0 transition-all cursor-pointer ${badgeStyle}`}
-                          >
-                            <span>
-                              {b.status === "success"
-                                ? "✅"
-                                : b.status === "warning"
-                                ? "⚠️"
-                                : b.status === "error"
-                                ? "❌"
-                                : "⏭️"}
-                            </span>
-                            <span>Etapa {b.step}</span>
-                          </button>
-                          {idx < breadcrumbs.length - 1 && (
-                            <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                          )}
-                        </React.Fragment>
-                      );
-                    })}
-                  </div>
-
-                  {/* Lista Detalhada de Cada Migalha */}
-                  <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
-                    {breadcrumbs.map((b) => {
-                      const isExpanded = expandedStepNumbers.has(b.step);
-                      const rowBorder =
-                        b.status === "success"
-                          ? "border-emerald-500/30 bg-slate-900/90"
-                          : b.status === "warning"
-                          ? "border-amber-500/40 bg-slate-900/90"
-                          : b.status === "error"
-                          ? "border-rose-500/70 bg-rose-950/30"
-                          : "border-slate-800 bg-slate-900/50 opacity-75";
-
-                      return (
-                        <div
-                          key={b.step}
-                          className={`rounded-xl border p-3 text-xs transition-all ${rowBorder}`}
-                        >
-                          <div
-                            onClick={() => toggleBreadcrumbExpanded(b.step)}
-                            className="flex items-center justify-between gap-2 cursor-pointer"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-black uppercase shrink-0 ${
-                                  b.status === "success"
-                                    ? "bg-emerald-500/20 text-emerald-300"
-                                    : b.status === "warning"
-                                    ? "bg-amber-500/20 text-amber-300"
-                                    : b.status === "error"
-                                    ? "bg-rose-500 text-white"
-                                    : "bg-slate-800 text-slate-400"
-                                }`}
-                              >
-                                {b.status === "success"
-                                  ? "OK"
-                                  : b.status === "warning"
-                                  ? "AJUSTADO"
-                                  : b.status === "error"
-                                  ? "FALHOU"
-                                  : "BLOQUEADO"}
-                              </span>
-                              <span className="font-extrabold text-white truncate">{b.title}</span>
-                              {b.httpStatus && (
-                                <span className="px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 font-mono text-[10px]">
-                                  HTTP {b.httpStatus}
-                                </span>
-                              )}
-                              <span className="text-[10px] font-mono text-slate-400">
-                                ({b.durationMs}ms)
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1 text-slate-400 shrink-0">
-                              <span className="text-[10px] hidden sm:inline">
-                                {isExpanded ? "Recolher" : "Ver detalhes"}
-                              </span>
-                              {isExpanded ? (
-                                <ChevronUp className="w-4 h-4" />
-                              ) : (
-                                <ChevronDown className="w-4 h-4" />
-                              )}
-                            </div>
-                          </div>
-
-                          <p className="text-[11px] text-slate-300 mt-1 font-medium">{b.summary}</p>
-
-                          {isExpanded && (
-                            <div className="mt-2.5 pt-2.5 border-t border-slate-800/80 space-y-2 text-[11px]">
-                              {b.details && b.details.length > 0 && (
-                                <ul className="space-y-1 text-slate-300 list-disc list-inside">
-                                  {b.details.map((d, di) => (
-                                    <li key={di} className="leading-relaxed">
-                                      {d}
-                                    </li>
-                                  ))}
-                                </ul>
-                              )}
-
-                              {b.remediation && (
-                                <div className="p-2.5 rounded-lg bg-amber-500/15 border border-amber-400/50 text-amber-200 font-semibold">
-                                  💡 <strong>Como resolver:</strong> {b.remediation}
-                                </div>
-                              )}
-
-                              {b.requestPayload && (
-                                <details className="bg-slate-950 rounded-lg p-2 border border-slate-800">
-                                  <summary className="cursor-pointer font-bold text-cyan-300 text-[10px] uppercase">
-                                    Payload Enviado para API Correios
-                                  </summary>
-                                  <pre className="mt-1.5 text-[10px] font-mono text-slate-300 overflow-x-auto whitespace-pre-wrap">
-                                    {JSON.stringify(b.requestPayload, null, 2)}
-                                  </pre>
-                                </details>
-                              )}
-
-                              {b.responsePayload && (
-                                <details
-                                  className="bg-slate-950 rounded-lg p-2 border border-slate-800"
-                                  open={b.status === "error"}
-                                >
-                                  <summary className="cursor-pointer font-bold text-amber-300 text-[10px] uppercase">
-                                    Resposta Recebida da API Correios
-                                  </summary>
-                                  <pre className="mt-1.5 text-[10px] font-mono text-slate-300 overflow-x-auto whitespace-pre-wrap">
-                                    {JSON.stringify(b.responsePayload, null, 2)}
-                                  </pre>
-                                </details>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* ===================================================================== */}
-              {/* SEÇÃO DE ENDEREÇO DE COLETA / REMETENTE (COM CADASTRO & PERSISTÊNCIA) */}
-              {/* ===================================================================== */}
-              <div className="p-4 rounded-2xl bg-slate-950/90 border border-slate-800 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
-                      <Building2 className="w-4 h-4" />
-                      <span>Endereço de Coleta / Remetente Ativo</span>
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                      ✓ Último Selecionado Salvo Automaticamente
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={handleStartEditPickupAddress}
-                      className="px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                    >
-                      <Edit2 className="w-3 h-3" />
-                      <span>Alterar Endereço</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleStartNewPickupAddress}
-                      className="px-2.5 py-1 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>+ Novo Endereço de Coleta</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Seletor de Endereços de Coleta Cadastrados */}
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-                  <div className="md:col-span-5">
-                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                      Selecionar Unidade de Coleta / Expedição:
-                    </label>
-                    <select
-                      value={selectedPickupId}
-                      onChange={(e) => handleSelectPickupAddress(e.target.value)}
-                      className="w-full bg-slate-900 border border-emerald-500/40 rounded-xl px-3 py-2 text-xs text-white font-bold cursor-pointer"
-                    >
-                      {pickupAddresses.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.label} (CEP {formatCepMask(p.cep)})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {activePickup && (
-                    <div className="md:col-span-7 p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 text-[11px] text-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div className="space-y-0.5">
-                        <div className="font-bold text-white">
-                          {activePickup.senderName} •{" "}
-                          <span className="font-mono text-slate-300">
-                            CNPJ {formatDocMask(activePickup.cnpj)}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-extrabold">
+                            {panelSyncMeta.error
+                              ? "Falha ao consultar Painel Oficial dos Correios"
+                              : `Painel Correios — ${panelPrepostagens.length} registro(s) recente(s) encontrado(s)`}
                           </span>
-                        </div>
-                        <div>
-                          {activePickup.street}, nº {activePickup.number}{" "}
-                          {activePickup.complement ? `(${activePickup.complement})` : ""} —{" "}
-                          {activePickup.neighborhood} •{" "}
-                          <strong className="text-emerald-300">
-                            {activePickup.city}/{activePickup.state}
-                          </strong>{" "}
-                          • CEP:{" "}
-                          <strong className="font-mono text-white">
-                            {formatCepMask(activePickup.cep)}
-                          </strong>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Formulário Inline de Cadastro / Edição de Endereço de Coleta */}
-                {editingPickup && (
-                  <div className="p-3.5 rounded-2xl bg-slate-900 border-2 border-emerald-500/50 space-y-3 text-xs mt-2">
-                    <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                      <span className="font-black text-emerald-300 uppercase text-[11px]">
-                        {isNewPickup
-                          ? "Cadastrar Novo Endereço de Coleta / Expedição"
-                          : "Editar Endereço de Coleta Selecionado"}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        {!isNewPickup && pickupAddresses.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeletePickupAddress(editingPickup.id)}
-                            className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            <span>Excluir</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setEditingPickup(null)}
-                          className="text-slate-400 hover:text-white"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Identificação da Unidade (Apelido)
-                        </label>
-                        <input
-                          type="text"
-                          value={editingPickup.label}
-                          onChange={(e) =>
-                            setEditingPickup((p) => (p ? { ...p, label: e.target.value } : null))
-                          }
-                          placeholder="Ex: Fábrica CNC / Galpão 2"
-                          className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white font-semibold"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Razão Social / Nome Remetente
-                        </label>
-                        <input
-                          type="text"
-                          value={editingPickup.senderName}
-                          onChange={(e) =>
-                            setEditingPickup((p) => (p ? { ...p, senderName: e.target.value } : null))
-                          }
-                          className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                            CNPJ / CPF
-                          </label>
-                          <input
-                            type="text"
-                            value={editingPickup.cnpj}
-                            onChange={(e) =>
-                              setEditingPickup((p) => (p ? { ...p, cnpj: e.target.value } : null))
-                            }
-                            className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white font-mono"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                            Telefone
-                          </label>
-                          <input
-                            type="text"
-                            value={editingPickup.phone}
-                            onChange={(e) =>
-                              setEditingPickup((p) => (p ? { ...p, phone: e.target.value } : null))
-                            }
-                            className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white font-mono"
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-6 gap-2.5">
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-emerald-300 mb-1">
-                          CEP Coleta
-                        </label>
-                        <div className="flex items-center gap-1">
-                          <input
-                            type="text"
-                            value={editingPickup.cep}
-                            onChange={(e) =>
-                              setEditingPickup((p) => (p ? { ...p, cep: e.target.value } : null))
-                            }
-                            placeholder="06754160"
-                            className="w-full bg-slate-950 border border-emerald-500/40 rounded-xl px-2 py-1.5 text-emerald-300 font-mono font-bold"
-                          />
-                          <button
-                            type="button"
-                            disabled={lookingUpPickupCep}
-                            onClick={handleLookupPickupCep}
-                            className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 cursor-pointer"
-                            title="Buscar endereço pelo CEP no DNE"
-                          >
-                            <Search className={`w-3.5 h-3.5 ${lookingUpPickupCep ? "animate-spin" : ""}`} />
-                          </button>
-                        </div>
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Logradouro (Rua / Praça / Av.)
-                        </label>
-                        <input
-                          type="text"
-                          value={editingPickup.street}
-                          onChange={(e) =>
-                            setEditingPickup((p) => (p ? { ...p, street: e.target.value } : null))
-                          }
-                          className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Número
-                        </label>
-                        <input
-                          type="text"
-                          value={editingPickup.number}
-                          onChange={(e) =>
-                            setEditingPickup((p) => (p ? { ...p, number: e.target.value } : null))
-                          }
-                          className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Complemento
-                        </label>
-                        <input
-                          type="text"
-                          value={editingPickup.complement}
-                          onChange={(e) =>
-                            setEditingPickup((p) => (p ? { ...p, complement: e.target.value } : null))
-                          }
-                          className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Bairro
-                        </label>
-                        <input
-                          type="text"
-                          value={editingPickup.neighborhood}
-                          onChange={(e) =>
-                            setEditingPickup((p) =>
-                              p ? { ...p, neighborhood: e.target.value } : null
-                            )
-                          }
-                          className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={editingPickup.city}
-                          onChange={(e) =>
-                            setEditingPickup((p) => (p ? { ...p, city: e.target.value } : null))
-                          }
-                          placeholder="Cidade"
-                          className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white text-xs w-44"
-                        />
-                        <input
-                          type="text"
-                          maxLength={2}
-                          value={editingPickup.state}
-                          onChange={(e) =>
-                            setEditingPickup((p) =>
-                              p ? { ...p, state: e.target.value.toUpperCase() } : null
-                            )
-                          }
-                          placeholder="UF"
-                          className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white font-bold text-xs w-16 uppercase"
-                        />
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditingPickup(null)}
-                          className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs cursor-pointer"
-                        >
-                          Cancelar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleSavePickupAddressModal}
-                          className="px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs cursor-pointer"
-                        >
-                          Salvar & Definir como Coleta Ativa
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Se já existe etiqueta/pré-postagem gerada, diferencia claramente CWS oficial vs rascunho local */}
-              {generatedShipment && (() => {
-                const isOfficiallyRegistered =
-                  generatedShipment.mode === "cws_live" &&
-                  generatedShipment.volumes.some((v) => Boolean(v.prepostagemId && v.trackingCode));
-
-                return (
-                <div
-                  className={`p-4 rounded-2xl border-2 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
-                    isOfficiallyRegistered
-                      ? "bg-gradient-to-r from-emerald-950/60 via-slate-900 to-cyan-950/40 border-emerald-500/50"
-                      : "bg-gradient-to-r from-amber-950/50 via-slate-900 to-rose-950/35 border-amber-500/60"
-                  }`}
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {isOfficiallyRegistered ? (
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 flex items-center gap-1">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Lançada no Painel Oficial dos Correios (CWS)</span>
-                        </span>
-                      ) : (
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-500/20 text-amber-300 border border-amber-400/50 flex items-center gap-1">
-                          <AlertTriangle className="w-3.5 h-3.5" />
-                          <span>Etiqueta Local (Modo Simplificado) — NÃO Enviada ao Painel Correios</span>
-                        </span>
-                      )}
-                      <span className="text-xs font-extrabold text-white">
-                        {generatedShipment.serviceName} (Cód. {generatedShipment.serviceCode})
-                      </span>
-                      <span className="text-xs text-slate-400">
-                        • {generatedShipment.volumes.length} volume(s)
-                      </span>
-                    </div>
-
-                    {!isOfficiallyRegistered && (
-                      <p className="text-[11px] text-amber-200/90 leading-relaxed">
-                        Esta etiqueta foi gerada apenas localmente no modo simplificado (sem envio à API oficial). Para aparecer em{" "}
-                        <strong className="text-white">prepostagem.correios.com.br</strong>, ative o Token CWS e clique em{" "}
-                        <strong className="text-white">&quot;Lançar na API Correios &amp; Gerar Etiqueta&quot;</strong>.
-                      </p>
-                    )}
-
-                    <div className="flex items-center gap-2 flex-wrap pt-1">
-                      {generatedShipment.volumes.map((v, i) => (
-                        <div
-                          key={i}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-amber-300"
-                        >
-                          <span className="text-slate-400 font-sans text-[10px] font-bold">
-                            Vol {i + 1}:
-                          </span>
-                          <strong>
-                            {v.trackingCode ? v.trackingCode : "Aguardando Lançamento CWS"}
-                          </strong>
-                          {v.prepostagemId && (
-                            <span className="text-[10px] font-sans text-emerald-400">
-                              (ID {v.prepostagemId.slice(0, 8)}…)
+                          {panelSyncMeta.authIdCorreios && (
+                            <span className="text-[11px] font-mono text-cyan-800 font-bold">
+                              idCorreios: {panelSyncMeta.authIdCorreios}
                             </span>
                           )}
-                          {v.trackingCode && (
-                            <button
-                              type="button"
-                              onClick={() => handleCopyTracking(v.trackingCode!)}
-                              className="text-slate-400 hover:text-white ml-1 cursor-pointer"
-                              title="Copiar código de rastreio"
-                            >
-                              {copiedTracking === v.trackingCode ? (
-                                <Check className="w-3.5 h-3.5 text-emerald-400" />
-                              ) : (
-                                <Copy className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          )}
                         </div>
-                      ))}
-                    </div>
-                  </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handlePrintLabels("thermal_100x150", generatedShipment)}
-                      className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 font-black text-xs flex items-center gap-2 shadow-lg shadow-amber-400/20 cursor-pointer"
-                    >
-                      <Printer className="w-4 h-4" />
-                      <span>Imprimir Etiqueta (100x150mm)</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handlePrintLabels("a4_full", generatedShipment)}
-                      className="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-bold text-xs flex items-center gap-1.5 shadow-md cursor-pointer"
-                    >
-                      <FileText className="w-4 h-4" />
-                      <span>Imprimir A4 (Etiqueta + Declaração 1 Folha)</span>
-                    </button>
-
-                    {generatedShipment.officialLabelPdfBase64 && (
-                      <button
-                        type="button"
-                        onClick={handleDownloadOfficialCwsPdf}
-                        className="px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <FileText className="w-4 h-4" />
-                        <span>Baixar PDF Oficial CWS</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-                );
-              })()}
-
-              {/* Grid Principal: 1. Destinatário & Serviço | 2. Volumes & Medidas */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                {/* COLUNA ESQUERDA (5 cols): Destinatário & Modalidade do Contrato */}
-                <div className="lg:col-span-5 bg-slate-950/90 border border-slate-800 rounded-2xl p-4 space-y-4">
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                    <span className="text-xs font-black uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
-                      <MapPin className="w-4 h-4" />
-                      <span>1. Destinatário & Serviço</span>
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-400">
-                      Origem: {formatCepMask(activePickup?.cep || contractConfig.senderAddress.cep)}
-                    </span>
-                  </div>
-
-                  {/* Seletor Rápido SEDEX (03220) vs PAC (03298) */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setServiceCode(contractConfig.sedexServiceCode || "03220")}
-                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                        serviceCode !== "03298"
-                          ? "bg-amber-500/20 border-amber-400 text-white shadow-sm"
-                          : "bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-black text-xs text-amber-300">SEDEX CONTRATO</span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-950 text-slate-300">
-                          03220
-                        </span>
-                      </div>
-                      <p className="text-[10px] text-slate-300 mt-0.5">Seguro 019 Incluso</p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setServiceCode(contractConfig.pacServiceCode || "03298")}
-                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                        serviceCode === "03298"
-                          ? "bg-cyan-500/20 border-cyan-400 text-white shadow-sm"
-                          : "bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-black text-xs text-cyan-300">PAC CONTRATO</span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-950 text-slate-300">
-                          03298
-                        </span>
-                      </div>
-                      <p className="text-[10px] text-slate-300 mt-0.5">Seguro 064 VDS Incluso</p>
-                    </button>
-                  </div>
-
-                  {/* Campos do Destinatário */}
-                  <div className="space-y-2.5 text-xs">
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                        Nome / Razão Social do Destinatário
-                      </label>
-                      <input
-                        type="text"
-                        value={recipient.name}
-                        onChange={(e) => setRecipient((p) => ({ ...p, name: e.target.value }))}
-                        className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-semibold"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          CPF / CNPJ (Obrigatório API)
-                        </label>
-                        <input
-                          type="text"
-                          value={recipient.document}
-                          onChange={(e) => setRecipient((p) => ({ ...p, document: e.target.value }))}
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          CEP Destino (DNE)
-                        </label>
-                        <div className="flex items-center gap-1">
-                          <input
-                            type="text"
-                            value={recipient.cep}
-                            onChange={(e) => setRecipient((p) => ({ ...p, cep: e.target.value }))}
-                            placeholder="00000-000"
-                            className="w-full bg-slate-900 border border-cyan-500/40 rounded-xl px-2.5 py-2 text-cyan-300 font-mono font-bold"
-                          />
-                          <button
-                            type="button"
-                            disabled={lookingUpCep}
-                            onClick={handleLookupRecipientCep}
-                            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 shrink-0 cursor-pointer"
-                            title="Validar e preencher endereço pelo CEP na base DNE/ViaCEP"
-                          >
-                            <Search className={`w-3.5 h-3.5 ${lookingUpCep ? "animate-spin" : ""}`} />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2">
-                      <div className="col-span-2">
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Logradouro (Rua / Av.)
-                        </label>
-                        <input
-                          type="text"
-                          value={recipient.street}
-                          onChange={(e) => setRecipient((p) => ({ ...p, street: e.target.value }))}
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Número
-                        </label>
-                        <input
-                          type="text"
-                          value={recipient.number}
-                          onChange={(e) => setRecipient((p) => ({ ...p, number: e.target.value }))}
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Bairro
-                        </label>
-                        <input
-                          type="text"
-                          value={recipient.neighborhood}
-                          onChange={(e) => setRecipient((p) => ({ ...p, neighborhood: e.target.value }))}
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Complemento
-                        </label>
-                        <input
-                          type="text"
-                          value={recipient.complement}
-                          onChange={(e) => setRecipient((p) => ({ ...p, complement: e.target.value }))}
-                          placeholder="Sala, Galpão, Loja..."
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2">
-                      <div className="col-span-2">
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Cidade
-                        </label>
-                        <input
-                          type="text"
-                          value={recipient.city}
-                          onChange={(e) => setRecipient((p) => ({ ...p, city: e.target.value }))}
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          UF
-                        </label>
-                        <input
-                          type="text"
-                          maxLength={2}
-                          value={recipient.state}
-                          onChange={(e) =>
-                            setRecipient((p) => ({ ...p, state: e.target.value.toUpperCase() }))
-                          }
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-bold uppercase"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-800/80">
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Nº Nota Fiscal (Opcional)
-                        </label>
-                        <input
-                          type="text"
-                          value={invoiceNumber}
-                          onChange={(e) => setInvoiceNumber(e.target.value)}
-                          placeholder="Vazio = Decl. Conteúdo"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-white font-mono"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Observação na Etiqueta
-                        </label>
-                        <input
-                          type="text"
-                          value={observations}
-                          onChange={(e) => setObservations(e.target.value)}
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-white"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* COLUNA DIREITA (7 cols): Volumes (Caixas), Pesos, Dimensões e Rastreio */}
-                <div className="lg:col-span-7 bg-slate-950/90 border border-slate-800 rounded-2xl p-4 space-y-3.5 flex flex-col justify-between">
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                      <span className="text-xs font-black uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                        <Package className="w-4 h-4" />
-                        <span>2. Volumes / Embalagens ({volumes.length})</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleAddVolume}
-                        className="px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>+ Adicionar Volume</span>
-                      </button>
-                    </div>
-
-                    <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
-                      {volumes.map((vol, idx) => (
-                        <div
-                          key={idx}
-                          className="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-2.5 text-xs"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span className="px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40 font-black text-[11px]">
-                                VOLUME {idx + 1}/{volumes.length}
-                              </span>
-                              <input
-                                type="text"
-                                value={vol.label}
-                                onChange={(e) =>
-                                  setVolumes((prev) =>
-                                    prev.map((v, i) => (i === idx ? { ...v, label: e.target.value } : v))
-                                  )
-                                }
-                                className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-semibold text-xs w-56 sm:w-72"
-                              />
-                            </div>
-                            {volumes.length > 1 && (
+                        {panelSyncMeta.error ? (
+                          <div className="space-y-2">
+                            <p className="text-xs text-rose-800">{renderTextWithCwsLink(panelSyncMeta.error)}</p>
+                            {!hasCwsCredentialReady && (
                               <button
                                 type="button"
-                                onClick={() => handleRemoveVolume(idx)}
-                                className="p-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 cursor-pointer"
-                                title="Remover este volume"
+                                onClick={openExclusiveCorreiosScreen}
+                                className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] inline-flex items-center gap-1 cursor-pointer"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Abrir Tela Correios CWS</span>
+                                <ArrowRight className="w-3.5 h-3.5" />
                               </button>
                             )}
                           </div>
-
-                          {/* Presets Rápidos Homologados pelos Comprovantes Reais */}
-                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                            <span className="text-slate-400 font-bold">Presets Caixa:</span>
-                            <button
-                              type="button"
-                              onClick={() => handleApplyVolumePreset(idx, "balcao_16kg")}
-                              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
-                            >
-                              Balcão (68x65x23cm • 16kg)
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleApplyVolumePreset(idx, "kit_balcao_22kg")}
-                              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
-                            >
-                              Kit Balcão (68x65x23cm • 22kg)
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleApplyVolumePreset(idx, "parede_16kg")}
-                              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
-                            >
-                              Parede (90x45x20cm • 16kg)
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleApplyVolumePreset(idx, "kit_completo_26kg")}
-                              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
-                            >
-                              Kit Reforçado (96x45x42cm • 26kg)
-                            </button>
+                        ) : panelPrepostagens.length === 0 ? (
+                          <p className="text-xs text-slate-600">
+                            A API dos Correios respondeu normalmente, mas ainda não há pré-postagens ativas neste contrato.
+                          </p>
+                        ) : (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                            {panelPrepostagens.slice(0, 8).map((item) => (
+                              <div
+                                key={`${item.id}-${item.codigoObjeto}`}
+                                className="p-2.5 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-mono font-bold text-slate-900 truncate">
+                                    {item.codigoObjeto || item.id}
+                                  </div>
+                                  <div className="text-slate-500 truncate text-[11px]">
+                                    {item.destinatarioNome || "Destinatário"} • CEP {item.destinatarioCep}
+                                  </div>
+                                </div>
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[10px] shrink-0">
+                                  {item.status}
+                                </span>
+                              </div>
+                            ))}
                           </div>
-
-                          {/* Medidas, Peso, Valor Declarado e Código Objeto Real */}
-                          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
-                            <div>
-                              <label className="block text-[9px] font-bold uppercase text-slate-400 mb-0.5">
-                                Comp. (cm)
-                              </label>
-                              <input
-                                type="number"
-                                value={vol.lengthCm}
-                                onChange={(e) =>
-                                  setVolumes((prev) =>
-                                    prev.map((v, i) =>
-                                      i === idx ? { ...v, lengthCm: Number(e.target.value) } : v
-                                    )
-                                  )
-                                }
-                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[9px] font-bold uppercase text-slate-400 mb-0.5">
-                                Larg. (cm)
-                              </label>
-                              <input
-                                type="number"
-                                value={vol.widthCm}
-                                onChange={(e) =>
-                                  setVolumes((prev) =>
-                                    prev.map((v, i) =>
-                                      i === idx ? { ...v, widthCm: Number(e.target.value) } : v
-                                    )
-                                  )
-                                }
-                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[9px] font-bold uppercase text-slate-400 mb-0.5">
-                                Alt. (cm)
-                              </label>
-                              <input
-                                type="number"
-                                value={vol.heightCm}
-                                onChange={(e) =>
-                                  setVolumes((prev) =>
-                                    prev.map((v, i) =>
-                                      i === idx ? { ...v, heightCm: Number(e.target.value) } : v
-                                    )
-                                  )
-                                }
-                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[9px] font-bold uppercase text-slate-400 mb-0.5">
-                                Peso (kg)
-                              </label>
-                              <input
-                                type="number"
-                                step="0.5"
-                                value={(vol.weightGrams / 1000).toFixed(1)}
-                                onChange={(e) =>
-                                  setVolumes((prev) =>
-                                    prev.map((v, i) =>
-                                      i === idx
-                                        ? { ...v, weightGrams: Math.round(Number(e.target.value) * 1000) }
-                                        : v
-                                    )
-                                  )
-                                }
-                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[9px] font-bold uppercase text-amber-300 mb-0.5">
-                                Seguro VD (R$)
-                              </label>
-                              <input
-                                type="number"
-                                step="10"
-                                value={vol.declaredValueReais}
-                                onChange={(e) =>
-                                  setVolumes((prev) =>
-                                    prev.map((v, i) =>
-                                      i === idx ? { ...v, declaredValueReais: Number(e.target.value) } : v
-                                    )
-                                  )
-                                }
-                                className="w-full bg-slate-950 border border-amber-500/40 rounded-lg px-2 py-1.5 text-amber-300 font-mono font-bold"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[9px] font-bold uppercase text-cyan-300 mb-0.5">
-                                Rastreio Oficial
-                              </label>
-                              <input
-                                type="text"
-                                value={vol.trackingCode || ""}
-                                placeholder="Emitido via API"
-                                onChange={(e) =>
-                                  setVolumes((prev) =>
-                                    prev.map((v, i) =>
-                                      i === idx ? { ...v, trackingCode: e.target.value.toUpperCase() } : v
-                                    )
-                                  )
-                                }
-                                className="w-full bg-slate-950 border border-cyan-500/40 rounded-lg px-2 py-1.5 text-cyan-300 font-mono text-[11px]"
-                              />
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Opção de anexar Declaração de Conteúdo na Impressão */}
-                  <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-2 text-xs">
-                    <label className="inline-flex items-center gap-2 text-slate-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={includeDeclarationInPrint}
-                        onChange={(e) => setIncludeDeclarationInPrint(e.target.checked)}
-                        className="rounded border-slate-700 bg-slate-900 text-amber-400 focus:ring-amber-400"
-                      />
-                      <span>Imprimir Declaração de Conteúdo na mesma folha A4 abaixo da etiqueta</span>
-                    </label>
-                    <span className="text-[11px] text-slate-400">
-                      Agência: <strong className="text-slate-200">AC Taboão da Serra (00024489)</strong>
-                    </span>
+                  {/* Card 2: Rastreamento em Migalhas (Log de Execução) */}
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+                      <div className="flex items-center gap-2">
+                        <Terminal
+                          className={`w-4 h-4 ${
+                            hasFailedBreadcrumbs ? "text-rose-600" : "text-emerald-600"
+                          }`}
+                        />
+                        <h3 className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-900">
+                          Rastreamento em Migalhas da Execução API ({breadcrumbs.length})
+                        </h3>
+                      </div>
+
+                      {breadcrumbs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleCopyFullDiagnosticLog}
+                          className="min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold flex items-center gap-1.5 self-start sm:self-center cursor-pointer"
+                        >
+                          {copiedLog ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Log Copiado!</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copiar Log Completo</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    {breadcrumbs.length === 0 ? (
+                      <div className="py-10 text-center space-y-3">
+                        <p className="text-xs text-slate-600 max-w-md mx-auto">
+                          Nenhuma tentativa de lançamento na API Correios foi executada neste pedido ainda.
+                          Lance a etiqueta na Aba 1 para acompanhar as 7 etapas aqui.
+                        </p>
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={openExclusiveCorreiosScreen}
+                            className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs cursor-pointer"
+                          >
+                            Tela Exclusiva Chave CWS
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab("shipment")}
+                            className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-xs cursor-pointer"
+                          >
+                            Voltar para Etiqueta
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        {/* Barra Visual Horizontal de Migalhas */}
+                        <div className="flex items-center gap-1 overflow-x-auto pb-1">
+                          {breadcrumbs.map((b, idx) => {
+                            const badgeStyle =
+                              b.status === "success"
+                                ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                                : b.status === "warning"
+                                ? "bg-amber-50 border-amber-300 text-amber-900"
+                                : b.status === "error"
+                                ? "bg-rose-50 border-rose-400 text-rose-800 font-black"
+                                : "bg-slate-100 border-slate-200 text-slate-500";
+
+                            return (
+                              <React.Fragment key={b.step}>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleBreadcrumbExpanded(b.step)}
+                                  className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 shrink-0 transition-all cursor-pointer ${badgeStyle}`}
+                                >
+                                  <span>
+                                    {b.status === "success"
+                                      ? "✅"
+                                      : b.status === "warning"
+                                      ? "⚠️"
+                                      : b.status === "error"
+                                      ? "❌"
+                                      : "⏭️"}
+                                  </span>
+                                  <span>Etapa {b.step}</span>
+                                </button>
+                                {idx < breadcrumbs.length - 1 && (
+                                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                )}
+                              </React.Fragment>
+                            );
+                          })}
+                        </div>
+
+                        {/* Lista Detalhada de Cada Migalha */}
+                        <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
+                          {breadcrumbs.map((b) => {
+                            const isExpanded = expandedStepNumbers.has(b.step);
+                            const rowBorder =
+                              b.status === "success"
+                                ? "border-emerald-200 bg-white"
+                                : b.status === "warning"
+                                ? "border-amber-300 bg-amber-50/40"
+                                : b.status === "error"
+                                ? "border-rose-300 bg-rose-50/60"
+                                : "border-slate-200 bg-slate-50 opacity-80";
+
+                            return (
+                              <div
+                                key={b.step}
+                                className={`rounded-xl border p-3 text-xs transition-all ${rowBorder}`}
+                              >
+                                <div
+                                  onClick={() => toggleBreadcrumbExpanded(b.step)}
+                                  className="flex items-center justify-between gap-2 cursor-pointer"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span
+                                      className={`px-2 py-0.5 rounded text-[10px] font-black uppercase shrink-0 ${
+                                        b.status === "success"
+                                          ? "bg-emerald-100 text-emerald-800"
+                                          : b.status === "warning"
+                                          ? "bg-amber-100 text-amber-900"
+                                          : b.status === "error"
+                                          ? "bg-rose-600 text-white"
+                                          : "bg-slate-200 text-slate-600"
+                                      }`}
+                                    >
+                                      {b.status === "success"
+                                        ? "OK"
+                                        : b.status === "warning"
+                                        ? "AJUSTADO"
+                                        : b.status === "error"
+                                        ? "FALHOU"
+                                        : "BLOQUEADO"}
+                                    </span>
+                                    <span className="font-extrabold text-slate-900 truncate">
+                                      {b.title}
+                                    </span>
+                                    {b.httpStatus && (
+                                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-cyan-800 border border-slate-200 font-mono text-[10px]">
+                                        HTTP {b.httpStatus}
+                                      </span>
+                                    )}
+                                    <span className="text-[10px] font-mono text-slate-500">
+                                      ({b.durationMs}ms)
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1 text-slate-500 shrink-0">
+                                    <span className="text-[10px] hidden sm:inline">
+                                      {isExpanded ? "Recolher" : "Ver detalhes"}
+                                    </span>
+                                    {isExpanded ? (
+                                      <ChevronUp className="w-4 h-4" />
+                                    ) : (
+                                      <ChevronDown className="w-4 h-4" />
+                                    )}
+                                  </div>
+                                </div>
+
+                                <p className="text-[11px] text-slate-700 mt-1 font-medium">
+                                  {b.summary}
+                                </p>
+
+                                {isExpanded && (
+                                  <div className="mt-2.5 pt-2.5 border-t border-slate-200 space-y-2 text-[11px]">
+                                    {b.details && b.details.length > 0 && (
+                                      <ul className="space-y-1 text-slate-700 list-disc list-inside">
+                                        {b.details.map((d, di) => (
+                                          <li key={di} className="leading-relaxed">
+                                            {d}
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    )}
+
+                                    {b.remediation && (
+                                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 font-semibold space-y-2.5">
+                                        <div>
+                                          💡 <strong>Como resolver:</strong>{" "}
+                                          {renderTextWithCwsLink(b.remediation)}
+                                        </div>
+                                        {(b.code === "CONTRACT_CREDENTIALS" ||
+                                          b.code === "CWS_TOKEN_AUTH" ||
+                                          b.remediation.includes("cws.correios.com.br")) && (
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <a
+                                              href={CWS_ACCESS_TOKEN_URL}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-[11px] shadow-sm transition-colors"
+                                            >
+                                              <span>Abrir Portal CWS (Gerar Código)</span>
+                                              <ExternalLink className="w-3.5 h-3.5" />
+                                            </a>
+                                            <button
+                                              type="button"
+                                              onClick={openExclusiveCorreiosScreen}
+                                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] shadow-sm transition-colors cursor-pointer"
+                                            >
+                                              <span>Configurar Chave na Tela Exclusiva</span>
+                                              <ArrowRight className="w-3.5 h-3.5" />
+                                            </button>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {b.requestPayload && (
+                                      <details className="bg-slate-100 rounded-lg p-2 border border-slate-200">
+                                        <summary className="cursor-pointer font-bold text-cyan-800 text-[10px] uppercase">
+                                          Payload Enviado para API Correios
+                                        </summary>
+                                        <pre className="mt-1.5 p-2.5 rounded-lg bg-slate-950 text-[10px] font-mono text-emerald-300 overflow-x-auto whitespace-pre-wrap">
+                                          {JSON.stringify(b.requestPayload, null, 2)}
+                                        </pre>
+                                      </details>
+                                    )}
+
+                                    {b.responsePayload && (
+                                      <details
+                                        className="bg-slate-100 rounded-lg p-2 border border-slate-200"
+                                        open={b.status === "error"}
+                                      >
+                                        <summary className="cursor-pointer font-bold text-amber-800 text-[10px] uppercase">
+                                          Resposta Recebida da API Correios
+                                        </summary>
+                                        <pre className="mt-1.5 p-2.5 rounded-lg bg-slate-950 text-[10px] font-mono text-emerald-300 overflow-x-auto whitespace-pre-wrap">
+                                          {JSON.stringify(b.responsePayload, null, 2)}
+                                        </pre>
+                                      </details>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
-              </div>
+              )}
             </>
           )}
         </div>
 
-        {/* Rodapé Completo com Status do Módulo CWS & Botão de Ativação Passo a Passo */}
-        <div className="px-4 py-3.5 sm:px-6 sm:py-4 bg-slate-950 border-t border-slate-800 flex flex-col xl:flex-row xl:items-center justify-between gap-3 shrink-0">
-          <div className="flex flex-wrap items-center gap-2.5 text-xs">
-            <span className="px-2.5 py-1 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 font-mono text-[11px]">
-              Contrato <strong className="text-white">{contractConfig.contractNumber}</strong> • Cartão{" "}
-              <strong className="text-white">{contractConfig.postcardNumber}</strong>
-            </span>
-
-            {contractConfig.hasCwsPassword ? (
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-bold text-xs">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                <span>API Oficial Correios CWS Conectada</span>
+        {/* Rodapé Sticky Limpo */}
+        <div className="px-4 py-3 sm:px-6 sm:py-3.5 bg-white border-t border-slate-200 shrink-0">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {hasCwsCredentialReady ? (
                 <button
                   type="button"
-                  onClick={() => setShowActivationWizard((p) => !p)}
-                  className="ml-1 underline text-[11px] text-emerald-200 cursor-pointer"
+                  onClick={openExclusiveCorreiosScreen}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold text-xs cursor-pointer"
+                  title="Chave validada e salva em definitivo — clique para gerenciar na tela Correios CWS"
                 >
-                  (Gerenciar)
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  <span>CWS Validado &amp; Permanente</span>
                 </button>
-              </div>
-            ) : (
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-500/45 text-rose-200 text-xs">
-                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-                <span className="font-bold">
-                  API Correios CWS Desconectada (Token Pendente)
+              ) : (
+                <button
+                  type="button"
+                  onClick={openExclusiveCorreiosScreen}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 font-black text-xs cursor-pointer"
+                >
+                  <KeyRound className="w-4 h-4 text-amber-700" />
+                  <span>Chave CWS Pendente — Validar na Tela Exclusiva</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={Boolean(submittingMode) || loading}
+                onClick={() => handleGenerateLabel("simplified")}
+                className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 border border-slate-300 font-semibold text-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                title="Uso emergencial apenas local — NÃO registra a pré-postagem no painel dos Correios (prepostagem.correios.com.br)"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span>
+                  {submittingMode === "simplified" ? "Preparando..." : "Rascunho Local"}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setShowActivationWizard(true)}
-                  className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] transition-all cursor-pointer shadow-sm"
-                >
-                  ⚡ Ativar Token CWS Agora
-                </button>
-              </div>
-            )}
-          </div>
+              </button>
 
-          <div className="flex flex-wrap items-center justify-end gap-2.5">
-            {/* Botão Secundário de Contingência Offline */}
-            <button
-              type="button"
-              disabled={Boolean(submittingMode) || loading}
-              onClick={() => handleGenerateLabel("simplified")}
-              className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-95 text-slate-300 border border-slate-700 font-semibold text-[11px] flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
-              title="Uso emergencial apenas local — NÃO registra a pré-postagem no painel dos Correios (prepostagem.correios.com.br)"
-            >
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
-              <span>
-                {submittingMode === "simplified"
-                  ? "Preparando..."
-                  : "Rascunho Local (Sem Painel Correios)"}
-              </span>
-            </button>
+              <button
+                type="button"
+                disabled={Boolean(submittingMode) || loading}
+                onClick={() => handleGenerateLabel("cws_live")}
+                className="min-h-[44px] px-4 sm:px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 font-black text-xs flex items-center gap-2 shadow-md shadow-amber-400/25 transition-all cursor-pointer disabled:opacity-50"
+                title="Conecta na API Oficial CWS dos Correios, lança a pré-postagem e gera o código de rastreio"
+              >
+                <Send className="w-4 h-4 shrink-0" />
+                <span>
+                  {submittingMode === "cws_live"
+                    ? "Executando 7 Etapas CWS..."
+                    : "Lançar na API Correios & Gerar Etiqueta"}
+                </span>
+              </button>
 
-            {/* Botão Principal: Lançar no Sistema dos Correios via API CWS + Rastrear Migalhas */}
-            <button
-              type="button"
-              disabled={Boolean(submittingMode) || loading}
-              onClick={() => handleGenerateLabel("cws_live")}
-              className="px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 font-black text-xs flex items-center gap-2 shadow-lg shadow-amber-400/20 transition-all cursor-pointer disabled:opacity-50"
-              title="Conecta na API Oficial CWS dos Correios, lança a pré-postagem para aparecer no painel prepostagem.correios.com.br e gera o código de rastreio"
-            >
-              <Send className="w-4 h-4" />
-              <span>
-                {submittingMode === "cws_live"
-                  ? "Executando 7 Etapas CWS..."
-                  : "Lançar na API Correios & Gerar Etiqueta"}
-              </span>
-            </button>
-
-            {/* Botão 3: Imprimir Direto (somente após gerar etiqueta/pré-postagem) */}
-            <button
-              type="button"
-              disabled={loading || !generatedShipment}
-              onClick={() => handlePrintLabels("a4_full")}
-              className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-lg shadow-emerald-500/20 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-              title={
-                generatedShipment
-                  ? "Abrir janela de impressão imediata da Etiqueta Correios com QR Code + Declaração de Conteúdo"
-                  : "Lance a pré-postagem nos Correios primeiro para habilitar a impressão"
-              }
-            >
-              <Printer className="w-4 h-4" />
-              <span>{generatedShipment ? "Imprimir Agora" : "Lance CWS para Imprimir"}</span>
-            </button>
+              <button
+                type="button"
+                disabled={loading || !generatedShipment}
+                onClick={() => handlePrintLabels("a4_full")}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-black text-xs flex items-center gap-1.5 shadow-md shadow-emerald-600/20 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                title={
+                  generatedShipment
+                    ? "Abrir janela de impressão imediata da Etiqueta Correios com QR Code + Declaração de Conteúdo"
+                    : "Lance a pré-postagem nos Correios primeiro para habilitar a impressão"
+                }
+              >
+                <Printer className="w-4 h-4 shrink-0" />
+                <span>{generatedShipment ? "Imprimir Agora" : "Lance CWS para Imprimir"}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

@@ -44,6 +44,14 @@ export interface ShippingItemInput {
   quantity: number;
   unitPriceCents?: number;
   declaredValueCents?: number;
+  hasKit?: boolean;
+  hasMonitor?: boolean;
+  hasPrinter?: boolean;
+  hasReader?: boolean;
+  includeAssemblyService?: boolean;
+  monitorId?: string | null;
+  printerId?: string | null;
+  readerId?: string | null;
 }
 
 export interface ShippingCalculationRequest {
@@ -65,6 +73,8 @@ export interface ShippingCalculationResponse {
   quotes: ShippingQuote[];
   antiFailureStatus?: {
     isActive: boolean;
+    liveCwsActive?: boolean;
+    mode?: "correios_live_cws_api" | "correios_contract_ground_truth";
     auditedPrecision: string;
     receiptsVerifiedCount: number;
     contractNumber: string;

@@ -14,6 +14,7 @@ import {
   launchOrderCorreiosPrepostagem,
   listCorreiosPanelPrepostagens,
   saveCorreiosContractConfigAsync,
+  validateAndPersistCorreiosCwsConnection,
 } from "../src/modules/shipping/correiosPrepostagemService";
 
 function createMockDatabases() {
@@ -359,6 +360,89 @@ async function runTests() {
       ],
     });
     assert.equal(brokenRes.ok, false, "Sem codigoObjeto e id, nunca pode considerar registrada nos Correios");
+
+    // 5. Validação exclusiva de comunicação CWS: HTTP 401 não grava chave inválida; HTTP 201 + endpoints OK grava em definitivo e permite reteste sem redigitar
+    await saveCorreiosContractConfigAsync({ clearCwsPassword: true });
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/token/v1/autentica")) {
+        return new Response(JSON.stringify({ msgs: ["Credenciais inválidas"] }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+
+    const failedValidation = await validateAndPersistCorreiosCwsConnection({
+      cwsUser: "11040282000177",
+      cwsPassword: "CHAVE_ERRADA_401",
+      contractNumber: "9912722993",
+      postcardNumber: "0079659128",
+    });
+    assert.equal(failedValidation.ok, false);
+    assert.equal(failedValidation.statusCode, 401);
+    assert.equal(failedValidation.contractConfig.cwsIsVerified, false);
+    assert.equal(failedValidation.contractConfig.hasCwsPassword, false, "Chave rejeitada com 401 nunca deve ser salva");
+    assert.ok(failedValidation.diagnosticHint && failedValidation.diagnosticHint.includes("idCorreios"));
+
+    let lastSeenAuthHeader = "";
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/token/v1/autentica/cartaopostagem")) {
+        const headers = new Headers(init?.headers || {});
+        lastSeenAuthHeader = headers.get("Authorization") || "";
+        return new Response(
+          JSON.stringify({
+            id: "xpoint_canonical_id",
+            token: "jwt_valid_perm_123",
+            expiraEm: "2099-01-01T00:00:00",
+            cartaoPostagem: {
+              contrato: "9912722993",
+              numero: "0079659128",
+              dr: "SPM",
+              api: [34, 35, 36],
+            },
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/prepostagem/v2/prepostagens")) {
+        return new Response(JSON.stringify({ itens: [], page: { totalElements: 0 } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/preco/v1/nacional")) {
+        return new Response(JSON.stringify([{ coProduto: "03298", pcFinal: "45,00" }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+
+    const okValidation = await validateAndPersistCorreiosCwsConnection({
+      cwsUser: "usuario_real_cws",
+      cwsPassword: "TOKEN_VALIDO_DEFINITIVO_40_CHARS_ABCDEF",
+      contractNumber: "9912722993",
+      postcardNumber: "0079659128",
+    });
+    assert.equal(okValidation.ok, true);
+    assert.equal(okValidation.checks.length, 3);
+    assert.ok(okValidation.checks.every((c) => c.status === "ok"));
+    assert.equal(okValidation.contractConfig.cwsIsVerified, true);
+    assert.equal(okValidation.contractConfig.hasCwsPassword, true);
+    assert.equal(okValidation.contractConfig.cwsPassword, "", "Resposta ao cliente nunca deve expor senha real");
+    assert.deepEqual(okValidation.authorizedApis, [34, 35, 36]);
+
+    lastSeenAuthHeader = "";
+    const storedRetest = await validateAndPersistCorreiosCwsConnection({ useStoredKey: true });
+    assert.equal(storedRetest.ok, true, "Reteste sem redigitar chave deve usar credencial persistida");
+    assert.equal(
+      lastSeenAuthHeader,
+      `Basic ${Buffer.from("usuario_real_cws:TOKEN_VALIDO_DEFINITIVO_40_CHARS_ABCDEF").toString("base64")}`
+    );
 
     console.log("✅ TODOS OS TESTES DO MOTOR CORREIOS CWS & PERSISTÊNCIA PASSARAM!");
   } finally {

@@ -22,7 +22,7 @@ import {
   HOMOLOGATED_PRINTERS,
   HOMOLOGATED_READERS,
 } from "@/modules/catalog/catalogData";
-import { getEffectiveKitItems, isItemKit } from "@/modules/catalog/kitDefaults";
+import { getEffectiveKitItems, isItemKit, resolveKitEquipmentSummary } from "@/modules/catalog/kitDefaults";
 import { calculateSelectiveCouponDiscount } from "@/modules/pricing/couponEngine";
 import {
   ASSEMBLY_SERVICE_PRICE_CENTS,
@@ -497,14 +497,26 @@ export async function calculateConciergeQuote(input: ConciergeQuoteInput) {
   }> = [];
   if (input.cep && String(input.cep).replace(/\D/g, "").length === 8) {
     try {
+      const hasKit = Boolean(monitor && isItemKit(monitor));
+      const kitEq = resolveKitEquipmentSummary({
+        monitor,
+        printerName: printer?.displayName,
+        readerName: barcodeReader?.displayName,
+      });
       const shippingCalc = await calculateShippingQuotes({
         destinationCep: String(input.cep),
+        catalogCabinetsOverride: catalog.cabinetModels,
         items: [
           {
             modelId: model.slug || model.id,
             quantity,
             unitPriceCents: unitBreakdown.pixTotalPriceCents,
-            declaredValueCents: unitBreakdown.pixTotalPriceCents,
+            declaredValueCents: unitBreakdown.cardTotalPriceCents,
+            hasKit,
+            hasMonitor: hasKit ? kitEq.hasMonitorInKit : Boolean(monitor && Number(monitor.priceAdjustmentCents || 0) > 0),
+            hasPrinter: hasKit ? kitEq.hasPrinterInKit : Boolean(printer && Number(printer.priceAdjustmentCents || 0) > 0),
+            hasReader: hasKit ? kitEq.hasReader : Boolean(barcodeReader && Number(barcodeReader.priceAdjustmentCents || 0) > 0),
+            includeAssemblyService: Boolean(hasKit && input.includeAssemblyService),
           },
         ],
       });

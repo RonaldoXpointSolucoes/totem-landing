@@ -2,16 +2,19 @@ import { ShippingQuote } from "@/types/shipping";
 import { CorreiosPackageInput } from "./correiosService";
 import { CORREIOS_CONTRACT_METADATA } from "./receiptGroundTruth";
 import { loadPersistentCorreiosConfig } from "./correiosSettingsPersistence";
+import { resolveOriginCep } from "./packageSpec";
 
 interface CachedToken {
   token: string;
   expiresAt: number;
+  nuContrato?: string;
+  nuDR?: string;
 }
 
 let inMemoryToken: CachedToken | null = null;
 
 const CWS_BASE_URL = "https://api.correios.com.br";
-const REQUEST_TIMEOUT_MS = 2500; // 2.5s timeout por tentativa
+const REQUEST_TIMEOUT_MS = 3500; // 3.5s timeout por tentativa para consulta online CWS
 export const MAX_CORREIOS_RETRY_ATTEMPTS = 2; // 2 tentativas com proteção antifalha
 
 function sleep(ms: number): Promise<void> {
@@ -19,20 +22,45 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Autentica no Cws Correios via Cartão de Postagem e obtém JWT.
- * Tenta até 3 vezes antes de desistir em caso de oscilação de rede/timeout.
+ * Invalida o cache do JWT CWS (deve ser chamado quando credenciais forem atualizadas no Admin).
  */
-async function getCorreiosJwtToken(forceRefresh = false): Promise<string | null> {
-  const persistent = await loadPersistentCorreiosConfig();
-  const usuario =
+export function invalidateCorreiosOnlineTokenCache(): void {
+  inMemoryToken = null;
+}
+
+/**
+ * Autentica no Cws Correios via Cartão de Postagem e obtém JWT + nuContrato/nuDR.
+ */
+async function getCorreiosAuthContext(forceRefresh = false): Promise<{
+  token: string;
+  nuContrato?: string;
+  nuDR?: string;
+  originCep?: string;
+} | null> {
+  const persistent = await loadPersistentCorreiosConfig({ forceRefresh });
+  const usuario = (
     persistent?.cwsUser ||
     process.env.CORREIOS_USUARIO ||
-    process.env.CORREIOS_CNPJ;
-  const senhaApi =
-    persistent?.cwsPassword ||
-    process.env.CORREIOS_SENHA_API ||
-    process.env.CORREIOS_TOKEN;
-  const cartao = process.env.CORREIOS_CARTAO_POSTAGEM || CORREIOS_CONTRACT_METADATA.postcardNumber;
+    process.env.CORREIOS_CNPJ ||
+    ""
+  ).trim();
+  const senhaApi = persistent?.cwsPasswordCleared
+    ? ""
+    : (
+        persistent?.cwsPassword ||
+        process.env.CORREIOS_SENHA_API ||
+        process.env.CORREIOS_TOKEN ||
+        ""
+      ).trim();
+  const cartao = (
+    persistent?.postcardNumber ||
+    process.env.CORREIOS_CARTAO_POSTAGEM ||
+    CORREIOS_CONTRACT_METADATA.postcardNumber
+  ).replace(/\D/g, "");
+
+  const originCep = resolveOriginCep(
+    persistent?.senderAddress?.cep || process.env.SHIPPING_ORIGIN_CEP
+  );
 
   if (!usuario || !senhaApi) {
     return null;
@@ -44,7 +72,12 @@ async function getCorreiosJwtToken(forceRefresh = false): Promise<string | null>
 
   // Verifica validade do token em cache (com margem de 10 minutos)
   if (inMemoryToken && inMemoryToken.expiresAt > Date.now() + 10 * 60 * 1000) {
-    return inMemoryToken.token;
+    return {
+      token: inMemoryToken.token,
+      nuContrato: inMemoryToken.nuContrato,
+      nuDR: inMemoryToken.nuDR,
+      originCep,
+    };
   }
 
   const basicAuth = Buffer.from(`${usuario}:${senhaApi}`).toString("base64");
@@ -71,7 +104,6 @@ async function getCorreiosJwtToken(forceRefresh = false): Promise<string | null>
         console.warn(
           `[CORREIOS CWS] Tentativa ${attempt}/${MAX_CORREIOS_RETRY_ATTEMPTS} falhou ao autenticar token (HTTP ${response.status})`
         );
-        // Credenciais inválidas (401/403) não precisam repetir
         if (response.status === 401 || response.status === 403) {
           return null;
         }
@@ -87,11 +119,29 @@ async function getCorreiosJwtToken(forceRefresh = false): Promise<string | null>
         const expMillis = data.expiraEm
           ? new Date(data.expiraEm).getTime()
           : Date.now() + 23 * 3600 * 1000;
+        const nuContrato = String(
+          data.cartaoPostagem?.contrato ||
+            persistent?.contractNumber ||
+            process.env.CORREIOS_CONTRATO ||
+            CORREIOS_CONTRACT_METADATA.contractNumber
+        ).trim();
+        const rawDr = data.cartaoPostagem?.dr ?? process.env.CORREIOS_DR;
+        const nuDR = rawDr !== undefined && rawDr !== null && String(rawDr).trim() !== ""
+          ? String(rawDr).trim()
+          : undefined;
+
         inMemoryToken = {
           token: data.token,
           expiresAt: expMillis,
+          nuContrato,
+          nuDR,
         };
-        return data.token;
+        return {
+          token: data.token,
+          nuContrato,
+          nuDR,
+          originCep,
+        };
       }
     } catch (err: any) {
       clearTimeout(timeoutId);
@@ -107,32 +157,90 @@ async function getCorreiosJwtToken(forceRefresh = false): Promise<string | null>
   return null;
 }
 
+async function fetchLiveCorreiosDeadlines(params: {
+  token: string;
+  originCep: string;
+  destCep: string;
+  sedexCode: string;
+  pacCode: string;
+}): Promise<{ sedexDays?: number; pacDays?: number }> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 2500);
+  try {
+    const res = await fetch(`${CWS_BASE_URL}/prazo/v1/nacional`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${params.token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        idLote: "1",
+        parametrosPrazo: [
+          {
+            coProduto: params.sedexCode,
+            cepOrigem: params.originCep,
+            cepDestino: params.destCep,
+            nuRequisicao: "1",
+          },
+          {
+            coProduto: params.pacCode,
+            cepOrigem: params.originCep,
+            cepDestino: params.destCep,
+            nuRequisicao: "2",
+          },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    if (!res.ok) return {};
+    const data = await res.json();
+    if (!Array.isArray(data)) return {};
+    const sedexObj = data.find((d: any) => d.coProduto === params.sedexCode);
+    const pacObj = data.find((d: any) => d.coProduto === params.pacCode);
+    const sedexDays = parseInt(String(sedexObj?.prazoEntrega || ""), 10);
+    const pacDays = parseInt(String(pacObj?.prazoEntrega || ""), 10);
+    return {
+      sedexDays: Number.isFinite(sedexDays) && sedexDays > 0 ? sedexDays : undefined,
+      pacDays: Number.isFinite(pacDays) && pacDays > 0 ? pacDays : undefined,
+    };
+  } catch {
+    clearTimeout(timeoutId);
+    return {};
+  }
+}
+
 /**
- * Tenta cotar preço e prazo na API Oficial Online dos Correios (Cws REST)
- * com até 3 tentativas automáticas antes de desistir e acionar a Matriz Contratual Auditada.
+ * Tenta cotar preço e prazo reais na API Oficial Online dos Correios (Cws REST).
+ * Envia o peso físico real em `psObjeto` (gramas) junto com dimensões reais (C/L/A) e contrato/DR
+ * para que a própria API dos Correios calcule a cubagem oficial e as tarifas negociadas do contrato.
  */
 export async function fetchLiveCorreiosQuotes(
   input: CorreiosPackageInput
 ): Promise<ShippingQuote[] | null> {
-  let token = await getCorreiosJwtToken();
-  if (!token) {
-    return null; // Prossegue para Matriz Contratual Auditada sem atrasar o cliente
+  let authCtx = await getCorreiosAuthContext();
+  if (!authCtx) {
+    return null; // Sem credenciais CWS -> segue para contingência recalibrada
   }
 
   const {
     destinationCep,
     totalGrossWeightKg,
-    totalCubicWeightKg,
     maxDimensionCm,
     declaredValueCents = 0,
     packageDimensionsCm,
   } = input;
 
-  const originCep = (process.env.SHIPPING_ORIGIN_CEP || CORREIOS_CONTRACT_METADATA.originCep).replace(/\D/g, "");
+  const originCep = authCtx.originCep || resolveOriginCep(process.env.SHIPPING_ORIGIN_CEP);
   const destCep = destinationCep.replace(/\D/g, "");
-  const effectiveWeightGrams = Math.max(
-    300,
-    Math.round(Math.max(totalGrossWeightKg, totalCubicWeightKg || 0) * 1000)
+
+  // Na API CWS (/preco/v1/nacional), psObjeto deve ser o PESO FÍSICO REAL em gramas (<= 30.000g).
+  // Enviar peso cúbico em psObjeto causaria rejeição (>30kg) em caixas como 96x45x42 (30,24kg cúbico).
+  // A própria API dos Correios calcula o peso cúbico a partir de comprimento, largura e altura.
+  const physicalWeightGrams = Math.min(
+    30000,
+    Math.max(300, Math.round(totalGrossWeightKg * 1000))
   );
 
   const rawDims = packageDimensionsCm
@@ -151,6 +259,13 @@ export async function fetchLiveCorreiosQuotes(
     const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
     try {
+      const contractFields =
+        authCtx.nuContrato && authCtx.nuDR
+          ? { nuContrato: authCtx.nuContrato, nuDR: authCtx.nuDR }
+          : authCtx.nuContrato
+          ? { nuContrato: authCtx.nuContrato }
+          : {};
+
       const payload = {
         idLote: String(attempt),
         parametrosProduto: [
@@ -159,55 +274,67 @@ export async function fetchLiveCorreiosQuotes(
             nuRequisicao: "1",
             cepOrigem: originCep,
             cepDestino: destCep,
-            psObjeto: String(effectiveWeightGrams),
+            psObjeto: String(physicalWeightGrams),
             tpObjeto: "2",
             comprimento,
             largura,
             altura,
+            ...contractFields,
             vlDeclarado: (declaredValueCents / 100).toFixed(2),
-            servicosAdicionais: declaredValueCents > 0 ? ["019"] : [],
+            servicosAdicionais: declaredValueCents > 2600 ? ["019"] : [],
           },
           {
             coProduto: pacCode,
             nuRequisicao: "2",
             cepOrigem: originCep,
             cepDestino: destCep,
-            psObjeto: String(effectiveWeightGrams),
+            psObjeto: String(physicalWeightGrams),
             tpObjeto: "2",
             comprimento,
             largura,
             altura,
+            ...contractFields,
             vlDeclarado: (declaredValueCents / 100).toFixed(2),
-            servicosAdicionais: declaredValueCents > 0 ? ["064"] : [],
+            servicosAdicionais: declaredValueCents > 2600 ? ["064"] : [],
           },
         ],
       };
 
-      const res = await fetch(`${CWS_BASE_URL}/preco/v1/nacional`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
+      const [priceRes, deadlines] = await Promise.all([
+        fetch(`${CWS_BASE_URL}/preco/v1/nacional`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${authCtx.token}`,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        }),
+        fetchLiveCorreiosDeadlines({
+          token: authCtx.token,
+          originCep,
+          destCep,
+          sedexCode,
+          pacCode,
+        }),
+      ]);
 
       clearTimeout(timeoutId);
 
       // Se o token expirou, renova e tenta novamente
-      if ((res.status === 401 || res.status === 403) && attempt < MAX_CORREIOS_RETRY_ATTEMPTS) {
-        const refreshed = await getCorreiosJwtToken(true);
+      if ((priceRes.status === 401 || priceRes.status === 403) && attempt < MAX_CORREIOS_RETRY_ATTEMPTS) {
+        const refreshed = await getCorreiosAuthContext(true);
         if (refreshed) {
-          token = refreshed;
+          authCtx = refreshed;
           continue;
         }
         return null;
       }
 
-      if (!res.ok) {
+      if (!priceRes.ok) {
         console.warn(
-          `[CORREIOS CWS] Tentativa ${attempt}/${MAX_CORREIOS_RETRY_ATTEMPTS} de preço retornou HTTP ${res.status}`
+          `[CORREIOS CWS] Tentativa ${attempt}/${MAX_CORREIOS_RETRY_ATTEMPTS} de preço retornou HTTP ${priceRes.status}`
         );
         if (attempt < MAX_CORREIOS_RETRY_ATTEMPTS) {
           await sleep(400 * attempt);
@@ -216,7 +343,7 @@ export async function fetchLiveCorreiosQuotes(
         return null;
       }
 
-      const data = await res.json();
+      const data = await priceRes.json();
       if (!Array.isArray(data)) {
         if (attempt < MAX_CORREIOS_RETRY_ATTEMPTS) {
           await sleep(400 * attempt);
@@ -228,6 +355,13 @@ export async function fetchLiveCorreiosQuotes(
       const sedexRes = data.find((p: any) => p.coProduto === sedexCode);
       const pacRes = data.find((p: any) => p.coProduto === pacCode);
 
+      if (sedexRes?.txErro) {
+        console.warn(`[CORREIOS CWS] Erro SEDEX (${sedexCode}) para ${destCep}: ${sedexRes.txErro}`);
+      }
+      if (pacRes?.txErro) {
+        console.warn(`[CORREIOS CWS] Erro PAC (${pacCode}) para ${destCep}: ${pacRes.txErro}`);
+      }
+
       if (!sedexRes && !pacRes) {
         if (attempt < MAX_CORREIOS_RETRY_ATTEMPTS) {
           await sleep(400 * attempt);
@@ -237,18 +371,19 @@ export async function fetchLiveCorreiosQuotes(
       }
 
       const parsePriceCents = (p: any) => {
+        if (!p || p.txErro) return 0;
         const valStr = p?.pcFinal || p?.vlPrecoFrete || p?.valor || "0";
         const valNum = parseFloat(String(valStr).replace(",", "."));
-        return Math.round(valNum * 100);
+        return Number.isFinite(valNum) ? Math.round(valNum * 100) : 0;
       };
 
-      const sedexPrice = sedexRes ? parsePriceCents(sedexRes) : 0;
-      const pacPrice = pacRes ? parsePriceCents(pacRes) : 0;
+      const sedexPrice = parsePriceCents(sedexRes);
+      const pacPrice = parsePriceCents(pacRes);
 
       const quotes: ShippingQuote[] = [];
 
       if (sedexRes && sedexPrice > 0) {
-        const prazo = parseInt(sedexRes.prazoEntrega || "2", 10);
+        const prazo = deadlines.sedexDays || parseInt(sedexRes.prazoEntrega || "3", 10);
         quotes.push({
           id: "correios_sedex",
           name: "SEDEX Contrato AG (Correios)",
@@ -258,14 +393,14 @@ export async function fetchLiveCorreiosQuotes(
           packageCount: 1,
           deliveryDaysMin: Math.max(1, prazo - 1),
           deliveryDaysMax: Math.max(1, prazo),
-          description: "Entrega expressa prioritária oficial online Cws com seguro de carga incluso",
+          description: "Entrega expressa prioritária oficial online CWS com seguro de carga incluso",
           isAvailable: true,
           badge: "Mais Rápido",
         });
       }
 
       if (pacRes && pacPrice > 0) {
-        const prazo = parseInt(pacRes.prazoEntrega || "6", 10);
+        const prazo = deadlines.pacDays || parseInt(pacRes.prazoEntrega || "7", 10);
         quotes.push({
           id: "correios_pac",
           name: "PAC Contrato AG (Correios)",
@@ -275,7 +410,7 @@ export async function fetchLiveCorreiosQuotes(
           packageCount: 1,
           deliveryDaysMin: Math.max(3, prazo - 2),
           deliveryDaysMax: Math.max(4, prazo),
-          description: "Entrega econômica oficial online Cws com seguro de carga incluso",
+          description: "Entrega econômica oficial online CWS com seguro de carga incluso",
           isAvailable: true,
           badge: "Econômico",
         });
@@ -297,4 +432,3 @@ export async function fetchLiveCorreiosQuotes(
 
   return null;
 }
-

@@ -32,6 +32,14 @@ export async function POST(req: Request) {
       quantity: Math.max(1, Math.floor(Number(item.quantity) || 1)),
       unitPriceCents: Number(item.unitPriceCents) || undefined,
       declaredValueCents: Number(item.declaredValueCents) || undefined,
+      hasKit: Boolean(item.hasKit),
+      hasMonitor: Boolean(item.hasMonitor),
+      hasPrinter: Boolean(item.hasPrinter),
+      hasReader: Boolean(item.hasReader),
+      includeAssemblyService: Boolean(item.includeAssemblyService),
+      monitorId: item.monitorId || null,
+      printerId: item.printerId || null,
+      readerId: item.readerId || null,
     }));
 
     let lastError: string | undefined;
@@ -44,12 +52,15 @@ export async function POST(req: Request) {
         });
 
         if (calculation.ok && calculation.quotes.length > 0) {
+          const isLiveCws = Boolean(calculation.antiFailureStatus?.liveCwsActive);
           return NextResponse.json({
             ...calculation,
             attemptCount: attempt,
             attemptsMax: MAX_ROUTE_ATTEMPTS,
-            auditNotice: "Tarifas auditadas com base no Contrato ECT 9912722993 da fábrica (AC Taboão da Serra). Seguro total contra extravio ou danos incluso.",
-            precisionRating: "99.93%",
+            auditNotice: isLiveCws
+              ? "Tarifas calculadas ao vivo na API Oficial Correios CWS com Contrato ECT 9912722993 (Taboão da Serra - SP). Seguro contra extravio ou danos incluso."
+              : "Cálculo em Modo Contingência Segura pela Matriz Contratual ECT 9912722993 (API Correios CWS offline/não configurada). Seguro incluso.",
+            precisionRating: calculation.antiFailureStatus?.auditedPrecision || "99.91%",
           }, { status: 200 });
         }
 

@@ -1,0 +1,104 @@
+"use client";
+
+import React, { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { KeyRound, Lock, ShieldCheck, ArrowLeft } from "lucide-react";
+
+export function CorreiosStandaloneAuthGate() {
+  const router = useRouter();
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetch("/api/admin/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const json = await res.json();
+      if (res.ok && json.ok) {
+        router.refresh();
+      } else {
+        setError(json.error || "Senha administrativa inválida.");
+      }
+    } catch {
+      setError("Erro ao autenticar.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 text-slate-900">
+      <div className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-6 shadow-xl space-y-5">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0 shadow-sm">
+            <KeyRound className="w-6 h-6" />
+          </div>
+          <div>
+            <h1 className="text-lg font-black text-slate-900">
+              Acesso Administrativo — Correios CWS
+            </h1>
+            <p className="text-xs text-slate-600">
+              Autentique-se para gerenciar e validar a chave API dos Correios.
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleLogin} className="space-y-3">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Senha Administrativa
+            </label>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Digite a senha do painel admin"
+              className="w-full min-h-[44px] bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900"
+              required
+            />
+          </div>
+
+          {error && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full min-h-[46px] rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+          >
+            <Lock className="w-4 h-4" />
+            <span>{loading ? "Entrando..." : "Entrar na Configuração Correios"}</span>
+          </button>
+        </form>
+
+        <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-2 text-xs">
+          <Link
+            href="/admin?tab=correios"
+            className="text-indigo-700 hover:text-indigo-900 font-bold inline-flex items-center gap-1"
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>Entrar com Google no Admin</span>
+          </Link>
+          <Link
+            href="/admin"
+            className="text-slate-500 hover:text-slate-800 inline-flex items-center gap-1"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Voltar</span>
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}

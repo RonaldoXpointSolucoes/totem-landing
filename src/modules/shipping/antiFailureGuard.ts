@@ -183,6 +183,7 @@ export async function runGroundTruthSelfAudit(
       totalCubicWeightKg: cubicKg,
       maxDimensionCm: maxDim,
       sumDimensionsCm: sumDim,
+      packageDimensionsCm: c.dimensoesCm,
       itemCount: 1,
       hasOversizedItem: false,
       declaredValueCents: Math.round(c.valorDeclaradoReais * 100),

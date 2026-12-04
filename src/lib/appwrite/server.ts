@@ -278,6 +278,15 @@ export async function fetchCatalogFromAppwrite() {
         images: galleryImages.map((img: string) => toFastWebp(img)),
         videoUrls: videoList,
         instagramVideos: videoList,
+        weightKg: typeof dims?.weightKg === "number" ? dims.weightKg : undefined,
+        package: dims?.package
+          ? {
+              heightCm: Number(dims.package.heightCm) || 90,
+              widthCm: Number(dims.package.widthCm) || 48,
+              depthCm: Number(dims.package.depthCm) || 25,
+              grossWeightKg: Number(dims.package.grossWeightKg) || Number(dims?.weightKg) || 16,
+            }
+          : undefined,
         dimensions: dims,
       };
     }),

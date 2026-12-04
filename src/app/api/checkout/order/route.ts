@@ -17,7 +17,7 @@ import { MonitorOption } from "@/types/catalog";
 import { saveOrderWithSnapshot, getAppwriteCatalog } from "@/lib/appwrite/server";
 import { checkoutStatusToken, createMercadoPagoPayment, requirePaymentConfiguration } from "@/lib/payments/mercadoPago";
 import { updateMercadoPagoPayment } from "@/lib/payments/mercadoPagoStore";
-import { calculateShippingQuotes } from "@/modules/shipping";
+import { calculateShippingQuotes, buildShippingQuoteItemPayload } from "@/modules/shipping";
 import { findOrCreateCustomerFromCheckout } from "@/lib/customers/customerStore";
 import { syncCustomerToAppwrite } from "@/lib/customers/customerAppwrite";
 import { saveLocalOrder } from "@/lib/orders/orderStore";
@@ -407,22 +407,8 @@ export async function POST(req: Request) {
       for (let attempt = 1; attempt <= 3; attempt++) {
         const shippingCalculation = await calculateShippingQuotes({
           destinationCep: deliveryAddress.cep,
-          items: validatedCartItems.map((it) => {
-            const p = calculateTotemPrice({
-              cabinet: it.configuration.model,
-              color: it.configuration.color,
-              monitor: it.configuration.monitor,
-              printer: it.configuration.printer,
-              barcodeReader: it.configuration.barcodeReader,
-              includeAssemblyService: it.configuration.includeAssemblyService,
-            });
-            return {
-              modelId: it.configuration.model.id,
-              quantity: it.quantity,
-              unitPriceCents: p.cardTotalPriceCents,
-              declaredValueCents: p.cardTotalPriceCents,
-            };
-          }),
+          catalogCabinetsOverride: catalogCabinets as any,
+          items: validatedCartItems.map((it) => buildShippingQuoteItemPayload(it)),
         });
 
         if (shippingCalculation.ok && shippingCalculation.quotes.length > 0) {

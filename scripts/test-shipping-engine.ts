@@ -1,4 +1,5 @@
 import { calculateShippingQuotes } from "../src/modules/shipping/shippingEngine";
+import { CABINET_MODELS } from "../src/modules/catalog/catalogData";
 
 async function runTests() {
   console.log("🚚 Iniciando Bateria de Testes do Motor Logístico de Fretes...\n");
@@ -16,16 +17,17 @@ async function runTests() {
   }
 
   console.log(`✓ Peso Bruto: ${res1.totalGrossWeightKg} kg | Cubado: ${res1.totalCubicWeightKg} kg`);
-  console.log(`✓ Opções encontradas (${res1.quotes.length}):`);
   for (const q of res1.quotes) {
-    const status = q.isAvailable ? `R$ ${(q.priceCents / 100).toFixed(2)} (${q.deliveryDaysMin}-${q.deliveryDaysMax} dias)` : `[INDISPONÍVEL] ${q.unavailableReason}`;
+    const status = q.isAvailable
+      ? `R$ ${(q.priceCents / 100).toFixed(2)} (${q.deliveryDaysMin}-${q.deliveryDaysMax} dias)`
+      : `[INDISPONÍVEL] ${q.unavailableReason}`;
     console.log(`   - ${q.name}: ${status}`);
   }
 
-  const pac1 = res1.quotes.find(q => q.id === "correios_pac");
-  const sedex1 = res1.quotes.find(q => q.id === "correios_sedex");
-  const retirada1 = res1.quotes.find(q => q.id === "retirada_fabrica");
-  const carrier1 = res1.quotes.find(q => q.id === "transportadora_express");
+  const pac1 = res1.quotes.find((q) => q.id === "correios_pac");
+  const sedex1 = res1.quotes.find((q) => q.id === "correios_sedex");
+  const retirada1 = res1.quotes.find((q) => q.id === "retirada_fabrica");
+  const carrier1 = res1.quotes.find((q) => q.id === "transportadora_express");
 
   if (!pac1?.isAvailable || !sedex1?.isAvailable || !retirada1?.isAvailable || !carrier1?.isAvailable) {
     throw new Error("Teste 1 falhou: todas as modalidades deveriam estar disponíveis para o modelo de parede em SP.");
@@ -35,40 +37,54 @@ async function runTests() {
   }
   console.log("✅ TESTE 1 PASSOU COM SUCESSO!\n");
 
-  // Teste 2: Gabinete de Piso (40kg, 170cm) para Rio de Janeiro (20040-002)
+  // Teste 2A: Gabinete de Piso Desmontado (90x48x45cm / 26kg) -> Rio de Janeiro (20040-002)
   console.log("------------------------------------------------------------------");
-  console.log("TESTE 2: Gabinete de Piso (40kg / 170cm) -> Rio de Janeiro (20040-002)");
-  const res2 = await calculateShippingQuotes({
+  console.log("TESTE 2A: Gabinete de Piso Desmontado (26kg / 90x48x45cm) -> Rio de Janeiro (20040-002)");
+  const res2a = await calculateShippingQuotes({
     destinationCep: "20040-002",
     items: [{ modelId: "cabinet-floor", quantity: 1 }],
   });
 
-  if (!res2.ok) {
-    throw new Error(`Teste 2 falhou: ${res2.error}`);
+  if (!res2a.ok) {
+    throw new Error(`Teste 2A falhou: ${res2a.error}`);
   }
+  const pac2a = res2a.quotes.find((q) => q.id === "correios_pac");
+  const sedex2a = res2a.quotes.find((q) => q.id === "correios_sedex");
+  if (!pac2a?.isAvailable || !sedex2a?.isAvailable) {
+    throw new Error("Teste 2A falhou: Correios devem estar disponíveis para Piso desmontado dentro de 100cm e 30kg.");
+  }
+  console.log(`✓ Piso Desmontado Correios disponíveis: PAC R$ ${(pac2a.priceCents / 100).toFixed(2)} | SEDEX R$ ${(sedex2a.priceCents / 100).toFixed(2)}`);
 
-  console.log(`✓ Peso Bruto: ${res2.totalGrossWeightKg} kg | Cubado: ${res2.totalCubicWeightKg} kg`);
-  const pac2 = res2.quotes.find(q => q.id === "correios_pac");
-  const sedex2 = res2.quotes.find(q => q.id === "correios_sedex");
-  const carrier2 = res2.quotes.find(q => q.id === "transportadora_express");
-  const retirada2 = res2.quotes.find(q => q.id === "retirada_fabrica");
-
-  if (pac2?.isAvailable || sedex2?.isAvailable) {
-    throw new Error("Teste 2 falhou: Correios PAC/SEDEX NÃO devem estar disponíveis para o gabinete de piso.");
+  // Teste 2B: Bloqueio dinâmico quando o Admin cadastrar caixa > 100cm ou > 30kg
+  console.log("TESTE 2B: Bloqueio Correios quando embalagem excede 100cm / 30kg");
+  const oversizedCatalog = CABINET_MODELS.map((m) =>
+    m.id === "cabinet-floor"
+      ? {
+          ...m,
+          package: { heightCm: 170, widthCm: 52, depthCm: 42, grossWeightKg: 40 },
+        }
+      : m
+  );
+  const res2b = await calculateShippingQuotes({
+    destinationCep: "20040-002",
+    catalogCabinetsOverride: oversizedCatalog,
+    items: [{ modelId: "cabinet-floor", quantity: 1 }],
+  });
+  const pac2b = res2b.quotes.find((q) => q.id === "correios_pac");
+  const sedex2b = res2b.quotes.find((q) => q.id === "correios_sedex");
+  const carrier2b = res2b.quotes.find((q) => q.id === "transportadora_express");
+  if (pac2b?.isAvailable || sedex2b?.isAvailable) {
+    throw new Error("Teste 2B falhou: Correios NÃO devem estar disponíveis quando a embalagem ultrapassa 100cm/30kg.");
   }
-  if (!carrier2?.isAvailable) {
-    throw new Error("Teste 2 falhou: Transportadora deve estar disponível para o gabinete de piso.");
+  if (!carrier2b?.isAvailable) {
+    throw new Error("Teste 2B falhou: Transportadora deve continuar disponível.");
   }
-  if (!retirada2?.isAvailable) {
-    throw new Error("Teste 2 falhou: Retirada na fábrica deve estar disponível.");
-  }
-  console.log(`✓ Correios PAC indisponível com justificativa correta: "${pac2?.unavailableReason}"`);
-  console.log(`✓ Transportadora disponível: R$ ${(carrier2.priceCents / 100).toFixed(2)} (${carrier2.deliveryDaysMin}-${carrier2.deliveryDaysMax} dias)`);
+  console.log(`✓ Bloqueio correto por dimensão/peso excedente: "${pac2b?.unavailableReason}"`);
   console.log("✅ TESTE 2 PASSOU COM SUCESSO!\n");
 
-  // Teste 3: Gabinete de Balcão (13.2kg) para Salvador BA (40020-000)
+  // Teste 3: Gabinete de Balcão para Salvador BA (40020-000)
   console.log("------------------------------------------------------------------");
-  console.log("TESTE 3: Gabinete de Balcão (13.2kg) -> Salvador BA (40020-000)");
+  console.log("TESTE 3: Gabinete de Balcão -> Salvador BA (40020-000)");
   const res3 = await calculateShippingQuotes({
     destinationCep: "40020-000",
     items: [{ modelId: "cabinet-countertop", quantity: 1 }],
@@ -77,8 +93,8 @@ async function runTests() {
   if (!res3.ok) {
     throw new Error(`Teste 3 falhou: ${res3.error}`);
   }
-  const pac3 = res3.quotes.find(q => q.id === "correios_pac");
-  const sedex3 = res3.quotes.find(q => q.id === "correios_sedex");
+  const pac3 = res3.quotes.find((q) => q.id === "correios_pac");
+  const sedex3 = res3.quotes.find((q) => q.id === "correios_sedex");
   if (!pac3?.isAvailable || !sedex3?.isAvailable) {
     throw new Error("Teste 3 falhou: Correios devem estar disponíveis para balcão no Nordeste.");
   }

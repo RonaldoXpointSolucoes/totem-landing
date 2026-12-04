@@ -1,37 +1,22 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import { getAuthSession, LEGACY_ADMIN_COOKIE, LEGACY_SECRET } from "@/lib/auth/session";
+import { verifyAdminAuthFromCookies } from "@/lib/auth/session";
 import { getOrderWithDetails, updateOrderAdmin } from "@/lib/appwrite/server";
 import { findOrderByNumber, updateLocalOrderAdmin } from "@/lib/orders/orderStore";
 import {
   hydrateCorreiosContractConfig,
   saveCorreiosContractConfigAsync,
-  authenticateCorreiosCws,
+  validateAndPersistCorreiosCwsConnection,
+  sanitizeContractConfigForClient,
   listCorreiosPanelPrepostagens,
   buildDefaultVolumesFromOrder,
   launchOrderCorreiosPrepostagem,
   sanitizeExistingShipment,
   lookupDneCep,
-  type CorreiosContractConfig,
 } from "@/modules/shipping/correiosPrepostagemService";
-
-function sanitizeContractConfigForClient(cfg: CorreiosContractConfig) {
-  return {
-    ...cfg,
-    cwsPassword: "",
-    hasCwsPassword: Boolean(cfg.cwsPassword && cfg.cwsPassword.trim()),
-    cwsPasswordLen: cfg.cwsPassword ? cfg.cwsPassword.trim().length : 0,
-  };
-}
 import { logEcosystemEvent } from "@/lib/logging/ecosystemLogger";
 
 async function verifyAuth(): Promise<boolean> {
-  const session = await getAuthSession();
-  if (session && session.role === "admin") return true;
-
-  const cookieStore = await cookies();
-  const token = cookieStore.get(LEGACY_ADMIN_COOKIE)?.value;
-  return token === LEGACY_SECRET;
+  return verifyAdminAuthFromCookies();
 }
 
 async function resolveOrderData(id: string) {
@@ -201,22 +186,36 @@ export async function POST(
     const action = body.action || "generate_label";
 
     if (action === "save_config" || action === "save_pickup_addresses") {
-      const { config: saved, persistedToAppwrite } = await saveCorreiosContractConfigAsync(body.config || {});
+      const incoming = body.config || {};
+      const typedPwd = typeof incoming.cwsPassword === "string" ? incoming.cwsPassword.trim() : "";
+      const {
+        cwsPassword: _dropPwd,
+        cwsIsVerified: _dropVerified,
+        cwsLastVerifiedAt: _dropVerifiedAt,
+        ...safePartial
+      } = incoming;
+
+      const { config: saved, persistedToAppwrite } = await saveCorreiosContractConfigAsync(safePartial);
       let authCheck: any = null;
-      if (action === "save_config" && saved.cwsPassword && saved.cwsPassword.trim()) {
-        authCheck = await authenticateCorreiosCws(saved);
+      if (action === "save_config" && typedPwd && !typedPwd.startsWith("***")) {
+        authCheck = await validateAndPersistCorreiosCwsConnection({
+          cwsUser: saved.cwsUser,
+          cwsPassword: typedPwd,
+          contractNumber: saved.contractNumber,
+          postcardNumber: saved.postcardNumber,
+        });
       }
-      const latestCfg = await hydrateCorreiosContractConfig();
+      const latestCfg = await hydrateCorreiosContractConfig(true);
       return NextResponse.json({
         ok: true,
-        persistedToAppwrite,
+        persistedToAppwrite: authCheck ? authCheck.persistedToAppwrite : persistedToAppwrite,
         message:
           action === "save_pickup_addresses"
             ? "Endereço de coleta salvo e definido como ativo!"
             : authCheck?.ok
-            ? `Módulo CWS Correios Ativado e Autenticado com Sucesso (Cartão ${latestCfg.postcardNumber} • Persistido em Nuvem: ${
-                persistedToAppwrite ? "Sim" : "Local"
-              })!`
+            ? authCheck.message
+            : authCheck && !authCheck.ok
+            ? `Dados salvos, porém a chave CWS foi recusada: ${authCheck.error}`
             : `Configurações do Contrato Correios salvas${persistedToAppwrite ? " em definitivo no banco de dados" : ""}!`,
         contractConfig: sanitizeContractConfigForClient(latestCfg),
         authCheck,
@@ -224,32 +223,15 @@ export async function POST(
     }
 
     if (action === "test_cws_connection") {
-      let persistedToAppwrite = false;
-      if (body.config) {
-        const resSave = await saveCorreiosContractConfigAsync(body.config);
-        persistedToAppwrite = resSave.persistedToAppwrite;
-      }
-      const authRes = await authenticateCorreiosCws(body.config);
-      const updatedCfg = await hydrateCorreiosContractConfig(true);
-      return NextResponse.json({
-        ok: authRes.ok,
-        persistedToAppwrite,
-        expiresAt: authRes.expiresAt,
-        canonicalIdCorreios: authRes.canonicalIdCorreios,
-        authorizedApis: authRes.authorizedApis,
-        error: authRes.error,
-        statusCode: authRes.statusCode,
-        endpoint: authRes.endpoint,
-        durationMs: authRes.durationMs,
-        requestPayload: authRes.requestPayload,
-        responsePayload: authRes.responsePayload,
-        contractConfig: sanitizeContractConfigForClient(updatedCfg),
-        message: authRes.ok
-          ? `Módulo CWS Correios ATIVO! Autenticação validada (HTTP ${authRes.statusCode || 201}) • idCorreios: ${
-              authRes.canonicalIdCorreios || updatedCfg.cwsUser
-            } • Cartão ${updatedCfg.postcardNumber}.`
-          : authRes.error,
+      const incoming = body.config || {};
+      const res = await validateAndPersistCorreiosCwsConnection({
+        useStoredKey: !(incoming.cwsPassword && String(incoming.cwsPassword).trim()),
+        cwsUser: incoming.cwsUser,
+        cwsPassword: incoming.cwsPassword,
+        contractNumber: incoming.contractNumber,
+        postcardNumber: incoming.postcardNumber,
       });
+      return NextResponse.json(res);
     }
 
     if (action === "sync_cws_panel") {
@@ -258,6 +240,18 @@ export async function POST(
         status: typeof body.status === "string" && body.status ? body.status : undefined,
       });
       return NextResponse.json(panelRes);
+    }
+
+    if (body.cwsConfig && typeof body.cwsConfig === "object") {
+      const incomingToken = typeof body.cwsConfig.cwsPassword === "string" ? body.cwsConfig.cwsPassword.trim() : "";
+      if (incomingToken && !incomingToken.startsWith("***")) {
+        await validateAndPersistCorreiosCwsConnection({
+          cwsUser: body.cwsConfig.cwsUser,
+          cwsPassword: incomingToken,
+          contractNumber: body.cwsConfig.contractNumber,
+          postcardNumber: body.cwsConfig.postcardNumber,
+        });
+      }
     }
 
     const orderData = await resolveOrderData(id);
@@ -321,6 +315,7 @@ export async function POST(
         });
       } catch {}
 
+      const latestCfgAfterFail = await hydrateCorreiosContractConfig();
       return NextResponse.json({
         ok: false,
         modeUsed: launchRes.modeUsed,
@@ -328,6 +323,7 @@ export async function POST(
         message: launchRes.message,
         breadcrumbs: launchRes.breadcrumbs,
         shipment: launchRes.shipment,
+        contractConfig: sanitizeContractConfigForClient(latestCfgAfterFail),
       });
     }
 
@@ -382,12 +378,14 @@ export async function POST(
       });
     } catch {}
 
+    const latestCfgSuccess = await hydrateCorreiosContractConfig();
     return NextResponse.json({
       ok: true,
       modeUsed: launchRes.modeUsed,
       shipment: launchRes.shipment,
       breadcrumbs: launchRes.breadcrumbs,
       message: launchRes.message,
+      contractConfig: sanitizeContractConfigForClient(latestCfgSuccess),
     });
   } catch (error: any) {
     return NextResponse.json(

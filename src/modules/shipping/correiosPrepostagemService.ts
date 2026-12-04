@@ -2,6 +2,10 @@ import fs from "fs";
 import path from "path";
 import { CORREIOS_CONTRACT_METADATA } from "./receiptGroundTruth";
 import { calculateCorreiosInsuranceCents } from "./correiosService";
+import { invalidateCorreiosOnlineTokenCache } from "./correiosOnlineService";
+import { findCabinetModelInList, resolveItemPackageSpec } from "./packageSpec";
+import { CABINET_MODELS } from "@/modules/catalog/catalogData";
+import { resolveKitEquipmentSummary } from "@/modules/catalog/kitDefaults";
 import {
   getCachedPersistentCorreiosConfig,
   loadPersistentCorreiosConfig,
@@ -78,9 +82,42 @@ export interface CorreiosContractConfig {
   cwsUser: string;
   cwsCanonicalIdCorreios?: string;
   cwsPassword: string;
+  cwsPasswordCleared?: boolean;
   cwsLastVerifiedAt?: string;
   cwsIsVerified?: boolean;
+  cwsAuthorizedApis?: number[];
   updatedAt?: string;
+}
+
+export interface SanitizedCorreiosContractConfig
+  extends Omit<CorreiosContractConfig, "cwsPassword"> {
+  cwsPassword: "";
+  hasCwsPassword: boolean;
+  cwsPasswordLen: number;
+  cwsPasswordHint: string;
+  cwsIsVerified: boolean;
+}
+
+export function sanitizeContractConfigForClient(
+  cfg: CorreiosContractConfig
+): SanitizedCorreiosContractConfig {
+  const trimmed = (cfg.cwsPassword || "").trim();
+  const hasPwd = Boolean(trimmed);
+  const maskedHint = hasPwd
+    ? trimmed.length > 6
+      ? `${"•".repeat(Math.min(16, trimmed.length - 4))}${trimmed.slice(-4)}`
+      : "••••••"
+    : "";
+
+  return {
+    ...cfg,
+    cwsPassword: "",
+    hasCwsPassword: hasPwd,
+    cwsPasswordLen: trimmed.length,
+    cwsPasswordHint: maskedHint,
+    cwsIsVerified: Boolean(cfg.cwsIsVerified && hasPwd),
+    cwsAuthorizedApis: Array.isArray(cfg.cwsAuthorizedApis) ? cfg.cwsAuthorizedApis : [],
+  };
 }
 
 export interface CorreiosContentItem {
@@ -431,6 +468,7 @@ function buildDefaultCorreiosContractConfig(): CorreiosContractConfig {
     cwsCanonicalIdCorreios: "",
     cwsPassword: process.env.CORREIOS_SENHA_API || process.env.CORREIOS_TOKEN || "",
     cwsIsVerified: false,
+    cwsAuthorizedApis: [],
   };
 }
 
@@ -493,7 +531,8 @@ function mergeParsedCorreiosConfig(
     cwsCanonicalIdCorreios:
       (parsed.cwsCanonicalIdCorreios && String(parsed.cwsCanonicalIdCorreios).trim()) ||
       defaultConfig.cwsCanonicalIdCorreios,
-    cwsPassword: savedPassword || envPassword || "",
+    cwsPassword: parsed.cwsPasswordCleared ? "" : savedPassword || envPassword || "",
+    cwsPasswordCleared: Boolean(parsed.cwsPasswordCleared),
   };
 }
 
@@ -506,8 +545,11 @@ function applyConfigToProcessEnv(cfg: CorreiosContractConfig): void {
   if (cfg.cwsUser && cfg.cwsUser.trim()) {
     process.env.CORREIOS_USUARIO = cfg.cwsUser.trim();
   }
-  if (cfg.cwsPassword && cfg.cwsPassword.trim()) {
+  if (cfg.cwsPassword && cfg.cwsPassword.trim() && !cfg.cwsPasswordCleared) {
     process.env.CORREIOS_SENHA_API = cfg.cwsPassword.trim();
+  } else if (cfg.cwsPasswordCleared || !cfg.cwsPassword) {
+    delete process.env.CORREIOS_SENHA_API;
+    delete process.env.CORREIOS_TOKEN;
   }
 }
 
@@ -581,12 +623,35 @@ function buildNextConfigForSave(
     ? current.cwsPassword
     : rawIncomingPassword!;
 
+  const isReplacingPassword =
+    !partial.clearCwsPassword &&
+    !shouldKeepExistingPassword &&
+    rawIncomingPassword !== current.cwsPassword;
+
   const { clearCwsPassword: _ignored, ...restPartial } = partial;
 
   const next: CorreiosContractConfig = {
     ...current,
     ...restPartial,
     cwsPassword: resolvedPassword,
+    cwsPasswordCleared: partial.clearCwsPassword
+      ? true
+      : resolvedPassword
+      ? false
+      : Boolean(current.cwsPasswordCleared),
+    ...(partial.clearCwsPassword
+      ? {
+          cwsIsVerified: false,
+          cwsLastVerifiedAt: "",
+          cwsCanonicalIdCorreios: "",
+          cwsAuthorizedApis: [],
+        }
+      : isReplacingPassword && partial.cwsIsVerified === undefined
+      ? {
+          cwsIsVerified: false,
+          cwsLastVerifiedAt: "",
+        }
+      : {}),
     pickupAddresses,
     selectedPickupAddressId,
     senderName: activePickup?.senderName || partial.senderName || current.senderName,
@@ -661,6 +726,7 @@ export function saveCorreiosContractConfig(
   const current = getCorreiosContractConfig();
   const next = buildNextConfigForSave(current, partial);
   writeLocalConfigFiles(next);
+  invalidateCorreiosOnlineTokenCache();
   void savePersistentCorreiosConfig(next);
   return next;
 }
@@ -671,15 +737,21 @@ export async function saveCorreiosContractConfigAsync(
   const current = await hydrateCorreiosContractConfig();
   const next = buildNextConfigForSave(current, partial);
   writeLocalConfigFiles(next);
+  invalidateCorreiosOnlineTokenCache();
   const persistedToAppwrite = await savePersistentCorreiosConfig(next);
   return { config: next, persistedToAppwrite };
 }
 
-export async function authenticateCorreiosCws(customConfig?: Partial<CorreiosContractConfig>): Promise<{
+export async function authenticateCorreiosCws(
+  customConfig?: Partial<CorreiosContractConfig>,
+  options?: { persistOnSuccess?: boolean }
+): Promise<{
   ok: boolean;
   token?: string;
   canonicalIdCorreios?: string;
   authorizedApis?: number[];
+  nuContrato?: string;
+  nuDR?: string;
   expiresAt?: string;
   error?: string;
   statusCode?: number;
@@ -688,6 +760,7 @@ export async function authenticateCorreiosCws(customConfig?: Partial<CorreiosCon
   requestPayload: any;
   responsePayload?: any;
 }> {
+  const persistOnSuccess = options?.persistOnSuccess !== false;
   const startMs = Date.now();
   const endpoint = `${CWS_BASE_URL}/token/v1/autentica/cartaopostagem`;
   const hydrated = await hydrateCorreiosContractConfig();
@@ -715,7 +788,7 @@ export async function authenticateCorreiosCws(customConfig?: Partial<CorreiosCon
       durationMs: Date.now() - startMs,
       requestPayload,
       error:
-        "O Código de Acesso à API (Token CWS) não está configurado. Siga o Assistente Passo a Passo no painel da API para gerar seu Token em cws.correios.com.br e ativar o módulo.",
+        "O Código de Acesso à API (Token CWS) não está configurado. Cole seu Token CWS gerado em cws.correios.com.br e clique em Validar Comunicação.",
     };
   }
 
@@ -767,7 +840,7 @@ export async function authenticateCorreiosCws(customConfig?: Partial<CorreiosCon
             durationMs: Date.now() - startMs,
             requestPayload,
             responsePayload: parsedBody,
-            error: `Credenciais recusadas pelo portal CWS Correios (HTTP ${res.status}): ${errDetail}. Confirme se o 'Usuário Meu Correios' (${usuario}) e o 'Código de Acesso à API' estão ativos em cws.correios.com.br para o Cartão ${cartao}.`,
+            error: `Credenciais recusadas pelo portal CWS Correios (HTTP ${res.status}): ${errDetail}. Confirme se o 'Usuário Meu Correios (idCorreios)' (${usuario}) e o 'Código de Acesso à API' estão ativos em cws.correios.com.br para o Cartão ${cartao}.`,
           };
         }
 
@@ -785,17 +858,30 @@ export async function authenticateCorreiosCws(customConfig?: Partial<CorreiosCon
           : Array.isArray(parsedBody.api)
           ? parsedBody.api
           : [];
-        await saveCorreiosContractConfigAsync({
-          ...incomingCustom,
-          cwsCanonicalIdCorreios: canonicalIdCorreios,
-          cwsIsVerified: true,
-          cwsLastVerifiedAt: new Date().toISOString(),
-        });
+        const nuContrato = parsedBody.cartaoPostagem?.contrato
+          ? String(parsedBody.cartaoPostagem.contrato).replace(/\D/g, "")
+          : undefined;
+        const nuDR = parsedBody.cartaoPostagem?.dr
+          ? String(parsedBody.cartaoPostagem.dr).trim()
+          : undefined;
+
+        if (persistOnSuccess) {
+          await saveCorreiosContractConfigAsync({
+            ...incomingCustom,
+            ...(nuContrato ? { contractNumber: nuContrato } : {}),
+            cwsCanonicalIdCorreios: canonicalIdCorreios,
+            cwsAuthorizedApis: authorizedApis,
+            cwsIsVerified: true,
+            cwsLastVerifiedAt: new Date().toISOString(),
+          });
+        }
         return {
           ok: true,
           token: parsedBody.token,
           canonicalIdCorreios,
           authorizedApis,
+          nuContrato,
+          nuDR,
           expiresAt: parsedBody.expiraEm,
           statusCode: res.status,
           endpoint,
@@ -831,6 +917,330 @@ export async function authenticateCorreiosCws(customConfig?: Partial<CorreiosCon
     requestPayload,
     responsePayload: lastResponsePayload,
     error: lastErrorMsg || "Não foi possível obter resposta da API CWS dos Correios após 3 tentativas.",
+  };
+}
+
+export interface CorreiosValidationCheckStep {
+  step: number;
+  key: "credentials" | "token_auth" | "live_communication";
+  title: string;
+  status: "ok" | "error";
+  durationMs: number;
+  endpoint?: string;
+  httpStatus?: number;
+  detail: string;
+}
+
+/**
+ * Rota/serviço exclusivo para validar comunicação ponta a ponta com os Correios CWS.
+ * REGRA: valida credenciais + comunicação ao vivo ANTES de persistir em definitivo no Appwrite,
+ * garantindo que após validada o operador nunca mais precise informar a chave novamente.
+ */
+export async function validateAndPersistCorreiosCwsConnection(params?: {
+  useStoredKey?: boolean;
+  cwsUser?: string;
+  cwsPassword?: string;
+  contractNumber?: string;
+  postcardNumber?: string;
+}): Promise<{
+  ok: boolean;
+  persistedToAppwrite: boolean;
+  message: string;
+  error?: string;
+  diagnosticHint?: string;
+  statusCode?: number;
+  canonicalIdCorreios?: string;
+  authorizedApis?: number[];
+  expiresAt?: string;
+  checks: CorreiosValidationCheckStep[];
+  contractConfig: SanitizedCorreiosContractConfig;
+}> {
+  const hydrated = await hydrateCorreiosContractConfig(true);
+  const incomingPassword =
+    typeof params?.cwsPassword === "string" ? params.cwsPassword.trim() : "";
+  const isMaskedOrEmpty = !incomingPassword || incomingPassword.startsWith("***");
+
+  const candidateUser = (params?.cwsUser ?? hydrated.cwsUser ?? hydrated.cnpj ?? "").trim();
+  const candidateContract =
+    (params?.contractNumber ?? hydrated.contractNumber ?? "").replace(/\D/g, "") ||
+    hydrated.contractNumber;
+  const candidateCard =
+    (params?.postcardNumber ?? hydrated.postcardNumber ?? "").replace(/\D/g, "") ||
+    hydrated.postcardNumber;
+  const candidatePassword =
+    params?.useStoredKey || isMaskedOrEmpty ? hydrated.cwsPassword.trim() : incomingPassword;
+
+  const checks: CorreiosValidationCheckStep[] = [];
+  const step1Start = Date.now();
+
+  if (!candidateUser || !candidatePassword || !candidateCard) {
+    const missingDetail = !candidateUser
+      ? "Informe o Usuário Meu Correios (idCorreios)."
+      : !candidatePassword
+      ? "Cole o Código de Acesso à API (Token CWS) gerado em cws.correios.com.br/acesso-componentes."
+      : "Informe o Cartão de Postagem dos Correios.";
+    checks.push({
+      step: 1,
+      key: "credentials",
+      title: "1. Conferência dos Dados Informados",
+      status: "error",
+      durationMs: Date.now() - step1Start,
+      detail: missingDetail,
+    });
+    return {
+      ok: false,
+      persistedToAppwrite: false,
+      message: missingDetail,
+      error: missingDetail,
+      checks,
+      contractConfig: sanitizeContractConfigForClient(hydrated),
+    };
+  }
+
+  checks.push({
+    step: 1,
+    key: "credentials",
+    title: "1. Conferência dos Dados Informados",
+    status: "ok",
+    durationMs: Date.now() - step1Start,
+    detail: `Usuário ${candidateUser} • Contrato ${candidateContract} • Cartão ${candidateCard}`,
+  });
+
+  // Etapa 2: Autenticação JWT no Cartão de Postagem (SEM gravar chave inválida antes de passar)
+  const authRes = await authenticateCorreiosCws(
+    {
+      cwsUser: candidateUser,
+      cwsPassword: candidatePassword,
+      contractNumber: candidateContract,
+      postcardNumber: candidateCard,
+    },
+    { persistOnSuccess: false }
+  );
+
+  if (!authRes.ok || !authRes.token) {
+    let diagnosticHint: string | undefined;
+
+    // Sonda diagnóstica automática em /token/v1/autentica caso Cartão retorne 401/403
+    if (authRes.statusCode === 401 || authRes.statusCode === 403) {
+      try {
+        const probeCtrl = new AbortController();
+        const probeTimer = setTimeout(() => probeCtrl.abort(), 5000);
+        const basicAuth = Buffer.from(`${candidateUser}:${candidatePassword}`).toString("base64");
+        const probeRes = await fetch(`${CWS_BASE_URL}/token/v1/autentica`, {
+          method: "POST",
+          headers: {
+            Authorization: `Basic ${basicAuth}`,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          signal: probeCtrl.signal,
+        });
+        clearTimeout(probeTimer);
+
+        if (probeRes.ok) {
+          const probeJson = await probeRes.json().catch(() => ({}));
+          diagnosticHint = `Seu Usuário (${candidateUser}) e Código de Acesso são VÁLIDOS no Meu Correios, porém o Cartão de Postagem "${candidateCard}" não foi aceito para esse usuário. Confira o número do Cartão de Postagem vinculado ao CNPJ ${
+            probeJson?.cnpj || hydrated.cnpj
+          }.`;
+        } else {
+          diagnosticHint =
+            "Os Correios recusaram o par Usuário (idCorreios) + Código de Acesso à API (HTTP 401). Verifique no canto superior direito de cws.correios.com.br qual é o seu Usuário exato (muitas empresas acessam com o CPF do administrador ou login Meu Correios, e não com o CNPJ) e confirme se foi colado o 'Código de Acesso à API' de Gestão de Acesso a API's (não a senha de login do portal).";
+        }
+      } catch {
+        diagnosticHint =
+          "Verifique se o Usuário (idCorreios) e o Código de Acesso à API estão exatamente iguais aos de cws.correios.com.br/acesso-componentes.";
+      }
+    }
+
+    checks.push({
+      step: 2,
+      key: "token_auth",
+      title: "2. Autenticação Oficial CWS (Token JWT)",
+      status: "error",
+      durationMs: authRes.durationMs,
+      endpoint: authRes.endpoint,
+      httpStatus: authRes.statusCode,
+      detail: authRes.error || "Falha ao autenticar no portal CWS Correios.",
+    });
+
+    // Se estava testando a chave já salva e ela falhou, garante que cwsIsVerified seja false
+    let latestCfg = hydrated;
+    if ((params?.useStoredKey || isMaskedOrEmpty) && hydrated.cwsIsVerified) {
+      const updated = await saveCorreiosContractConfigAsync({ cwsIsVerified: false });
+      latestCfg = updated.config;
+    }
+
+    return {
+      ok: false,
+      persistedToAppwrite: false,
+      statusCode: authRes.statusCode,
+      message: authRes.error || "Falha na autenticação CWS Correios.",
+      error: authRes.error,
+      diagnosticHint,
+      checks,
+      contractConfig: sanitizeContractConfigForClient(latestCfg),
+    };
+  }
+
+  checks.push({
+    step: 2,
+    key: "token_auth",
+    title: "2. Autenticação Oficial CWS (Token JWT)",
+    status: "ok",
+    durationMs: authRes.durationMs,
+    endpoint: authRes.endpoint,
+    httpStatus: authRes.statusCode || 201,
+    detail: `Token emitido para idCorreios "${authRes.canonicalIdCorreios || candidateUser}" (Contrato ${
+      authRes.nuContrato || candidateContract
+    }).`,
+  });
+
+  // Etapa 3: Teste REAL de comunicação com os serviços dos Correios (Pré-Postagem v2 + Preço Nacional v1)
+  const step3Start = Date.now();
+  const originCep = hydrated.senderAddress?.cep?.replace(/\D/g, "") || "06754160";
+  const prepostagemUrl = `${CWS_BASE_URL}/prepostagem/v2/prepostagens?page=0&size=1`;
+  const precoUrl = `${CWS_BASE_URL}/preco/v1/nacional`;
+
+  const [prepostProbe, precoProbe] = await Promise.all([
+    (async () => {
+      try {
+        const c = new AbortController();
+        const t = setTimeout(() => c.abort(), 7000);
+        const r = await fetch(prepostagemUrl, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${authRes.token}`,
+            Accept: "application/json",
+          },
+          signal: c.signal,
+        });
+        clearTimeout(t);
+        const j = await r.json().catch(() => ({}));
+        return { ok: r.ok, status: r.status, body: j };
+      } catch (e: any) {
+        return { ok: false, status: 0, error: e?.message || "Timeout" };
+      }
+    })(),
+    (async () => {
+      try {
+        const c = new AbortController();
+        const t = setTimeout(() => c.abort(), 6000);
+        const contractFields =
+          authRes.nuContrato && authRes.nuDR
+            ? { nuContrato: authRes.nuContrato, nuDR: authRes.nuDR }
+            : authRes.nuContrato
+            ? { nuContrato: authRes.nuContrato }
+            : {};
+        const r = await fetch(precoUrl, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${authRes.token}`,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            idLote: "1",
+            parametrosProduto: [
+              {
+                coProduto: hydrated.pacServiceCode || "03298",
+                nuRequisicao: "1",
+                cepOrigem: originCep,
+                cepDestino: "01310100",
+                psObjeto: "1000",
+                tpObjeto: "2",
+                comprimento: "30",
+                largura: "20",
+                altura: "15",
+                ...contractFields,
+              },
+            ],
+          }),
+          signal: c.signal,
+        });
+        clearTimeout(t);
+        const j = await r.json().catch(() => ({}));
+        return { ok: r.ok, status: r.status, body: j };
+      } catch (e: any) {
+        return { ok: false, status: 0, error: e?.message || "Timeout" };
+      }
+    })(),
+  ]);
+
+  const commDuration = Date.now() - step3Start;
+  const prepostAuthorized =
+    prepostProbe.ok || (prepostProbe.status >= 200 && prepostProbe.status < 300);
+  const precoAuthorized = precoProbe.ok || (precoProbe.status >= 200 && precoProbe.status < 300);
+
+  if (!prepostAuthorized && (prepostProbe.status === 401 || prepostProbe.status === 403 || prepostProbe.status === 0)) {
+    const errMsg = `Token autenticado, porém a comunicação com Pré-Postagem (/prepostagem/v2/prepostagens) retornou ${
+      prepostProbe.status ? `HTTP ${prepostProbe.status}` : prepostProbe.error || "Erro de rede"
+    }. Habilite o grupo de API "Pré-Postagem (36)" em cws.correios.com.br.`;
+    checks.push({
+      step: 3,
+      key: "live_communication",
+      title: "3. Teste de Comunicação Ao Vivo (Pré-Postagem & Frete)",
+      status: "error",
+      durationMs: commDuration,
+      endpoint: prepostagemUrl,
+      httpStatus: prepostProbe.status || undefined,
+      detail: errMsg,
+    });
+
+    return {
+      ok: false,
+      persistedToAppwrite: false,
+      statusCode: prepostProbe.status || undefined,
+      canonicalIdCorreios: authRes.canonicalIdCorreios,
+      authorizedApis: authRes.authorizedApis,
+      message: errMsg,
+      error: errMsg,
+      diagnosticHint:
+        "No portal cws.correios.com.br -> Gestão de Acesso a API's, garanta que as APIs 34 (Preço Nacional), 35 (Prazo) e 36 (Pré-Postagem) estejam marcadas como ativas.",
+      checks,
+      contractConfig: sanitizeContractConfigForClient(hydrated),
+    };
+  }
+
+  checks.push({
+    step: 3,
+    key: "live_communication",
+    title: "3. Teste de Comunicação Ao Vivo (Pré-Postagem & Frete)",
+    status: "ok",
+    durationMs: commDuration,
+    endpoint: prepostagemUrl,
+    httpStatus: prepostProbe.status || 200,
+    detail: `Pré-Postagem CWS v2 OK (HTTP ${prepostProbe.status || 200}) • Cotação Nacional Preço v1: ${
+      precoAuthorized ? `OK (HTTP ${precoProbe.status})` : `HTTP ${precoProbe.status || "n/d"}`
+    }`,
+  });
+
+  // SOMENTE após passar pelas 3 etapas gravamos em definitivo no servidor e Appwrite!
+  const nowIso = new Date().toISOString();
+  const { config: savedCfg, persistedToAppwrite } = await saveCorreiosContractConfigAsync({
+    cwsUser: candidateUser,
+    cwsPassword: candidatePassword,
+    contractNumber: authRes.nuContrato || candidateContract,
+    postcardNumber: candidateCard,
+    cwsCanonicalIdCorreios: authRes.canonicalIdCorreios || candidateUser,
+    cwsAuthorizedApis: authRes.authorizedApis || [],
+    cwsIsVerified: true,
+    cwsLastVerifiedAt: nowIso,
+  });
+
+  const successMsg = `Comunicação com os Correios CWS validada e salva em definitivo! Token testado ao vivo (idCorreios: ${
+    savedCfg.cwsCanonicalIdCorreios || candidateUser
+  } • Cartão ${savedCfg.postcardNumber}). Você não precisará mais informar esta chave.`;
+
+  return {
+    ok: true,
+    persistedToAppwrite,
+    statusCode: 200,
+    canonicalIdCorreios: savedCfg.cwsCanonicalIdCorreios,
+    authorizedApis: savedCfg.cwsAuthorizedApis,
+    expiresAt: authRes.expiresAt,
+    message: successMsg,
+    checks,
+    contractConfig: sanitizeContractConfigForClient(savedCfg),
   };
 }
 
@@ -874,24 +1284,31 @@ export function buildDefaultVolumesFromOrder(order: any): {
 
     const nameLower = cabName.toLowerCase();
     const isWall = nameLower.includes("parede");
-    const isFloor = nameLower.includes("piso");
-    const isKit =
-      nameLower.includes("kit") ||
-      (item.monitor_name && !String(item.monitor_name).toLowerCase().includes("nenhum"));
+    const isFloor = nameLower.includes("piso") || nameLower.includes("chao") || nameLower.includes("chão");
+    const kitEq = resolveKitEquipmentSummary({
+      monitorName: item.monitor_name,
+      printerName: item.printer_name,
+      readerName: item.reader_name,
+      kitItemsSnapshot: Array.isArray(item.kit_items) ? item.kit_items : undefined,
+    });
+    const isKit = nameLower.includes("kit") || kitEq.isKit;
 
-    let dims: [number, number, number] = [68, 65, 23];
-    let weightGrams = 16000;
+    const matchedModel =
+      findCabinetModelInList(CABINET_MODELS, item.cabinet_model_id || cabName) ||
+      CABINET_MODELS[isFloor ? 2 : isWall ? 0 : 1];
 
-    if (isWall) {
-      dims = isKit ? [96, 45, 42] : [90, 45, 20];
-      weightGrams = isKit ? 24000 : 16000;
-    } else if (isFloor) {
-      dims = [96, 45, 42];
-      weightGrams = 26000;
-    } else if (isKit) {
-      dims = [68, 65, 23];
-      weightGrams = 22000;
-    }
+    const pkgSpec = resolveItemPackageSpec({
+      model: matchedModel,
+      hasKit: isKit,
+      hasMonitor: isKit ? kitEq.hasMonitorInKit : false,
+      hasPrinter: isKit ? kitEq.hasPrinterInKit : false,
+      hasReader: isKit ? kitEq.hasReader : false,
+      includeAssemblyService: Boolean(item.assembly_service && isKit),
+    });
+
+    const sortedDims = [pkgSpec.heightCm, pkgSpec.widthCm, pkgSpec.depthCm].sort((a, b) => b - a);
+    const dims: [number, number, number] = [sortedDims[0], sortedDims[1], sortedDims[2]];
+    const weightGrams = Math.round(pkgSpec.grossWeightKg * 1000);
 
     const subtotalCents =
       Number(item.subtotal_cents) ||
@@ -1010,7 +1427,7 @@ export async function launchOrderCorreiosPrepostagem(params: {
         `Código de Acesso à API (Token CWS): NÃO PREENCHIDO (Obrigatório para lançamento real na API dos Correios)`,
       ],
       remediation:
-        "Siga o Assistente de Ativação Passo a Passo aberto acima: gere o seu 'Código de Acesso à API (Token CWS)' em cws.correios.com.br, cole no Passo 2 e clique em 'Salvar e Ativar Módulo CWS'.",
+        "Siga o Assistente de Ativação Passo a Passo aberto acima: gere o seu 'Código de Acesso à API (Token CWS)' em https://cws.correios.com.br/acesso-componentes, cole no Passo 2 e clique em 'Salvar e Ativar Módulo CWS'.",
     });
   } else {
     breadcrumbs.push({
@@ -1424,7 +1841,7 @@ export async function launchOrderCorreiosPrepostagem(params: {
         requestPayload: authRes.requestPayload,
         responsePayload: authRes.responsePayload,
         remediation:
-          "Acesse cws.correios.com.br com seu login Meu Correios -> Gestão de Acesso a API's -> Regenerar Código de Acesso, e cole o novo token no Assistente de Ativação.",
+          "Acesse https://cws.correios.com.br/acesso-componentes com seu login Meu Correios -> Gestão de Acesso a API's -> Regenerar Código de Acesso, e cole o novo token no Assistente de Ativação.",
       },
       {
         step: 6,

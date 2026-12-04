@@ -1,4 +1,7 @@
 import { CABINET_MODELS } from "@/modules/catalog/catalogData";
+import { APPWRITE_CONFIG } from "@/lib/appwrite/config";
+import { getAppwriteCatalog } from "@/lib/appwrite/server";
+import { CabinetModel } from "@/types/catalog";
 import {
   ShippingCalculationRequest,
   ShippingCalculationResponse,
@@ -9,11 +12,16 @@ import { assertAndStampQuote, validateShippingInput } from "./antiFailureGuard";
 import { calculateCarrierQuote } from "./carrierService";
 import { calculateCorreiosQuotes } from "./correiosService";
 import { MAX_CORREIOS_RETRY_ATTEMPTS } from "./correiosOnlineService";
+import {
+  findCabinetModelInList,
+  formatCepHyphen,
+  resolveItemPackageSpec,
+  resolveOriginCep,
+} from "./packageSpec";
 import { CORREIOS_CONTRACT_METADATA } from "./receiptGroundTruth";
 
-const DEFAULT_ORIGIN_CEP = "06754-000";
 const DEFAULT_PICKUP_ADDRESS =
-  "Av. Industrial, Galpão 04 - X-Point Engenharia, Taboão da Serra - SP";
+  "Praça Miguel Ortega, 340, Loja 5 - Parque Assunção, Taboão da Serra - SP";
 
 function formatCentsToBRL(cents: number): string {
   return (cents / 100).toLocaleString("pt-BR", {
@@ -22,42 +30,45 @@ function formatCentsToBRL(cents: number): string {
   });
 }
 
-function resolveCabinetModel(modelIdRaw: string) {
-  const idLower = String(modelIdRaw || "").trim().toLowerCase();
-  const exact = CABINET_MODELS.find(
-    (m) => m.id.toLowerCase() === idLower || m.slug.toLowerCase() === idLower
-  );
-  if (exact) return exact;
+async function loadShippingCabinetCatalog(
+  override?: CabinetModel[]
+): Promise<CabinetModel[]> {
+  if (Array.isArray(override) && override.length > 0) {
+    return override;
+  }
 
-  if (idLower.includes("wall") || idLower.includes("parede")) {
-    return CABINET_MODELS.find((m) => m.id === "cabinet-wall");
+  const apiKey = (process.env.APPWRITE_API_KEY || APPWRITE_CONFIG.apiKey || "").trim();
+  if (apiKey && !apiKey.includes("placeholder") && !apiKey.includes("your_")) {
+    try {
+      const liveCatalog = await getAppwriteCatalog();
+      if (Array.isArray(liveCatalog?.cabinetModels) && liveCatalog.cabinetModels.length > 0) {
+        return liveCatalog.cabinetModels as CabinetModel[];
+      }
+    } catch (err: any) {
+      console.warn(
+        "[SHIPPING] Aviso ao ler catálogo do Appwrite, usando catálogo padrão local:",
+        err?.message || err
+      );
+    }
   }
-  if (
-    idLower.includes("countertop") ||
-    idLower.includes("counter") ||
-    idLower.includes("balcao") ||
-    idLower.includes("balcão") ||
-    idLower.includes("mesa")
-  ) {
-    return CABINET_MODELS.find((m) => m.id === "cabinet-countertop");
-  }
-  if (idLower.includes("floor") || idLower.includes("piso") || idLower.includes("chao") || idLower.includes("chão")) {
-    return CABINET_MODELS.find((m) => m.id === "cabinet-floor");
-  }
-  return undefined;
+
+  return CABINET_MODELS;
 }
 
 export async function calculateShippingQuotes(
-  request: ShippingCalculationRequest
+  request: ShippingCalculationRequest & { catalogCabinetsOverride?: CabinetModel[] }
 ): Promise<ShippingCalculationResponse> {
-  const { destinationCep, items } = request;
+  const { destinationCep, items, catalogCabinetsOverride } = request;
   const cepClean = (destinationCep || "").replace(/\D/g, "");
+  const originCepFormatted = formatCepHyphen(
+    resolveOriginCep(process.env.SHIPPING_ORIGIN_CEP)
+  );
 
   if (cepClean.length !== 8) {
     return {
       ok: false,
       destination: { cep: destinationCep },
-      originCep: process.env.SHIPPING_ORIGIN_CEP || DEFAULT_ORIGIN_CEP,
+      originCep: originCepFormatted,
       totalGrossWeightKg: 0,
       totalCubicWeightKg: 0,
       quotes: [],
@@ -69,7 +80,7 @@ export async function calculateShippingQuotes(
     return {
       ok: false,
       destination: { cep: destinationCep },
-      originCep: process.env.SHIPPING_ORIGIN_CEP || DEFAULT_ORIGIN_CEP,
+      originCep: originCepFormatted,
       totalGrossWeightKg: 0,
       totalCubicWeightKg: 0,
       quotes: [],
@@ -77,11 +88,12 @@ export async function calculateShippingQuotes(
     };
   }
 
+  const activeCatalogModels = await loadShippingCabinetCatalog(catalogCabinetsOverride);
+
   let totalGrossWeightKg = 0;
   let totalVolumeM3 = 0;
   let totalItemCount = 0;
 
-  // Acumuladores por modalidade (soma de 1 frete individual para cada unidade/volume)
   let totalSedexPriceCents = 0;
   let totalPacPriceCents = 0;
   let totalCarrierPriceCents = 0;
@@ -96,19 +108,21 @@ export async function calculateShippingQuotes(
   let correiosAllUnitsAvailable = true;
   let correiosUnavailableReason = "";
   let correiosSource: ShippingProvenanceSource = "correios_contract_ground_truth";
-  let correiosSourceLabel = `Matriz Contratual Auditada (Contrato ECT ${CORREIOS_CONTRACT_METADATA.contractNumber} — 99.93% Precisão)`;
+  let correiosSourceLabel = `Contingência Segura • Matriz Contratual ECT ${CORREIOS_CONTRACT_METADATA.contractNumber}`;
 
   let carrierSourceLabel = "Tabela Rodoviária Fracionada Especial";
 
   for (const item of items) {
     const qty = Math.max(1, Math.floor(Number(item.quantity) || 1));
-    const model = resolveCabinetModel(item.modelId);
+    const model =
+      findCabinetModelInList(activeCatalogModels, item.modelId) ||
+      findCabinetModelInList(CABINET_MODELS, item.modelId);
 
     if (!model) {
       return {
         ok: false,
         destination: { cep: destinationCep },
-        originCep: process.env.SHIPPING_ORIGIN_CEP || DEFAULT_ORIGIN_CEP,
+        originCep: originCepFormatted,
         totalGrossWeightKg: 0,
         totalCubicWeightKg: 0,
         quotes: [],
@@ -118,21 +132,17 @@ export async function calculateShippingQuotes(
 
     totalItemCount += qty;
 
-    const pkg = model.package || {
-      heightCm: 90,
-      widthCm: 48,
-      depthCm: 25,
-      grossWeightKg: 16.0,
-    };
+    const pkgSpec = resolveItemPackageSpec({
+      model,
+      hasKit: Boolean(item.hasKit),
+      hasMonitor: Boolean(item.hasMonitor || item.monitorId),
+      hasPrinter: Boolean(item.hasPrinter || item.printerId),
+      hasReader: Boolean(item.hasReader || item.readerId),
+      includeAssemblyService: Boolean(item.includeAssemblyService),
+    });
 
-    const unitGrossWeightKg = pkg.grossWeightKg;
-    const unitVolumeM3 = (pkg.heightCm * pkg.widthCm * pkg.depthCm) / 1_000_000;
-    const unitCarrierCubicKg = Number((unitVolumeM3 * 300).toFixed(2));
-    const unitCorreiosCubicKg = Number((unitVolumeM3 * 166.667).toFixed(2));
-    const unitMaxDimensionCm = Math.max(pkg.heightCm, pkg.widthCm, pkg.depthCm);
-    const unitSumDimensionsCm = pkg.heightCm + pkg.widthCm + pkg.depthCm;
-    const unitHasOversized =
-      model.id === "cabinet-floor" || unitMaxDimensionCm > 100 || unitGrossWeightKg > 30;
+    const unitGrossWeightKg = pkgSpec.grossWeightKg;
+    const unitVolumeM3 = (pkgSpec.heightCm * pkgSpec.widthCm * pkgSpec.depthCm) / 1_000_000;
 
     // Valor declarado real da unidade (nunca inferior ao preço base de tabela do gabinete)
     const unitDeclaredValueCents = Math.max(
@@ -147,13 +157,13 @@ export async function calculateShippingQuotes(
     const unitCorreiosQuotes = await calculateCorreiosQuotes({
       destinationCep: cepClean,
       totalGrossWeightKg: unitGrossWeightKg,
-      totalCubicWeightKg: unitCorreiosCubicKg,
-      maxDimensionCm: unitMaxDimensionCm,
-      sumDimensionsCm: unitSumDimensionsCm,
+      totalCubicWeightKg: pkgSpec.correiosCubicWeightKg,
+      maxDimensionCm: pkgSpec.maxDimensionCm,
+      sumDimensionsCm: pkgSpec.sumDimensionsCm,
       itemCount: 1,
-      hasOversizedItem: unitHasOversized,
+      hasOversizedItem: pkgSpec.hasOversizedForCorreios,
       declaredValueCents: unitDeclaredValueCents,
-      packageDimensionsCm: [pkg.heightCm, pkg.widthCm, pkg.depthCm],
+      packageDimensionsCm: [pkgSpec.heightCm, pkgSpec.widthCm, pkgSpec.depthCm],
     });
 
     const unitSedex = unitCorreiosQuotes.find((q) => q.id === "correios_sedex");
@@ -166,7 +176,6 @@ export async function calculateShippingQuotes(
         unitPac?.unavailableReason ||
         "Um ou mais itens excedem os limites operacionais dos Correios. Utilize Transportadora ou Retirada.";
     } else {
-      // Multiplica pela quantidade: cada unidade paga seu próprio frete integral
       totalSedexPriceCents += unitSedex.priceCents * qty;
       totalPacPriceCents += unitPac.priceCents * qty;
       sedexMinDays = Math.max(sedexMinDays, unitSedex.deliveryDaysMin);
@@ -184,12 +193,11 @@ export async function calculateShippingQuotes(
     const unitCarrierQuote = calculateCarrierQuote({
       destinationCep: cepClean,
       totalGrossWeightKg: unitGrossWeightKg,
-      totalCubicWeightKg: unitCarrierCubicKg,
+      totalCubicWeightKg: pkgSpec.carrierCubicWeightKg,
       declaredValueCents: unitDeclaredValueCents,
       itemCount: 1,
     });
 
-    // Multiplica pela quantidade: cada unidade paga seu próprio frete integral
     totalCarrierPriceCents += unitCarrierQuote.priceCents * qty;
     carrierMinDays = Math.max(carrierMinDays, unitCarrierQuote.deliveryDaysMin);
     carrierMaxDays = Math.max(carrierMaxDays, unitCarrierQuote.deliveryDaysMax);
@@ -209,7 +217,7 @@ export async function calculateShippingQuotes(
     return {
       ok: false,
       destination: { cep: destinationCep },
-      originCep: process.env.SHIPPING_ORIGIN_CEP || DEFAULT_ORIGIN_CEP,
+      originCep: originCepFormatted,
       totalGrossWeightKg: 0,
       totalCubicWeightKg: 0,
       quotes: [],
@@ -221,8 +229,8 @@ export async function calculateShippingQuotes(
   const avgSedexUnitCents = Math.round(totalSedexPriceCents / totalItemCount);
   const avgPacUnitCents = Math.round(totalPacPriceCents / totalItemCount);
   const avgCarrierUnitCents = Math.round(totalCarrierPriceCents / totalItemCount);
+  const isLiveCwsActive = correiosAllUnitsAvailable && correiosSource === "correios_live_cws_api";
 
-  // Construção das cotações consolidadas (soma exata dos fretes individuais de cada volume)
   const rawCorreiosQuotes: ShippingQuote[] = correiosAllUnitsAvailable
     ? [
         {
@@ -237,7 +245,9 @@ export async function calculateShippingQuotes(
           description:
             totalItemCount > 1
               ? `Frete calculado para ${totalItemCount} volumes individuais (${formatCentsToBRL(avgSedexUnitCents)} por unidade) • Seguro incluso (Contrato 9912722993)`
-              : `Entrega expressa prioritária com seguro de carga incluso (Contrato 9912722993)`,
+              : isLiveCwsActive
+              ? `Entrega expressa oficial online CWS com seguro de carga incluso (Contrato 9912722993)`
+              : `Entrega expressa com seguro de carga incluso (Contrato 9912722993 • Contingência Segura)`,
           isAvailable: true,
           badge: "Mais Rápido",
         },
@@ -253,7 +263,9 @@ export async function calculateShippingQuotes(
           description:
             totalItemCount > 1
               ? `Frete calculado para ${totalItemCount} volumes individuais (${formatCentsToBRL(avgPacUnitCents)} por unidade) • Seguro incluso (Contrato 9912722993)`
-              : `Entrega econômica oficial com seguro de carga incluso (Contrato 9912722993)`,
+              : isLiveCwsActive
+              ? `Entrega econômica oficial online CWS com seguro de carga incluso (Contrato 9912722993)`
+              : `Entrega econômica com seguro de carga incluso (Contrato 9912722993 • Contingência Segura)`,
           isAvailable: true,
           badge: "Econômico",
         },
@@ -332,7 +344,7 @@ export async function calculateShippingQuotes(
     packageCount: totalItemCount,
     deliveryDaysMin: 5,
     deliveryDaysMax: 8,
-    description: `Coleta direta sem custo após produção e usinagem CNC no galpão industrial (${pickupAddress})`,
+    description: `Coleta direta sem custo após produção e usinagem CNC (${pickupAddress})`,
     isAvailable: true,
     badge: "Grátis",
   };
@@ -361,13 +373,15 @@ export async function calculateShippingQuotes(
     destination: {
       cep: destinationCep,
     },
-    originCep: process.env.SHIPPING_ORIGIN_CEP || DEFAULT_ORIGIN_CEP,
+    originCep: originCepFormatted,
     totalGrossWeightKg: Number(totalGrossWeightKg.toFixed(2)),
     totalCubicWeightKg,
     packageCount: totalItemCount,
     quotes: allQuotes,
     antiFailureStatus: {
       isActive: true,
+      liveCwsActive: isLiveCwsActive,
+      mode: isLiveCwsActive ? "correios_live_cws_api" : "correios_contract_ground_truth",
       auditedPrecision: CORREIOS_CONTRACT_METADATA.auditedAveragePrecision,
       receiptsVerifiedCount: CORREIOS_CONTRACT_METADATA.auditedReceiptsCount,
       contractNumber: CORREIOS_CONTRACT_METADATA.contractNumber,
@@ -376,5 +390,3 @@ export async function calculateShippingQuotes(
     },
   };
 }
-
-

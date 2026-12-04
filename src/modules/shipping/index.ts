@@ -5,3 +5,5 @@ export * from "./antiFailureGuard";
 export * from "./receiptGroundTruth";
 export * from "./correiosOnlineService";
 export * from "./correiosPrepostagemService";
+export * from "./packageSpec";
+export * from "./shippingPayload";

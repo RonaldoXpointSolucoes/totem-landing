@@ -17,6 +17,7 @@ import {
 } from "@/modules/pricing/pricingEngine";
 import { MercadoPagoTransparentCardForm } from "@/components/checkout/MercadoPagoTransparentCardForm";
 import { resolveKitEquipmentSummary } from "@/modules/catalog/kitDefaults";
+import { buildShippingQuoteItemPayload } from "@/modules/shipping/shippingPayload";
 import { CustomerInfo, DeliveryAddress, OrderDetails, ManufacturingSpec } from "@/types/order";
 import { ShippingQuote, ShippingOptionId } from "@/types/shipping";
 import { Card, Button, Input, Badge } from "@/components/ui";
@@ -272,6 +273,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
   const [shippingError, setShippingError] = useState<string | null>(null);
   const [isCorreiosDown, setIsCorreiosDown] = useState(false);
   const [shippingCooldown, setShippingCooldown] = useState(0);
+  const [shippingAuditMode, setShippingAuditMode] = useState<"live_cws" | "contingency">("contingency");
 
   // Timer decrescente para a tela de Pix
   useEffect(() => {
@@ -384,22 +386,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
       setShippingRetryAttempt(0);
     }
 
-    const payloadItems = items.map((i) => {
-      const p = calculateTotemPrice({
-        cabinet: i.configuration.model,
-        color: i.configuration.color,
-        monitor: i.configuration.monitor,
-        printer: i.configuration.printer,
-        barcodeReader: i.configuration.barcodeReader,
-        includeAssemblyService: i.configuration.includeAssemblyService,
-      });
-      return {
-        modelId: i.configuration.model.id,
-        quantity: i.quantity,
-        unitPriceCents: p.cardTotalPriceCents,
-        declaredValueCents: p.cardTotalPriceCents,
-      };
-    });
+    const payloadItems = items.map((i) => buildShippingQuoteItemPayload(i));
 
     const MAX_ATTEMPTS = 2; // Exatamente 2 tentativas com comunicação transparente
     let lastErrorMessage = "Serviço dos Correios temporariamente indisponível.";
@@ -423,6 +410,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
           const data = await res.json();
           if (res.ok && data.ok && Array.isArray(data.quotes) && data.quotes.length > 0) {
             setShippingQuotes(data.quotes);
+            setShippingAuditMode(data.antiFailureStatus?.liveCwsActive ? "live_cws" : "contingency");
             setShippingError(null);
             setIsCorreiosDown(false);
             setShippingCooldown(0);
@@ -2530,12 +2518,21 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
                   </div>
                 )}
 
-                <div className="flex items-center gap-2 p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 text-[11px] text-emerald-800 dark:text-emerald-300">
-                  <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  <span>
-                    <strong>Proteção Antifalha Ativa:</strong> Valores calculados e auditados sem estimativas fictícias (Contrato ECT 9912722993 — 99.93% de precisão comprovada).
-                  </span>
-                </div>
+                {shippingAuditMode === "live_cws" ? (
+                  <div className="flex items-center gap-2 p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 text-[11px] text-emerald-800 dark:text-emerald-300">
+                    <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span>
+                      <strong>API Oficial Correios CWS Ativa:</strong> Tarifas calculadas em tempo real pelo Contrato ECT 9912722993 com cubagem e seguro de carga inclusos.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 text-[11px] text-amber-900 dark:text-amber-300">
+                    <ShieldCheck className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span>
+                      <strong>Modo Contingência Segura (Contrato ECT 9912722993):</strong> Consulta online CWS indisponível no momento; tarifa calculada pela matriz contratual recalibrada com margem de proteção.
+                    </span>
+                  </div>
+                )}
 
                 {shippingQuotes.map((quote) => {
                   const isSelected = selectedShippingId === quote.id;
@@ -2601,7 +2598,11 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
                                   <div className="flex items-center gap-1.5 text-[10px] text-emerald-600 dark:text-emerald-400 font-mono">
                                     <ShieldCheck className="w-3 h-3 shrink-0" />
                                     <span>
-                                      Auditado ({quote.provenance.antiFailureChecksum}) • {quote.provenance.source === "correios_live_cws_api" ? "Online Cws" : "Contrato ECT"}
+                                      {quote.provenance.source === "correios_live_cws_api"
+                                        ? `Auditado (${quote.provenance.antiFailureChecksum}) • Online CWS`
+                                        : quote.provenance.source === "correios_contract_ground_truth"
+                                        ? `Contingência Segura (${quote.provenance.antiFailureChecksum}) • Contrato ECT`
+                                        : `Auditado (${quote.provenance.antiFailureChecksum}) • Contrato ECT`}
                                     </span>
                                   </div>
                                 )}

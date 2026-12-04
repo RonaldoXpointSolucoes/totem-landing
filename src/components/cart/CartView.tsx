@@ -8,6 +8,7 @@ import {
   simulateMercadoPagoCardBreakdown,
 } from "@/modules/pricing/pricingEngine";
 import { resolveKitEquipmentSummary, resolveEquipmentUpsellSummary, buildUpsellKitMonitor } from "@/modules/catalog/kitDefaults";
+import { buildShippingQuoteItemPayload } from "@/modules/shipping/shippingPayload";
 import { HOMOLOGATED_MONITORS } from "@/modules/catalog/catalogData";
 import { MonitorOption } from "@/types/catalog";
 import { Button, Card, Badge } from "@/components/ui";
@@ -170,22 +171,7 @@ export const CartView: React.FC<CartViewProps> = ({
         sessionStorage.setItem("totem_shipping_cep", cleanCep);
       }
 
-      const payloadItems = items.map((i) => {
-        const p = calculateTotemPrice({
-          cabinet: i.configuration.model,
-          color: i.configuration.color,
-          monitor: i.configuration.monitor,
-          printer: i.configuration.printer,
-          barcodeReader: i.configuration.barcodeReader,
-          includeAssemblyService: i.configuration.includeAssemblyService,
-        });
-        return {
-          modelId: i.configuration.model.id,
-          quantity: i.quantity,
-          unitPriceCents: p.cardTotalPriceCents,
-          declaredValueCents: p.cardTotalPriceCents,
-        };
-      });
+      const payloadItems = items.map((i) => buildShippingQuoteItemPayload(i));
 
       const MAX_ATTEMPTS = 2; // Exatamente 2 tentativas com transparência
       let lastErr = "Serviço dos Correios temporariamente indisponível.";

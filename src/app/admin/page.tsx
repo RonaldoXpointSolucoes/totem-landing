@@ -29,6 +29,7 @@ import {
 } from "@/lib/production/cabinetVisuals";
 import { ColorSwatchDot } from "@/components/production/ProductionKanbanCard";
 import CorreiosLabelModal from "@/components/admin/CorreiosLabelModal";
+import { CorreiosIntegrationManager } from "@/components/admin/CorreiosIntegrationManager";
 import { CatalogManager } from "@/components/admin/CatalogManager";
 import { MarketingSettingsManager } from "@/components/admin/MarketingSettingsManager";
 import { TeamManager } from "@/components/admin/TeamManager";
@@ -678,10 +679,11 @@ export default function AdminPage() {
 
   // Navegação do painel sincronizada com a URL (?tab=...)
   const [activeTab, setActiveTab] = useUrlParamState<
-    "orders" | "catalog" | "vouchers" | "customers" | "analytics" | "marketing" | "team" | "logs" | "telemetry"
+    "orders" | "correios" | "catalog" | "vouchers" | "customers" | "analytics" | "marketing" | "team" | "logs" | "telemetry"
   >("tab", "orders", {
     validValues: [
       "orders",
+      "correios",
       "catalog",
       "vouchers",
       "customers",
@@ -3143,6 +3145,18 @@ export default function AdminPage() {
             <span className="ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] bg-black/30 text-white font-extrabold">
               {totalAllOrdersCount || orders.length}
             </span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("correios")}
+            className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all active:scale-95 shrink-0 snap-start cursor-pointer ${
+              activeTab === "correios"
+                ? "bg-amber-400 text-slate-950 shadow-lg shadow-amber-500/25"
+                : "bg-slate-900/70 lg:bg-transparent border border-slate-800/80 lg:border-transparent text-slate-300 lg:text-slate-400 hover:text-white hover:bg-slate-800/60"
+            }`}
+          >
+            <KeyRound className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeTab === "correios" ? "text-slate-950" : "text-amber-400"}`} />
+            <span>Correios CWS</span>
           </button>
 
           <button
@@ -5802,6 +5816,13 @@ export default function AdminPage() {
         {activeTab === "team" && <TeamManager />}
 
         {/* ======================================================== */}
+        {/* ABA CORREIOS CWS: TELA EXCLUSIVA DE CHAVE API & VALIDAÇÃO */}
+        {/* ======================================================== */}
+        {activeTab === "correios" && (
+          <CorreiosIntegrationManager onGoToOrders={() => setActiveTab("orders")} />
+        )}
+
+        {/* ======================================================== */}
         {/* ABA 6: CLIENTES CADASTRADOS & VOLUME DE COMPRAS */}
         {/* ======================================================== */}
         {activeTab === "customers" && <CustomersManager />}
@@ -8222,6 +8243,10 @@ export default function AdminPage() {
           orderId={correiosLabelOrder.$id}
           orderNumber={correiosLabelOrder.order_number}
           onClose={() => setCorreiosLabelOrder(null)}
+          onOpenCorreiosConfig={() => {
+            setCorreiosLabelOrder(null);
+            setActiveTab("correios");
+          }}
           onLabelSaved={() => {
             loadOrders();
           }}
