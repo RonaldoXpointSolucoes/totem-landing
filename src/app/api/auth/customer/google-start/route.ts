@@ -60,8 +60,8 @@ export async function GET(req: Request) {
 
   // Caminho 2: Appwrite OAuth2 Token Flow (abre seletor real do Google em 1 clique)
   const preflight = await preflightAppwriteGoogleOAuthUrl({
-    successUrl: `${callbackUrl}?state=${encodeURIComponent(stateToken)}`,
-    failureUrl: `${callbackUrl}?oauth_error=1&state=${encodeURIComponent(stateToken)}`,
+    successUrl: callbackUrl,
+    failureUrl: `${callbackUrl}?oauth_error=1`,
   });
 
   if (preflight.ok) {
