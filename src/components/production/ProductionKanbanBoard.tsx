@@ -407,62 +407,62 @@ export function ProductionKanbanBoard({
   const boardColumnsViewportClass = tvMode
     ? "flex-1 min-h-0 flex items-stretch gap-2.5 px-2.5 sm:px-3.5 pb-2.5 pt-2 md:overflow-x-auto overflow-y-auto md:overflow-y-hidden select-none"
     : cleanTopMode
-    ? "flex-1 flex items-start md:items-stretch gap-3 md:overflow-x-auto pb-2 select-none md:h-[calc(100dvh-74px)]"
-    : "flex items-start md:items-stretch gap-3 md:overflow-x-auto pb-2 select-none md:h-[calc(100dvh-168px)]";
+    ? "flex-1 flex items-start md:items-stretch gap-3 md:overflow-x-auto pb-2 select-none md:h-[calc(100dvh-70px)]"
+    : "flex items-start md:items-stretch gap-3 md:overflow-x-auto pb-2 select-none md:h-[calc(100dvh-154px)]";
 
   return (
     <div className={rootContainerClass}>
       {/* BARRA SUPERIOR: MODO TV | MODO SEM TOPO | MODO NORMAL */}
       {tvMode ? (
-        <div className="admin-pwa-header shrink-0 bg-gradient-to-r from-[#090d16] via-[#0d1e2b] to-[#090d16] border-b border-cyan-500/35 px-2.5 sm:px-4 py-1.5 shadow-lg space-y-1.5">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            {/* Esquerda TV: Status Ao Vivo + Relógio + KPIs diretos */}
-            <div className="flex items-center gap-2 min-w-0 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-black text-emerald-300 shrink-0">
+        <div className="admin-pwa-header shrink-0 bg-gradient-to-r from-[#090d16] via-[#0d1e2b] to-[#090d16] border-b border-cyan-500/35 px-2.5 sm:px-3.5 py-1.5 shadow-lg space-y-1.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap xl:flex-nowrap">
+            {/* Esquerda TV: Status Ao Vivo + Relógio + KPIs enxutos */}
+            <div className="flex items-center gap-1.5 min-w-0 flex-wrap xl:flex-nowrap">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-black text-emerald-300 shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 <span>{isOnline ? "AO VIVO" : "OFFLINE"}</span>
               </span>
 
-              <span className="pwa-keep-white font-black text-white text-xs sm:text-sm truncate max-w-[230px] sm:max-w-none">
+              <span className="pwa-keep-white font-black text-white text-xs sm:text-sm truncate max-w-[165px] 2xl:max-w-[260px]">
                 {boardTitle}
               </span>
 
               {clockStr && (
-                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900/90 border border-slate-700 text-[11px] font-mono font-black text-cyan-300">
+                <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-slate-900/90 border border-slate-700 text-[11px] font-mono font-black text-cyan-300 shrink-0">
                   <Clock className="w-3 h-3" />
                   <span>{clockStr}</span>
                 </span>
               )}
 
               {lastSyncTimeStr && (
-                <span className="hidden lg:inline text-[10px] font-mono text-slate-300">
+                <span className="hidden 2xl:inline text-[10px] font-mono text-slate-300 shrink-0">
                   Sync {lastSyncTimeStr}
                 </span>
               )}
 
-              <div className="hidden md:flex items-center gap-1.5 text-[11px]">
-                <span className="px-2 py-0.5 rounded-lg bg-slate-900/90 border border-slate-700 font-bold text-slate-200">
-                  📦 <strong>{kpis.totalCards}</strong> ped. ({kpis.totalUnits} un.)
+              <div className="hidden lg:flex items-center gap-1 text-[10px] shrink-0">
+                <span className="px-1.5 py-0.5 rounded-lg bg-slate-900/90 border border-slate-700 font-bold text-slate-200">
+                  📦 <strong>{kpis.totalCards}</strong> ({kpis.totalUnits} un.)
                 </span>
-                <span className="px-2 py-0.5 rounded-lg bg-blue-950/70 border border-blue-500/40 font-bold text-blue-200">
-                  ⚙️ CNC: <strong>{kpis.cuttingUnits}</strong>
+                <span className="px-1.5 py-0.5 rounded-lg bg-blue-950/70 border border-blue-500/40 font-bold text-blue-200">
+                  ⚙️ <strong>{kpis.cuttingUnits}</strong>
                 </span>
                 {kpis.alertCount > 0 && (
-                  <span className="px-2 py-0.5 rounded-lg bg-amber-500/20 border border-amber-400/50 font-black text-amber-300">
-                    ⚠️ <strong>{kpis.alertCount}</strong> Atenção
+                  <span className="px-1.5 py-0.5 rounded-lg bg-amber-500/20 border border-amber-400/50 font-black text-amber-300">
+                    ⚠️ <strong>{kpis.alertCount}</strong>
                   </span>
                 )}
               </div>
             </div>
 
-            {/* Direita TV: Controles Panorâmicos sempre fixos no topo */}
-            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+            {/* Direita TV: Controles Panorâmicos sempre fixos no topo em 1 linha */}
+            <div className="flex items-center gap-1 shrink-0 flex-wrap">
               {renderDisplayModeToggle("sm")}
 
               <button
                 type="button"
                 onClick={toggleTvHideEmpty}
-                className={`min-h-[32px] px-2.5 py-1 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1 cursor-pointer transition-all ${
+                className={`min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1 cursor-pointer transition-all ${
                   tvHideEmpty
                     ? "bg-cyan-600 text-white border-cyan-400"
                     : "bg-slate-900 text-slate-300 border-slate-700 hover:text-white"
@@ -478,7 +478,7 @@ export function ProductionKanbanBoard({
               <button
                 type="button"
                 onClick={toggleTvMacro}
-                className={`min-h-[32px] px-2.5 py-1 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1 cursor-pointer transition-all ${
+                className={`min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1 cursor-pointer transition-all ${
                   tvMacro
                     ? "bg-indigo-600 text-white border-indigo-400"
                     : "bg-slate-900 text-slate-300 border-slate-700 hover:text-white"
@@ -493,7 +493,7 @@ export function ProductionKanbanBoard({
                 <button
                   type="button"
                   onClick={onToggleNativeFullscreen}
-                  className={`min-h-[32px] px-2.5 py-1 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1 cursor-pointer transition-all ${
+                  className={`min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1 cursor-pointer transition-all ${
                     isNativeFullscreen
                       ? "bg-amber-500 text-slate-950 border-amber-300"
                       : "bg-slate-900 text-slate-200 border-slate-700 hover:text-white"
@@ -511,7 +511,7 @@ export function ProductionKanbanBoard({
                 <button
                   type="button"
                   onClick={onRefresh}
-                  className="min-h-[32px] px-2 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 inline-flex items-center justify-center cursor-pointer"
+                  className="min-h-[30px] px-2 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 inline-flex items-center justify-center cursor-pointer"
                   title="Sincronizar agora"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-cyan-400" : ""}`} />
@@ -521,7 +521,7 @@ export function ProductionKanbanBoard({
               <button
                 type="button"
                 onClick={() => setTvMode(false)}
-                className="min-h-[32px] px-3 py-1 rounded-xl bg-rose-600 hover:bg-rose-500 active:scale-95 text-white border border-rose-400 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer shadow"
+                className="min-h-[30px] px-2.5 py-1 rounded-xl bg-rose-600 hover:bg-rose-500 active:scale-95 text-white border border-rose-400 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer shadow"
                 title="Sair do Modo TV (ESC)"
               >
                 <MonitorOff className="w-3.5 h-3.5" />
@@ -620,42 +620,42 @@ export function ProductionKanbanBoard({
           {renderMobileStageTabs()}
         </div>
       ) : (
-        /* MODO NORMAL ENXUTO (SEM TÍTULO DUPLICADO) */
-        <div className="p-2.5 sm:px-3.5 sm:py-2.5 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-cyan-500/25 shadow-xl space-y-2">
-          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+        /* MODO NORMAL ENXUTO (COMPACTO EM 1-2 FAIXAS SEM DUPLICAR TÍTULO) */
+        <div className="px-2.5 py-2 sm:px-3 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-cyan-500/25 shadow-xl space-y-1.5">
+          <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-1.5">
             {/* Esquerda: KPIs compactos de Chão de Fábrica */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-200">
-                📦 <strong>{kpis.totalCards}</strong> pedidos ({kpis.totalUnits} gabinetes)
+            <div className="flex flex-wrap xl:flex-nowrap items-center gap-1 shrink-0">
+              <span className="px-2 py-1 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-200">
+                📦 <strong>{kpis.totalCards}</strong> ({kpis.totalUnits} un.)
               </span>
-              <span className="px-2.5 py-1 rounded-xl bg-blue-950/60 border border-blue-500/35 text-[11px] font-bold text-blue-300">
-                ⚙️ Fila + CNC: <strong>{kpis.cuttingUnits}</strong> un.
+              <span className="px-2 py-1 rounded-xl bg-blue-950/60 border border-blue-500/35 text-[11px] font-bold text-blue-300">
+                ⚙️ CNC: <strong>{kpis.cuttingUnits}</strong>
               </span>
-              <span className="px-2.5 py-1 rounded-xl bg-purple-950/60 border border-purple-500/35 text-[11px] font-bold text-purple-300">
-                🚚 Coleta / Retirada: <strong>{kpis.pickupReadyCount}</strong>
+              <span className="hidden 2xl:inline-flex px-2 py-1 rounded-xl bg-purple-950/60 border border-purple-500/35 text-[11px] font-bold text-purple-300">
+                🚚 Coleta: <strong>{kpis.pickupReadyCount}</strong>
               </span>
               {kpis.alertCount > 0 && (
-                <span className="px-2.5 py-1 rounded-xl bg-amber-500/20 border border-amber-400/50 text-[11px] font-black text-amber-300">
-                  ⚠️ Atenção CNC: <strong>{kpis.alertCount}</strong>
+                <span className="px-2 py-1 rounded-xl bg-amber-500/20 border border-amber-400/50 text-[11px] font-black text-amber-300">
+                  ⚠️ <strong>{kpis.alertCount}</strong>
                 </span>
               )}
             </div>
 
-            {/* Direita: Busca + Filtros + Sem Topo + Tela Cheia + Modo TV */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div className="relative flex-1 min-w-[170px] sm:max-w-[230px]">
+            {/* Direita: Busca + Filtros + Visualização + Modo TV */}
+            <div className="flex flex-wrap items-center justify-end gap-1.5 flex-1 min-w-0">
+              <div className="relative flex-1 min-w-[155px] max-w-[220px]">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Buscar cliente, tela, cor..."
-                  className="w-full min-h-[34px] pl-8 pr-2.5 py-1 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                  className="w-full min-h-[32px] pl-8 pr-2 py-1 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
                 />
               </div>
 
               {availableColors.length > 0 && (
-                <div className="flex items-center gap-1 px-2 min-h-[34px] bg-slate-950 border border-slate-800 rounded-xl">
+                <div className="flex items-center gap-1 px-2 min-h-[32px] bg-slate-950 border border-slate-800 rounded-xl">
                   <Palette className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                   <select
                     value={colorFilter}
@@ -677,7 +677,7 @@ export function ProductionKanbanBoard({
               <button
                 type="button"
                 onClick={() => setOnlyMultiUnit((p) => !p)}
-                className={`min-h-[34px] px-2 py-1 rounded-xl text-xs font-black border inline-flex items-center gap-1 cursor-pointer transition-all ${
+                className={`min-h-[32px] px-2 py-1 rounded-xl text-xs font-black border inline-flex items-center gap-1 cursor-pointer transition-all ${
                   onlyMultiUnit
                     ? "bg-rose-600 text-white border-rose-400 shadow"
                     : "bg-slate-950 text-rose-300 border-slate-800 hover:border-rose-500/40"
@@ -690,7 +690,7 @@ export function ProductionKanbanBoard({
               <button
                 type="button"
                 onClick={() => setOnlyAlerts((p) => !p)}
-                className={`min-h-[34px] px-2 py-1 rounded-xl text-xs font-black border inline-flex items-center gap-1 cursor-pointer transition-all ${
+                className={`min-h-[32px] px-2 py-1 rounded-xl text-xs font-black border inline-flex items-center gap-1 cursor-pointer transition-all ${
                   onlyAlerts
                     ? "bg-amber-500 text-slate-950 border-amber-300 shadow"
                     : "bg-slate-950 text-amber-300 border-slate-800 hover:border-amber-500/40"
@@ -703,7 +703,7 @@ export function ProductionKanbanBoard({
               <button
                 type="button"
                 onClick={() => onToggleIncludeDelivered(!includeDelivered)}
-                className={`min-h-[34px] px-2 py-1 rounded-xl text-xs font-bold border inline-flex items-center gap-1 cursor-pointer transition-all ${
+                className={`min-h-[32px] px-2 py-1 rounded-xl text-xs font-bold border inline-flex items-center gap-1 cursor-pointer transition-all ${
                   includeDelivered
                     ? "bg-indigo-600 text-white border-indigo-400"
                     : "bg-slate-950 text-slate-300 border-slate-800 hover:text-white"
@@ -712,13 +712,13 @@ export function ProductionKanbanBoard({
                 <span>Entregues ({deliveredCount})</span>
               </button>
 
-              {renderDisplayModeToggle("md")}
+              {renderDisplayModeToggle("sm")}
 
               {onToggleCleanTopMode && (
                 <button
                   type="button"
                   onClick={onToggleCleanTopMode}
-                  className="min-h-[34px] px-2.5 py-1 rounded-xl text-xs font-black border bg-slate-950 hover:bg-slate-800 text-cyan-300 border-cyan-500/40 inline-flex items-center gap-1 cursor-pointer transition-all"
+                  className="xl:hidden min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-slate-950 hover:bg-slate-800 text-cyan-300 border-cyan-500/40 inline-flex items-center gap-1 cursor-pointer transition-all"
                   title="Ocultar barras superiores e expandir o Kanban (com ou sem tela cheia)"
                 >
                   <EyeOff className="w-3.5 h-3.5" />
@@ -726,32 +726,10 @@ export function ProductionKanbanBoard({
                 </button>
               )}
 
-              {canNativeFullscreen && onToggleNativeFullscreen && (
-                <button
-                  type="button"
-                  onClick={onToggleNativeFullscreen}
-                  className={`min-h-[34px] px-2.5 py-1 rounded-xl text-xs font-black border inline-flex items-center gap-1 cursor-pointer transition-all ${
-                    isNativeFullscreen
-                      ? "bg-amber-500 text-slate-950 border-amber-300"
-                      : "bg-slate-950 text-slate-200 border-slate-700 hover:text-white"
-                  }`}
-                  title="Alternar Tela Cheia do navegador (F11)"
-                >
-                  {isNativeFullscreen ? (
-                    <Minimize className="w-3.5 h-3.5" />
-                  ) : (
-                    <Maximize className="w-3.5 h-3.5" />
-                  )}
-                  <span className="hidden sm:inline">
-                    {isNativeFullscreen ? "Janela" : "Tela Cheia"}
-                  </span>
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={() => setTvMode(true)}
-                className="min-h-[34px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border-emerald-500/45 inline-flex items-center gap-1 cursor-pointer transition-all"
+                className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border-emerald-500/45 inline-flex items-center gap-1 cursor-pointer transition-all"
                 title="Abrir Painel Panorâmico Modo TV"
               >
                 <Monitor className="w-3.5 h-3.5" />
@@ -793,11 +771,12 @@ export function ProductionKanbanBoard({
               : `hidden md:flex ${tvColumnWidthClass}`;
 
           // No Modo TV com 1 ou 2 colunas ativas, exibe múltiplos cards lado a lado em grid!
+          // Nota: auto-rows-max + items-start evita esmagamento vertical de cards overflow-hidden em CSS Grid
           const tvCardsGridClass =
             tvMode && colOrders.length > 1 && expandedColumnsCount === 1
-              ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3 content-start"
+              ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 auto-rows-max items-start gap-3"
               : tvMode && colOrders.length > 1 && expandedColumnsCount === 2
-              ? "grid grid-cols-1 xl:grid-cols-2 gap-2.5 content-start"
+              ? "grid grid-cols-1 xl:grid-cols-2 auto-rows-max items-start gap-2.5"
               : "space-y-2.5";
 
           if (isSlimRail) {
@@ -869,9 +848,9 @@ export function ProductionKanbanBoard({
                   : "border-slate-800/90"
               }`}
             >
-              {/* Cabeçalho da Coluna */}
+              {/* Cabeçalho da Coluna em 2 linhas nítidas (nunca trunca título) */}
               <div
-                className={`p-2.5 sm:p-3 rounded-t-xl bg-gradient-to-b ${stageCol.headerGradientClass} border-b border-slate-800 space-y-1 shrink-0`}
+                className={`p-2.5 sm:px-3 sm:py-2.5 rounded-t-xl bg-gradient-to-b ${stageCol.headerGradientClass} border-b border-slate-800 space-y-1.5 shrink-0`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -888,6 +867,32 @@ export function ProductionKanbanBoard({
                       {colOrders.length}
                     </span>
                   </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[10px] font-black text-slate-300">
+                      {totalColUnits} un.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isTvEmptyRail || (tvMode && tvExpandedOverrides[stageCol.key])) {
+                          setTvExpandedOverrides((prev) => ({ ...prev, [stageCol.key]: false }));
+                        } else {
+                          setCollapsedColumns((prev) => ({ ...prev, [stageCol.key]: true }));
+                        }
+                      }}
+                      className="hidden md:inline-flex p-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                      title="Minimizar coluna"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-slate-400 truncate min-w-0">
+                    {stageCol.subtitle}
+                  </span>
 
                   <div className="flex items-center gap-1 shrink-0">
                     <button
@@ -947,34 +952,12 @@ export function ProductionKanbanBoard({
                         <option value="urgent_first">Atenção CNC 1º</option>
                       </select>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isTvEmptyRail || (tvMode && tvExpandedOverrides[stageCol.key])) {
-                          setTvExpandedOverrides((prev) => ({ ...prev, [stageCol.key]: false }));
-                        } else {
-                          setCollapsedColumns((prev) => ({ ...prev, [stageCol.key]: true }));
-                        }
-                      }}
-                      className="hidden md:inline-flex p-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
-                      title="Minimizar coluna"
-                    >
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                    </button>
                   </div>
-                </div>
-
-                <div className="flex items-center justify-between text-[10px] text-slate-400">
-                  <span className="truncate">{stageCol.subtitle}</span>
-                  <span className="font-black text-slate-200 shrink-0">
-                    {totalColUnits} un.
-                  </span>
                 </div>
               </div>
 
-              {/* Lista de Cards com Scroll Interno Isolado */}
-              <div className={`p-2.5 overflow-y-auto flex-1 min-h-0 ${tvCardsGridClass}`}>
+              {/* Lista de Cards com Scroll Interno Isolado (grid dentro de wrapper evita crush vertical) */}
+              <div className="p-2.5 overflow-y-auto flex-1 min-h-0">
                 {colOrders.length === 0 ? (
                   <div
                     className={`py-10 px-4 rounded-xl border-2 border-dashed text-center ${
@@ -990,44 +973,46 @@ export function ProductionKanbanBoard({
                     </p>
                   </div>
                 ) : (
-                  colOrders.map((ord) => {
-                    const effectiveCardCompact =
-                      cardCompactOverrides[ord.$id] !== undefined
-                        ? cardCompactOverrides[ord.$id]
-                        : isColumnCompact;
-                    return (
-                      <ProductionKanbanCard
-                        key={ord.$id}
-                        order={ord}
-                        prevStage={prevStage}
-                        nextStage={nextStage}
-                        compactMode={effectiveCardCompact}
-                        onToggleCompactCard={(id) =>
-                          setCardCompactOverrides((prev) => {
-                            const curr =
-                              prev[id] !== undefined ? prev[id] : isColumnCompact;
-                            return { ...prev, [id]: !curr };
-                          })
-                        }
-                        tvMacro={tvMode && tvMacro}
-                        isDragging={draggedOrderId === ord.$id}
-                        isCelebrating={celebratingId === ord.$id}
-                        onDragStart={(e, orderId) => {
-                          setDraggedOrderId(orderId);
-                          e.dataTransfer.setData("text/plain", orderId);
-                          e.dataTransfer.effectAllowed = "move";
-                        }}
-                        onDragEnd={() => {
-                          setDraggedOrderId(null);
-                          setDragOverStage(null);
-                        }}
-                        onOpenModal={(o) => setActiveModalOrderId(o.$id)}
-                        onOpenPrintOp={(o) => setPrintingOrderId(o.$id)}
-                        onMoveStage={handleMove}
-                        onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
-                      />
-                    );
-                  })
+                  <div className={tvCardsGridClass}>
+                    {colOrders.map((ord) => {
+                      const effectiveCardCompact =
+                        cardCompactOverrides[ord.$id] !== undefined
+                          ? cardCompactOverrides[ord.$id]
+                          : isColumnCompact;
+                      return (
+                        <ProductionKanbanCard
+                          key={ord.$id}
+                          order={ord}
+                          prevStage={prevStage}
+                          nextStage={nextStage}
+                          compactMode={effectiveCardCompact}
+                          onToggleCompactCard={(id) =>
+                            setCardCompactOverrides((prev) => {
+                              const curr =
+                                prev[id] !== undefined ? prev[id] : isColumnCompact;
+                              return { ...prev, [id]: !curr };
+                            })
+                          }
+                          tvMacro={tvMode && tvMacro}
+                          isDragging={draggedOrderId === ord.$id}
+                          isCelebrating={celebratingId === ord.$id}
+                          onDragStart={(e, orderId) => {
+                            setDraggedOrderId(orderId);
+                            e.dataTransfer.setData("text/plain", orderId);
+                            e.dataTransfer.effectAllowed = "move";
+                          }}
+                          onDragEnd={() => {
+                            setDraggedOrderId(null);
+                            setDragOverStage(null);
+                          }}
+                          onOpenModal={(o) => setActiveModalOrderId(o.$id)}
+                          onOpenPrintOp={(o) => setPrintingOrderId(o.$id)}
+                          onMoveStage={handleMove}
+                          onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
+                        />
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </div>

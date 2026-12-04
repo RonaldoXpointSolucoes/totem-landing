@@ -660,11 +660,11 @@ export default function ProductionPwaPage() {
               {canOpenAdmin && (
                 <a
                   href="/admin?tab=orders"
-                  className="px-2.5 py-1.5 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/40 text-indigo-200 text-xs font-extrabold inline-flex items-center gap-1"
+                  className="px-2.5 py-1.5 rounded-xl bg-indigo-600/35 hover:bg-indigo-600/50 border border-indigo-400/50 text-white text-xs font-extrabold inline-flex items-center gap-1"
                   title="Voltar para o Painel do Escritório (/admin)"
                 >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span className="hidden lg:inline">Escritório</span>
+                  <ExternalLink className="w-3.5 h-3.5 pwa-keep-white" />
+                  <span className="pwa-keep-white hidden lg:inline">Escritório</span>
                 </a>
               )}
 
