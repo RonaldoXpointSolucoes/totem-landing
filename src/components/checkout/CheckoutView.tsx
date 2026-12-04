@@ -561,7 +561,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
     cardInstallmentPlans[cardInstallmentPlans.length - 1] || activeCardInstallmentPlan;
 
   // Busca automática de CEP com alta resiliência (3 tentativas entre ViaCEP, BrasilAPI e OpenCEP)
-  const lookupCep = async (cleanCep: string) => {
+  const lookupCep = async (cleanCep: string, options?: { preserveExistingAddress?: boolean }) => {
     if (cleanCep.length !== 8) return;
     setIsLoadingCep(true);
     setErrorMsg(null);
@@ -640,12 +640,19 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
       }
 
       if (foundData) {
-        setStreet(foundData.logradouro || "");
-        setNeighborhood(foundData.bairro || "");
-        setCity(foundData.localidade || "");
-        setState(foundData.uf || "");
+        if (options?.preserveExistingAddress) {
+          setStreet((prev) => prev.trim() || foundData.logradouro || "");
+          setNeighborhood((prev) => prev.trim() || foundData.bairro || "");
+          setCity((prev) => prev.trim() || foundData.localidade || "");
+          setState((prev) => prev.trim() || foundData.uf || "");
+        } else {
+          setStreet(foundData.logradouro || "");
+          setNeighborhood(foundData.bairro || "");
+          setCity(foundData.localidade || "");
+          setState(foundData.uf || "");
+        }
         setCepSuccess(true);
-      } else {
+      } else if (!options?.preserveExistingAddress) {
         setErrorMsg("CEP não encontrado automaticamente após 3 tentativas. Preencha rua, bairro e cidade manualmente (o frete já foi calculado).");
       }
     } catch (err) {
@@ -867,6 +874,91 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
       googleOAuthCleanupRef.current = null;
     };
   }, []);
+
+  // Auto-preenche dados cadastrais/entrega pré-montados pela IA ou link compartilhado (?montagem=CODE)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const applySharedPrefill = (prefillData: any) => {
+      if (!prefillData || typeof prefillData !== "object") return;
+      const cust = prefillData.customer || null;
+      const addr = prefillData.deliveryAddress || null;
+      let appliedAny = false;
+
+      if (cust) {
+        if (cust.name) { setName((prev) => prev || cust.name); appliedAny = true; }
+        if (cust.email) { setEmail((prev) => prev || cust.email); appliedAny = true; }
+        if (cust.whatsapp) { setWhatsapp((prev) => prev || maskPhone(cust.whatsapp)); appliedAny = true; }
+        if (cust.personType === "company" || cust.personType === "individual") {
+          setPersonType(cust.personType);
+        }
+        if (cust.document) {
+          const docDigits = String(cust.document).replace(/\D/g, "");
+          if (docDigits.length === 14) setPersonType("company");
+          setDocument((prev) =>
+            prev || (docDigits.length === 14 ? maskCNPJ(docDigits) : maskCPF(docDigits))
+          );
+          appliedAny = true;
+        }
+      }
+
+      if (prefillData.paymentMethod === "pix" || prefillData.paymentMethod === "credit_card") {
+        setPaymentMethod(prefillData.paymentMethod);
+      }
+      if (prefillData.shippingOptionId) {
+        setSelectedShippingId(prefillData.shippingOptionId as any);
+        sessionStorage.setItem("totem_shipping_option_id", prefillData.shippingOptionId);
+      }
+
+      const rawCep = String(addr?.cep || prefillData.cep || "").replace(/\D/g, "");
+      if (addr) {
+        if (addr.street) { setStreet((prev) => prev || addr.street); appliedAny = true; }
+        if (addr.number) { setNumber((prev) => prev || addr.number); appliedAny = true; }
+        if (addr.complement) { setComplement((prev) => prev || addr.complement); appliedAny = true; }
+        if (addr.neighborhood) { setNeighborhood((prev) => prev || addr.neighborhood); appliedAny = true; }
+        if (addr.city) { setCity((prev) => prev || addr.city); appliedAny = true; }
+        if (addr.state) { setState((prev) => prev || addr.state); appliedAny = true; }
+      }
+
+      if (rawCep.length === 8) {
+        sessionStorage.setItem("totem_shipping_cep", rawCep);
+        setCep((prev) => prev || maskCEP(rawCep));
+        setCepSuccess(true);
+        lookupCep(rawCep, { preserveExistingAddress: Boolean(addr?.street) });
+        appliedAny = true;
+      }
+
+      if (appliedAny) {
+        setIsAutoFilled(true);
+        setAuthStatusNotice((prev) =>
+          prev || "Pré-carregamos sua montagem e os dados já informados no atendimento! Confira e escolha PIX ou Cartão para finalizar."
+        );
+      }
+    };
+
+    if (activeSharedAssembly?.prefill) {
+      applySharedPrefill(activeSharedAssembly.prefill);
+      return;
+    }
+
+    try {
+      const rawSessionPrefill = sessionStorage.getItem("totem_shared_prefill_v1");
+      if (rawSessionPrefill) {
+        applySharedPrefill(JSON.parse(rawSessionPrefill));
+        return;
+      }
+    } catch {}
+
+    if (urlSharedCode) {
+      fetch(`/api/carts/share/${encodeURIComponent(urlSharedCode)}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => {
+          if (json?.ok && json?.assembly?.prefill) {
+            applySharedPrefill(json.assembly.prefill);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [activeSharedAssembly?.shareCode, urlSharedCode]);
 
   // Sincronização imediata de dados do comprador e carrinho no localStorage e no Appwrite (ads_leads_carts)
   const syncCheckoutDraftNow = React.useCallback(

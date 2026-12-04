@@ -2,15 +2,26 @@ import { NextResponse } from "next/server";
 import { POST as checkoutOrderPost } from "@/app/api/checkout/order/route";
 import { siteConfig } from "@/config/site";
 import {
+  ASSEMBLY_SERVICE_PRICE_CENTS,
+  calculateTotemPrice,
+  formatBRL,
+} from "@/modules/pricing/pricingEngine";
+import { calculateKitTotalCents, getEffectiveKitItems, isItemKit } from "@/modules/catalog/kitDefaults";
+import {
   buildConfiguratorUrl,
   calculateConciergeQuote,
+  CONFIGURATOR_BLUEPRINT_STEPS,
+  createConciergeSharedCart,
+  ENDPOINT_MASTERY_GUIDE,
+  ENGINEERING_CUSTOM_FEES,
   isConciergeRequestAuthorized,
   loadLiveCatalogWithFallback,
   lookupOrdersForAi,
   resolveCabinetModel,
   resolveColorOption,
+  resolveKitMonitorWithCustomFlags,
+  upsertConciergeCustomer,
 } from "@/lib/integrations/aiConcierge";
-import { calculateTotemPrice, formatBRL } from "@/modules/pricing/pricingEngine";
 
 export const dynamic = "force-dynamic";
 
@@ -65,12 +76,38 @@ export async function POST(req: Request) {
           })),
         monitors: catalog.monitors
           .filter((m) => m.active !== false)
-          .map((m) => ({
-            id: m.id,
-            displayName: m.displayName,
-            isKit: Boolean(m.isKit),
-            adjustmentCents: Number(m.priceAdjustmentCents || 0),
-          })),
+          .map((m) => {
+            const kitFlag = isItemKit(m);
+            const kitItems = kitFlag ? getEffectiveKitItems(m) : [];
+            const kitTotalCents = kitFlag ? calculateKitTotalCents(kitItems) : Number(m.priceAdjustmentCents || 0);
+            return {
+              id: m.id,
+              displayName: m.displayName,
+              isKit: kitFlag,
+              shipsDisassembledByDefault: kitFlag,
+              adjustmentCents: kitTotalCents,
+              adjustmentFormatted: formatBRL(kitTotalCents),
+              ...(kitFlag
+                ? {
+                    kitItems: kitItems.map((ki) => ({
+                      id: ki.id,
+                      name: ki.name,
+                      category: ki.category,
+                      priceCents: Number(ki.priceCents || 0),
+                      priceFormatted: formatBRL(Number(ki.priceCents || 0)),
+                      paused: Boolean(ki.paused),
+                      pausedReason: ki.pausedReason || null,
+                      selected: ki.selected !== false,
+                    })),
+                  }
+                : {}),
+            };
+          }),
+        assemblyServiceCents: ASSEMBLY_SERVICE_PRICE_CENTS,
+        assemblyServiceFormatted: formatBRL(ASSEMBLY_SERVICE_PRICE_CENTS),
+        configuratorFlow: CONFIGURATOR_BLUEPRINT_STEPS,
+        engineeringFees: ENGINEERING_CUSTOM_FEES,
+        endpointGuide: ENDPOINT_MASTERY_GUIDE,
         printers: catalog.printers
           .filter((p) => p.active !== false)
           .map((p) => ({
@@ -93,8 +130,12 @@ export async function POST(req: Request) {
         modelQuery: body.model || body.modelId || body.modelo,
         colorQuery: body.color || body.colorId || body.cor,
         monitorQuery: body.monitor || body.monitorId || body.kit,
+        cutoutMonitorQuery: body.cutoutMonitor || body.cutoutMonitorId || body.recorteMonitor,
         printerQuery: body.printer || body.printerId || body.impressora,
         readerQuery: body.reader || body.readerId || body.leitor,
+        purchaseMode: body.purchaseMode || body.modo || null,
+        removedKitItemIds: Array.isArray(body.removedKitItemIds) ? body.removedKitItemIds : undefined,
+        kitItems: Array.isArray(body.kitItems) ? body.kitItems : undefined,
         includeAssemblyService: Boolean(body.includeAssemblyService),
         quantity: Number(body.quantity) || 1,
         cep: body.cep || body.destinationCep,
@@ -103,6 +144,48 @@ export async function POST(req: Request) {
         generateShareLink: body.generateShareLink !== false,
       });
       return NextResponse.json(quote);
+    }
+
+    if (action === "upsert_customer") {
+      const custRes = await upsertConciergeCustomer({
+        customer: body.customer || {
+          name: body.name || body.nome,
+          email: body.email,
+          whatsapp: body.whatsapp,
+          document: body.document || body.cpfCnpj || body.cpf_cnpj,
+          personType: body.personType,
+        },
+        deliveryAddress: body.deliveryAddress || null,
+        cep: body.cep || body.destinationCep,
+      });
+      return NextResponse.json(custRes, { status: custRes.isNewCustomer ? 201 : 200 });
+    }
+
+    if (action === "create_shared_cart") {
+      const cartRes = await createConciergeSharedCart({
+        items: Array.isArray(body.items) ? body.items : undefined,
+        modelQuery: body.model || body.modelId || body.modelo,
+        colorQuery: body.color || body.colorId || body.cor,
+        monitorQuery: body.monitor || body.monitorId || body.kit,
+        cutoutMonitorQuery: body.cutoutMonitor || body.cutoutMonitorId || body.recorteMonitor,
+        printerQuery: body.printer || body.printerId || body.impressora,
+        readerQuery: body.reader || body.readerId || body.leitor,
+        purchaseMode: body.purchaseMode || body.modo || null,
+        removedKitItemIds: Array.isArray(body.removedKitItemIds) ? body.removedKitItemIds : undefined,
+        kitItems: Array.isArray(body.kitItems) ? body.kitItems : undefined,
+        includeAssemblyService: Boolean(body.includeAssemblyService),
+        quantity: Number(body.quantity) || 1,
+        cep: body.cep || body.destinationCep,
+        couponCode: body.couponCode,
+        title: body.title,
+        customer: body.customer || null,
+        deliveryAddress: body.deliveryAddress || null,
+        shippingOptionId: body.shippingOptionId || null,
+        paymentMethod: body.paymentMethod === "credit_card" ? "credit_card" : body.paymentMethod === "pix" ? "pix" : null,
+        notes: body.notes,
+        registerCustomer: body.registerCustomer !== false,
+      });
+      return NextResponse.json(cartRes, { status: 201 });
     }
 
     if (action === "order_status") {
@@ -138,10 +221,30 @@ export async function POST(req: Request) {
       const resolvedItems = rawItems.map((it: any) => {
         const model = resolveCabinetModel(catalog, it.modelId || it.model || body.model);
         const color = resolveColorOption(catalog, it.colorId || it.color || body.color);
+        const rawMon = it.monitorId
+          ? catalog.monitors.find((m) => m.id === it.monitorId) || null
+          : null;
+        let resolvedKitItems = Array.isArray(it.kitItems) ? it.kitItems : undefined;
+        const removedIds = Array.isArray(it.removedKitItemIds)
+          ? it.removedKitItemIds
+          : Array.isArray(body.removedKitItemIds)
+          ? body.removedKitItemIds
+          : undefined;
+        if (rawMon && isItemKit(rawMon) && (removedIds || resolvedKitItems)) {
+          const merged = resolveKitMonitorWithCustomFlags(rawMon, {
+            removedKitItemIds: removedIds,
+            kitItems: resolvedKitItems,
+          });
+          resolvedKitItems = (merged.kitItems || []).map((k) => ({
+            id: k.id,
+            selected: k.selected !== false && !k.paused,
+          }));
+        }
         return {
           ...it,
           modelId: model.id,
           colorId: color.id,
+          ...(resolvedKitItems ? { kitItems: resolvedKitItems } : {}),
           quantity: Math.max(1, Math.min(100, Math.round(Number(it.quantity) || 1))),
         };
       });
@@ -212,7 +315,7 @@ export async function POST(req: Request) {
     }
 
     return NextResponse.json(
-      { ok: false, error: `Ação desconhecida: "${action}". Use catalog, quote, order_status ou create_order.` },
+      { ok: false, error: `Ação desconhecida: "${action}". Use catalog, quote, create_shared_cart, upsert_customer, order_status ou create_order.` },
       { status: 400 }
     );
   } catch (err: any) {

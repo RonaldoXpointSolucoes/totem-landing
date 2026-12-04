@@ -41,11 +41,42 @@ export interface SharedCartItemInput {
   quantity: number;
 }
 
+export interface SharedCartCustomerPrefill {
+  customerId?: string;
+  personType?: "individual" | "company";
+  name?: string;
+  email?: string;
+  whatsapp?: string;
+  document?: string;
+}
+
+export interface SharedCartAddressPrefill {
+  cep?: string;
+  street?: string;
+  number?: string;
+  complement?: string;
+  neighborhood?: string;
+  city?: string;
+  state?: string;
+}
+
+export interface SharedCartPrefillPayload {
+  customer?: SharedCartCustomerPrefill | null;
+  deliveryAddress?: SharedCartAddressPrefill | null;
+  cep?: string | null;
+  shippingOptionId?: string | null;
+  shippingCents?: number | null;
+  shippingName?: string | null;
+  paymentMethod?: "pix" | "credit_card" | null;
+  notes?: string | null;
+}
+
 export interface SharedAssemblyMeta {
   shareCode: string;
   title?: string;
   loadedAt: string;
   unavailableWarnings?: string[];
+  prefill?: SharedCartPrefillPayload | null;
 }
 
 export interface SharedCatalogInput {
@@ -78,6 +109,7 @@ export interface SharedCartRecord {
   cardTotalCents: number;
   viewsCount: number;
   items: SharedCartItemInput[];
+  prefill?: SharedCartPrefillPayload | null;
   createdAt: string;
 }
 
@@ -90,6 +122,7 @@ export interface SharedCartCreateResponse {
   itemsCount?: number;
   pixTotalCents?: number;
   cardTotalCents?: number;
+  prefill?: SharedCartPrefillPayload | null;
   whatsappSummaryText?: string;
   error?: string;
 }
@@ -107,6 +140,7 @@ export interface HydratedSharedCartPayload {
   pixTotalCents: number;
   cardTotalCents: number;
   unavailableWarnings: string[];
+  prefill?: SharedCartPrefillPayload | null;
 }
 
 export interface SharedCartGetResponse {

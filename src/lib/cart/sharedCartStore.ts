@@ -21,6 +21,7 @@ import {
 import {
   HydratedSharedCartPayload,
   SharedCartItemInput,
+  SharedCartPrefillPayload,
   SharedCartRecord,
   SharedCatalogInput,
 } from "@/types/sharedCart";
@@ -307,16 +308,59 @@ async function shareCodeExistsInAppwrite(shareCode: string): Promise<boolean> {
   }
 }
 
+function sanitizeSharedCartPrefill(raw?: SharedCartPrefillPayload | null): SharedCartPrefillPayload | null {
+  if (!raw || typeof raw !== "object") return null;
+  const cust = raw.customer && typeof raw.customer === "object"
+    ? {
+        ...(raw.customer.customerId ? { customerId: String(raw.customer.customerId).trim().slice(0, 80) } : {}),
+        ...(raw.customer.personType === "company" || raw.customer.personType === "individual"
+          ? { personType: raw.customer.personType }
+          : {}),
+        ...(raw.customer.name ? { name: String(raw.customer.name).trim().slice(0, 140) } : {}),
+        ...(raw.customer.email ? { email: String(raw.customer.email).trim().toLowerCase().slice(0, 160) } : {}),
+        ...(raw.customer.whatsapp ? { whatsapp: String(raw.customer.whatsapp).trim().slice(0, 30) } : {}),
+        ...(raw.customer.document ? { document: String(raw.customer.document).replace(/\D/g, "").slice(0, 18) } : {}),
+      }
+    : null;
+  const addr = raw.deliveryAddress && typeof raw.deliveryAddress === "object"
+    ? {
+        ...(raw.deliveryAddress.cep ? { cep: String(raw.deliveryAddress.cep).replace(/\D/g, "").slice(0, 8) } : {}),
+        ...(raw.deliveryAddress.street ? { street: String(raw.deliveryAddress.street).trim().slice(0, 160) } : {}),
+        ...(raw.deliveryAddress.number ? { number: String(raw.deliveryAddress.number).trim().slice(0, 30) } : {}),
+        ...(raw.deliveryAddress.complement ? { complement: String(raw.deliveryAddress.complement).trim().slice(0, 120) } : {}),
+        ...(raw.deliveryAddress.neighborhood ? { neighborhood: String(raw.deliveryAddress.neighborhood).trim().slice(0, 120) } : {}),
+        ...(raw.deliveryAddress.city ? { city: String(raw.deliveryAddress.city).trim().slice(0, 120) } : {}),
+        ...(raw.deliveryAddress.state ? { state: String(raw.deliveryAddress.state).trim().toUpperCase().slice(0, 2) } : {}),
+      }
+    : null;
+  const cleanCep = String(raw.cep || addr?.cep || "").replace(/\D/g, "").slice(0, 8);
+  const cleanShipId = raw.shippingOptionId ? String(raw.shippingOptionId).trim().slice(0, 80) : null;
+  const cleanPayment = raw.paymentMethod === "pix" || raw.paymentMethod === "credit_card" ? raw.paymentMethod : null;
+  const result: SharedCartPrefillPayload = {
+    ...(cust && Object.keys(cust).length > 0 ? { customer: cust } : {}),
+    ...(addr && Object.keys(addr).length > 0 ? { deliveryAddress: addr } : {}),
+    ...(cleanCep.length === 8 ? { cep: cleanCep } : {}),
+    ...(cleanShipId ? { shippingOptionId: cleanShipId } : {}),
+    ...(Number.isFinite(Number(raw.shippingCents)) && Number(raw.shippingCents) >= 0 ? { shippingCents: Math.round(Number(raw.shippingCents)) } : {}),
+    ...(raw.shippingName ? { shippingName: String(raw.shippingName).trim().slice(0, 120) } : {}),
+    ...(cleanPayment ? { paymentMethod: cleanPayment } : {}),
+    ...(raw.notes ? { notes: String(raw.notes).trim().slice(0, 500) } : {}),
+  };
+  return Object.keys(result).length > 0 ? result : null;
+}
+
 export async function createSharedCart(input: {
   title?: string;
   couponCode?: string | null;
   items: unknown[];
+  prefill?: SharedCartPrefillPayload | null;
 }) {
   const sanitizedItems = sanitizeSharedCartItemsInput(input.items);
   if (sanitizedItems.length === 0) {
     throw new Error("Adicione pelo menos 1 totem válido para compartilhar a montagem.");
   }
 
+  const sanitizedPrefill = sanitizeSharedCartPrefill(input.prefill);
   const catalog = await loadLiveCatalogWithFallback();
   const validCoupon = await resolveActiveSelectiveCoupon(input.couponCode);
   const hydrated = hydrateSharedCartFromCatalog(sanitizedItems, catalog, validCoupon);
@@ -346,6 +390,7 @@ export async function createSharedCart(input: {
     cardTotalCents: hydrated.cardTotalCents,
     viewsCount: 0,
     items: sanitizedItems,
+    ...(sanitizedPrefill ? { prefill: sanitizedPrefill } : {}),
     createdAt,
   };
 
@@ -368,7 +413,10 @@ export async function createSharedCart(input: {
           pix_total_cents: record.pixTotalCents,
           card_total_cents: record.cardTotalCents,
           views_count: 0,
-          payload_json: JSON.stringify({ items: sanitizedItems }),
+          payload_json: JSON.stringify({
+            items: sanitizedItems,
+            ...(sanitizedPrefill ? { prefill: sanitizedPrefill } : {}),
+          }),
           created_at: record.createdAt,
         }
       );
@@ -403,9 +451,11 @@ export async function getSharedCartByCode(
         const doc: any = res.documents[0];
         appwriteDocId = doc.$id;
         let parsedItems: SharedCartItemInput[] = [];
+        let parsedPrefill: SharedCartPrefillPayload | null = null;
         try {
           const parsedPayload = JSON.parse(doc.payload_json || "{}");
           parsedItems = sanitizeSharedCartItemsInput(parsedPayload.items || []);
+          parsedPrefill = sanitizeSharedCartPrefill(parsedPayload.prefill || null);
         } catch {
           parsedItems = [];
         }
@@ -418,6 +468,7 @@ export async function getSharedCartByCode(
           cardTotalCents: Number(doc.card_total_cents) || 0,
           viewsCount: Number(doc.views_count) || 0,
           items: parsedItems,
+          prefill: parsedPrefill,
           createdAt: doc.created_at || doc.$createdAt || new Date().toISOString(),
         };
       }
@@ -474,6 +525,7 @@ export async function getSharedCartByCode(
       pixTotalCents: hydrated.pixTotalCents,
       cardTotalCents: hydrated.cardTotalCents,
       unavailableWarnings: hydrated.unavailableWarnings,
+      prefill: record.prefill || null,
     },
   };
 }

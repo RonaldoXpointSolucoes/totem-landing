@@ -141,6 +141,122 @@ export function findCustomerByEmail(email: string): CustomerAccount | null {
   return customers.find((c) => c.email.trim().toLowerCase() === clean) || null;
 }
 
+export function findCustomerByDocument(document: string): CustomerAccount | null {
+  const cleanDigits = String(document || "").replace(/\D/g, "");
+  if (cleanDigits.length < 11) return null;
+  const customers = getAllCustomers();
+  return (
+    customers.find((c) => String(c.document || "").replace(/\D/g, "") === cleanDigits) || null
+  );
+}
+
+/**
+ * Pré-cadastra ou atualiza um cliente recebido pelo atendimento de IA (WhatsApp / Concierge),
+ * vinculando CPF/CNPJ, nome, contatos e endereço completo quando disponíveis.
+ */
+export function upsertCustomerFromConcierge(input: {
+  name?: string;
+  email?: string;
+  whatsapp?: string;
+  document?: string;
+  personType?: "individual" | "company";
+  deliveryAddress?: Partial<DeliveryAddress> | null;
+}): { customer: CustomerAccount; isNewAccount: boolean } {
+  const cleanEmail = String(input.email || "").trim().toLowerCase();
+  const cleanPhone = normalizePhone(String(input.whatsapp || ""));
+  const cleanDoc = String(input.document || "").replace(/\D/g, "");
+  const cleanName = String(input.name || "").trim();
+  const inferredPersonType: "individual" | "company" =
+    input.personType === "company" || input.personType === "individual"
+      ? input.personType
+      : cleanDoc.length === 14
+      ? "company"
+      : "individual";
+
+  if (!cleanEmail && !cleanPhone && !cleanDoc && !cleanName) {
+    throw new Error("Informe ao menos nome, WhatsApp, e-mail ou CPF/CNPJ para pré-cadastrar o cliente.");
+  }
+
+  removeTombstoneForCustomer(cleanEmail || undefined, cleanPhone || undefined, cleanDoc || undefined);
+
+  const existing =
+    (cleanDoc ? findCustomerByDocument(cleanDoc) : null) ||
+    (cleanEmail ? findCustomerByEmail(cleanEmail) : null) ||
+    (cleanPhone ? findCustomerByWhatsapp(cleanPhone) : null);
+
+  const rawAddr = input.deliveryAddress;
+  const cleanAddrCep = String(rawAddr?.cep || "").replace(/\D/g, "");
+  const normalizedAddr: DeliveryAddress | null =
+    rawAddr && (cleanAddrCep.length === 8 || rawAddr.street || rawAddr.city)
+      ? {
+          cep: cleanAddrCep,
+          street: String(rawAddr.street || "").trim(),
+          number: String(rawAddr.number || "").trim(),
+          complement: String(rawAddr.complement || "").trim(),
+          neighborhood: String(rawAddr.neighborhood || "").trim(),
+          city: String(rawAddr.city || "").trim(),
+          state: String(rawAddr.state || "").trim().toUpperCase().slice(0, 2),
+        }
+      : null;
+
+  const now = new Date().toISOString();
+
+  if (existing) {
+    const mergedAddresses = [...(existing.addresses || [])];
+    if (normalizedAddr && normalizedAddr.cep) {
+      const addrIdx = mergedAddresses.findIndex(
+        (a) =>
+          String(a.cep || "").replace(/\D/g, "") === normalizedAddr.cep &&
+          String(a.number || "").trim().toLowerCase() === normalizedAddr.number.toLowerCase()
+      );
+      if (addrIdx >= 0) {
+        mergedAddresses[addrIdx] = { ...mergedAddresses[addrIdx], ...normalizedAddr };
+      } else {
+        mergedAddresses.unshift(normalizedAddr);
+      }
+    }
+
+    const updated: CustomerAccount = {
+      ...existing,
+      name:
+        cleanName &&
+        (!existing.name || existing.name === "Cliente WhatsApp" || existing.name === "Cliente Google" || cleanName.length > existing.name.length)
+          ? cleanName
+          : existing.name,
+      email:
+        cleanEmail && (!existing.email || existing.email.endsWith("@cliente.totempro.com.br"))
+          ? cleanEmail
+          : existing.email,
+      whatsapp: cleanPhone || existing.whatsapp,
+      whatsappFormatted: formatPhone(cleanPhone || existing.whatsapp),
+      document: cleanDoc || existing.document,
+      personType: cleanDoc ? inferredPersonType : existing.personType,
+      addresses: mergedAddresses,
+      defaultAddress: normalizedAddr || existing.defaultAddress,
+      lastLoginAt: now,
+    };
+    return { customer: saveCustomer(updated), isNewAccount: false };
+  }
+
+  const newAccount: CustomerAccount = {
+    id: `cust_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+    name: cleanName || (cleanEmail ? cleanEmail.split("@")[0] : `Cliente ${cleanDoc || cleanPhone}`),
+    email: cleanEmail || (cleanPhone ? `${cleanPhone}@cliente.totempro.com.br` : ""),
+    whatsapp: cleanPhone,
+    whatsappFormatted: cleanPhone ? formatPhone(cleanPhone) : "",
+    document: cleanDoc || undefined,
+    personType: inferredPersonType,
+    addresses: normalizedAddr ? [normalizedAddr] : [],
+    defaultAddress: normalizedAddr || undefined,
+    createdAt: now,
+    lastLoginAt: now,
+    loginMethod: "whatsapp",
+    totalOrdersCount: 0,
+    totalSpentCents: 0,
+  };
+  return { customer: saveCustomer(newAccount), isNewAccount: true };
+}
+
 /**
  * Encontra cliente por ID exclusivo.
  */

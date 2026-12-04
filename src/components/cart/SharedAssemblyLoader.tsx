@@ -28,6 +28,19 @@ interface SharedAssemblyLoaderProps {
   initialCheckedOnServer?: boolean;
 }
 
+function persistSharedPrefillSession(prefill?: HydratedSharedCartPayload["prefill"] | null) {
+  if (typeof window === "undefined" || !prefill) return;
+  try {
+    sessionStorage.setItem("totem_shared_prefill_v1", JSON.stringify(prefill));
+    if (prefill.cep) {
+      sessionStorage.setItem("totem_shipping_cep", String(prefill.cep).replace(/\D/g, ""));
+    }
+    if (prefill.shippingOptionId) {
+      sessionStorage.setItem("totem_shipping_option_id", prefill.shippingOptionId);
+    }
+  } catch {}
+}
+
 export const SharedAssemblyLoader: React.FC<SharedAssemblyLoaderProps> = ({
   code,
   initialAssembly,
@@ -104,12 +117,14 @@ export const SharedAssemblyLoader: React.FC<SharedAssemblyLoaderProps> = ({
     if (items.length === 0 || alreadySameAssembly) {
       decisionMadeRef.current = true;
       setPhase("redirecting");
+      persistSharedPrefillSession(assembly.prefill);
       if (items.length === 0) {
         replaceCartFromSharedAssembly(assembly.items, assembly.coupon, {
           shareCode: assembly.shareCode,
           title: assembly.title || undefined,
           loadedAt: new Date().toISOString(),
           unavailableWarnings: assembly.unavailableWarnings,
+          prefill: assembly.prefill || null,
         });
       }
       router.replace(`/checkout?montagem=${encodeURIComponent(assembly.shareCode)}`);
@@ -148,11 +163,14 @@ export const SharedAssemblyLoader: React.FC<SharedAssemblyLoaderProps> = ({
     decisionMadeRef.current = true;
     setPhase("redirecting");
 
+    persistSharedPrefillSession(assembly.prefill);
+
     const meta = {
       shareCode: assembly.shareCode,
       title: assembly.title || undefined,
       loadedAt: new Date().toISOString(),
       unavailableWarnings: assembly.unavailableWarnings,
+      prefill: assembly.prefill || null,
     };
 
     if (decision === "replace") {

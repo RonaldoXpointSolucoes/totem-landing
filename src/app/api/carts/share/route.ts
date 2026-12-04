@@ -28,6 +28,7 @@ export async function POST(req: Request) {
     const items = Array.isArray(body?.items) ? body.items : [];
     const title = typeof body?.title === "string" ? body.title : "";
     const couponCode = typeof body?.couponCode === "string" ? body.couponCode : null;
+    const prefill = body?.prefill && typeof body.prefill === "object" ? body.prefill : null;
 
     if (items.length === 0) {
       return NextResponse.json(
@@ -40,6 +41,7 @@ export async function POST(req: Request) {
       title,
       couponCode,
       items,
+      prefill,
     });
 
     const sharePath = `/montagem/${record.shareCode}`;
