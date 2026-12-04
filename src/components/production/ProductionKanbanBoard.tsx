@@ -1,17 +1,24 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
-  Columns3,
-  Filter,
+  Clock,
+  Eye,
+  EyeOff,
   Flame,
-  Maximize2,
-  Minimize2,
+  LayoutGrid,
+  LayoutList,
+  Maximize,
+  Minimize,
+  Monitor,
+  MonitorOff,
   Palette,
+  RefreshCw,
   Search,
+  Tv,
   Wrench,
   X,
 } from "lucide-react";
@@ -34,6 +41,17 @@ import {
 export interface ProductionKanbanBoardProps {
   orders: SanitizedProductionOrder[];
   operatorDefaultName: string;
+  boardTitle?: string;
+  lastSyncTimeStr?: string;
+  isOnline?: boolean;
+  isRefreshing?: boolean;
+  onRefresh?: () => void;
+  cleanTopMode?: boolean;
+  onToggleCleanTopMode?: () => void;
+  isNativeFullscreen?: boolean;
+  onToggleNativeFullscreen?: () => void;
+  canNativeFullscreen?: boolean;
+  theme?: "dark" | "light";
   includeDelivered: boolean;
   deliveredCount: number;
   onToggleIncludeDelivered: (next: boolean) => void;
@@ -46,6 +64,9 @@ export interface ProductionKanbanBoardProps {
     }
   ) => Promise<void>;
 }
+
+const TV_HIDE_EMPTY_KEY = "totem_production_tv_hide_empty_v1";
+const TV_MACRO_KEY = "totem_production_tv_macro_v1";
 
 function toPrintableData(order: SanitizedProductionOrder): PrintableOrderData {
   const addr = order.delivery_address || {};
@@ -76,6 +97,17 @@ function toPrintableData(order: SanitizedProductionOrder): PrintableOrderData {
 export function ProductionKanbanBoard({
   orders,
   operatorDefaultName,
+  boardTitle = "Linha de Produção — Marcenaria CNC",
+  lastSyncTimeStr = "",
+  isOnline = true,
+  isRefreshing = false,
+  onRefresh,
+  cleanTopMode = false,
+  onToggleCleanTopMode,
+  isNativeFullscreen = false,
+  onToggleNativeFullscreen,
+  canNativeFullscreen = true,
+  theme = "dark",
   includeDelivered,
   deliveredCount,
   onToggleIncludeDelivered,
@@ -86,8 +118,14 @@ export function ProductionKanbanBoard({
   const [onlyMultiUnit, setOnlyMultiUnit] = useState(false);
   const [onlyAlerts, setOnlyAlerts] = useState(false);
   const [colorFilter, setColorFilter] = useState("all");
-  const [compactMode, setCompactMode] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [compactMode, setCompactMode] = useState(true);
+  const [columnCompactOverrides, setColumnCompactOverrides] = useState<Record<string, boolean>>({});
+  const [cardCompactOverrides, setCardCompactOverrides] = useState<Record<string, boolean>>({});
+  const [tvMode, setTvMode] = useState(false);
+  const [tvHideEmpty, setTvHideEmpty] = useState(true);
+  const [tvMacro, setTvMacro] = useState(true);
+  const [tvExpandedOverrides, setTvExpandedOverrides] = useState<Record<string, boolean>>({});
+  const [clockStr, setClockStr] = useState("");
   const [collapsedColumns, setCollapsedColumns] = useState<Record<string, boolean>>({});
   const [mobileActiveStage, setMobileActiveStage] = useState<ProductionStageKey>("pre_production");
   const [columnSortBy, setColumnSortBy] = useState<
@@ -101,6 +139,62 @@ export function ProductionKanbanBoard({
   const [activeModalOrderId, setActiveModalOrderId] = useState<string | null>(null);
   const [printingOrderId, setPrintingOrderId] = useState<string | null>(null);
   const [zoomPhoto, setZoomPhoto] = useState<{ url: string; title: string } | null>(null);
+
+  useEffect(() => {
+    try {
+      const savedHide = localStorage.getItem(TV_HIDE_EMPTY_KEY);
+      if (savedHide === "0" || savedHide === "1") setTvHideEmpty(savedHide === "1");
+      const savedMacro = localStorage.getItem(TV_MACRO_KEY);
+      if (savedMacro === "0" || savedMacro === "1") setTvMacro(savedMacro === "1");
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (!tvMode && !cleanTopMode) return;
+    const updateClock = () => {
+      setClockStr(
+        new Date().toLocaleTimeString("pt-BR", {
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      );
+    };
+    updateClock();
+    const t = setInterval(updateClock, 15000);
+    return () => clearInterval(t);
+  }, [tvMode, cleanTopMode]);
+
+  useEffect(() => {
+    if (!tvMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (zoomPhoto || activeModalOrderId || printingOrderId) return;
+      setTvMode(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [tvMode, zoomPhoto, activeModalOrderId, printingOrderId]);
+
+  const toggleTvHideEmpty = () => {
+    setTvHideEmpty((prev) => {
+      const next = !prev;
+      setTvExpandedOverrides({});
+      try {
+        localStorage.setItem(TV_HIDE_EMPTY_KEY, next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  };
+
+  const toggleTvMacro = () => {
+    setTvMacro((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(TV_MACRO_KEY, next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  };
 
   const availableColors = useMemo(() => {
     const set = new Set<string>();
@@ -195,204 +289,489 @@ export function ProductionKanbanBoard({
     [orders, printingOrderId]
   );
 
-  return (
+  const columnsWithData = useMemo(() => {
+    return PRODUCTION_STAGE_COLUMNS.map((stageCol) => {
+      const sortMode =
+        columnSortBy[stageCol.key] ||
+        (stageCol.key === "pre_production" ? "fifo" : "newest");
+
+      const colOrders = filteredOrders
+        .filter((o) => o.production_stage === stageCol.key)
+        .sort((a, b) => {
+          if (sortMode === "fifo") {
+            return new Date(a.$createdAt).getTime() - new Date(b.$createdAt).getTime();
+          }
+          if (sortMode === "urgent_first") {
+            const aUrg = extractProductionCardSummary(a).hasAnyAlert ? 1 : 0;
+            const bUrg = extractProductionCardSummary(b).hasAnyAlert ? 1 : 0;
+            if (bUrg !== aUrg) return bUrg - aUrg;
+          }
+          return new Date(b.$createdAt).getTime() - new Date(a.$createdAt).getTime();
+        });
+
+      const totalColUnits = colOrders.reduce(
+        (acc, o) => acc + extractProductionCardSummary(o).totalUnits,
+        0
+      );
+      return { stageCol, sortMode, colOrders, totalColUnits };
+    });
+  }, [filteredOrders, columnSortBy]);
+
+  const expandedColumnsCount = useMemo(() => {
+    return columnsWithData.filter(({ stageCol, colOrders }) => {
+      const isManuallyCollapsed = Boolean(collapsedColumns[stageCol.key]);
+      const isTvEmptyRail =
+        tvMode && tvHideEmpty && colOrders.length === 0 && !tvExpandedOverrides[stageCol.key];
+      return !isManuallyCollapsed && !isTvEmptyRail;
+    }).length;
+  }, [columnsWithData, collapsedColumns, tvMode, tvHideEmpty, tvExpandedOverrides]);
+
+  const setGlobalDisplayMode = (nextCompact: boolean) => {
+    setCompactMode(nextCompact);
+    setColumnCompactOverrides({});
+    setCardCompactOverrides({});
+  };
+
+  const renderDisplayModeToggle = (size: "sm" | "md" = "md") => (
     <div
-      className={
-        isFullscreen
-          ? "fixed inset-0 z-50 bg-slate-950 p-3 sm:p-5 flex flex-col overflow-y-auto"
-          : "space-y-3.5"
-      }
+      role="group"
+      aria-label="Modo de exibição dos cards"
+      className="inline-flex items-center p-0.5 rounded-xl bg-slate-950 border border-slate-800 shrink-0"
     >
-      {/* SUPER BARRA INDUSTRIAL (SEM PREÇOS) */}
-      <div className="p-3 sm:p-4 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-cyan-500/25 shadow-xl space-y-3">
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-          {/* Esquerda: KPIs de Chão de Fábrica */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-500/35">
-              <Columns3 className="w-4 h-4 text-cyan-400" />
-              <span className="text-xs sm:text-sm font-black text-white">
-                Linha de Produção • Marcenaria CNC
+      <button
+        type="button"
+        onClick={() => setGlobalDisplayMode(true)}
+        className={`${
+          size === "sm" ? "min-h-[28px] px-2 text-[11px]" : "min-h-[30px] px-2.5 text-xs"
+        } rounded-lg font-extrabold inline-flex items-center gap-1 cursor-pointer transition-all ${
+          compactMode
+            ? "bg-cyan-600 text-white shadow-xs"
+            : "text-slate-300 hover:text-white"
+        }`}
+        title="Exibir cards resumidos (cabem muito mais cards na lista)"
+      >
+        <LayoutList className="w-3.5 h-3.5 shrink-0" />
+        <span>Resumido</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setGlobalDisplayMode(false)}
+        className={`${
+          size === "sm" ? "min-h-[28px] px-2 text-[11px]" : "min-h-[30px] px-2.5 text-xs"
+        } rounded-lg font-extrabold inline-flex items-center gap-1 cursor-pointer transition-all ${
+          !compactMode
+            ? "bg-indigo-600 text-white shadow-xs"
+            : "text-slate-300 hover:text-white"
+        }`}
+        title="Exibir cards detalhados (especificações CNC, logística e botões)"
+      >
+        <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+        <span>Detalhado</span>
+      </button>
+    </div>
+  );
+
+  const renderMobileStageTabs = () => (
+    <div className="flex md:hidden items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-slate-800/70">
+      {columnsWithData.map(({ stageCol, colOrders }) => {
+        const active = mobileActiveStage === stageCol.key;
+        return (
+          <button
+            key={stageCol.key}
+            type="button"
+            onClick={() => setMobileActiveStage(stageCol.key)}
+            className={`min-h-[38px] px-3 py-1 rounded-xl text-xs font-extrabold shrink-0 border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+              active
+                ? "bg-cyan-600 text-white border-cyan-400 shadow"
+                : "bg-slate-950 text-slate-300 border-slate-800"
+            }`}
+          >
+            <span>{stageCol.shortTitle}</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-black/30">
+              {colOrders.length}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const rootContainerClass = tvMode
+    ? `fixed inset-0 z-50 h-[100dvh] w-screen overflow-hidden flex flex-col ${
+        theme === "light" ? "bg-slate-100 text-slate-900" : "bg-[#060a12] text-slate-100"
+      }`
+    : cleanTopMode
+    ? "flex-1 flex flex-col min-h-0 space-y-2"
+    : "space-y-2.5";
+
+  const boardColumnsViewportClass = tvMode
+    ? "flex-1 min-h-0 flex items-stretch gap-2.5 px-2.5 sm:px-3.5 pb-2.5 pt-2 md:overflow-x-auto overflow-y-auto md:overflow-y-hidden select-none"
+    : cleanTopMode
+    ? "flex-1 flex items-start md:items-stretch gap-3 md:overflow-x-auto pb-2 select-none md:h-[calc(100dvh-74px)]"
+    : "flex items-start md:items-stretch gap-3 md:overflow-x-auto pb-2 select-none md:h-[calc(100dvh-168px)]";
+
+  return (
+    <div className={rootContainerClass}>
+      {/* BARRA SUPERIOR: MODO TV | MODO SEM TOPO | MODO NORMAL */}
+      {tvMode ? (
+        <div className="admin-pwa-header shrink-0 bg-gradient-to-r from-[#090d16] via-[#0d1e2b] to-[#090d16] border-b border-cyan-500/35 px-2.5 sm:px-4 py-1.5 shadow-lg space-y-1.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            {/* Esquerda TV: Status Ao Vivo + Relógio + KPIs diretos */}
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-black text-emerald-300 shrink-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span>{isOnline ? "AO VIVO" : "OFFLINE"}</span>
               </span>
-            </div>
 
-            <span className="px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-200">
-              📦 <strong>{kpis.totalCards}</strong> pedidos ({kpis.totalUnits} gabinetes)
-            </span>
-            <span className="px-2.5 py-1 rounded-xl bg-blue-950/60 border border-blue-500/35 text-[11px] font-bold text-blue-300">
-              ⚙️ Fila + CNC: <strong>{kpis.cuttingUnits}</strong> un.
-            </span>
-            <span className="px-2.5 py-1 rounded-xl bg-purple-950/60 border border-purple-500/35 text-[11px] font-bold text-purple-300">
-              🚚 Coleta / Retirada: <strong>{kpis.pickupReadyCount}</strong>
-            </span>
-            {kpis.alertCount > 0 && (
-              <span className="px-2.5 py-1 rounded-xl bg-amber-500/20 border border-amber-400/50 text-[11px] font-black text-amber-300">
-                ⚠️ Atenção CNC: <strong>{kpis.alertCount}</strong>
+              <span className="pwa-keep-white font-black text-white text-xs sm:text-sm truncate max-w-[230px] sm:max-w-none">
+                {boardTitle}
               </span>
-            )}
-          </div>
 
-          {/* Direita: Busca + Filtros Rápidos + Modo TV */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[190px] sm:max-w-xs">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar cliente, tela, impressora, cor..."
-                className="w-full min-h-[38px] pl-8 pr-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-              />
-            </div>
-
-            {availableColors.length > 0 && (
-              <div className="flex items-center gap-1 px-2.5 min-h-[38px] bg-slate-950 border border-slate-800 rounded-xl">
-                <Palette className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                <select
-                  value={colorFilter}
-                  onChange={(e) => setColorFilter(e.target.value)}
-                  className="bg-transparent text-xs font-bold text-slate-200 focus:outline-none cursor-pointer"
-                >
-                  <option value="all" className="bg-slate-900">
-                    Todas as Cores
-                  </option>
-                  {availableColors.map((c) => (
-                    <option key={c} value={c} className="bg-slate-900">
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setOnlyMultiUnit((p) => !p)}
-              className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-black border inline-flex items-center gap-1 cursor-pointer transition-all ${
-                onlyMultiUnit
-                  ? "bg-rose-600 text-white border-rose-400 shadow"
-                  : "bg-slate-950 text-rose-300 border-slate-800 hover:border-rose-500/40"
-              }`}
-            >
-              <Flame className="w-3.5 h-3.5" />
-              <span>2+ Unid.</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setOnlyAlerts((p) => !p)}
-              className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-black border inline-flex items-center gap-1 cursor-pointer transition-all ${
-                onlyAlerts
-                  ? "bg-amber-500 text-slate-950 border-amber-300 shadow"
-                  : "bg-slate-950 text-amber-300 border-slate-800 hover:border-amber-500/40"
-              }`}
-            >
-              <Wrench className="w-3.5 h-3.5" />
-              <span>Atenção CNC</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onToggleIncludeDelivered(!includeDelivered)}
-              className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1 cursor-pointer transition-all ${
-                includeDelivered
-                  ? "bg-indigo-600 text-white border-indigo-400"
-                  : "bg-slate-950 text-slate-300 border-slate-800 hover:text-white"
-              }`}
-            >
-              <span>Entregues ({deliveredCount})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCompactMode((p) => !p)}
-              className={`hidden md:inline-flex min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold border items-center gap-1 cursor-pointer ${
-                compactMode
-                  ? "bg-cyan-600 text-white border-cyan-400"
-                  : "bg-slate-950 text-slate-300 border-slate-800"
-              }`}
-            >
-              <Filter className="w-3.5 h-3.5" />
-              <span>{compactMode ? "Compacto" : "Detalhado"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsFullscreen((p) => !p)}
-              className={`hidden md:inline-flex min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-black border items-center gap-1 cursor-pointer ${
-                isFullscreen
-                  ? "bg-emerald-600 text-white border-emerald-400"
-                  : "bg-slate-950 text-emerald-400 border-emerald-500/40"
-              }`}
-            >
-              {isFullscreen ? (
-                <>
-                  <Minimize2 className="w-3.5 h-3.5" />
-                  <span>Sair TV</span>
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="w-3.5 h-3.5" />
-                  <span>Modo TV</span>
-                </>
+              {clockStr && (
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900/90 border border-slate-700 text-[11px] font-mono font-black text-cyan-300">
+                  <Clock className="w-3 h-3" />
+                  <span>{clockStr}</span>
+                </span>
               )}
-            </button>
-          </div>
-        </div>
 
-        {/* ABAS DE NAVEGAÇÃO EM 1 MÃO PARA CELULAR (< md) */}
-        <div className="flex md:hidden items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-slate-800/70">
-          {PRODUCTION_STAGE_COLUMNS.map((col) => {
-            const colCount = filteredOrders.filter((o) => o.production_stage === col.key).length;
-            const active = mobileActiveStage === col.key;
-            return (
+              {lastSyncTimeStr && (
+                <span className="hidden lg:inline text-[10px] font-mono text-slate-300">
+                  Sync {lastSyncTimeStr}
+                </span>
+              )}
+
+              <div className="hidden md:flex items-center gap-1.5 text-[11px]">
+                <span className="px-2 py-0.5 rounded-lg bg-slate-900/90 border border-slate-700 font-bold text-slate-200">
+                  📦 <strong>{kpis.totalCards}</strong> ped. ({kpis.totalUnits} un.)
+                </span>
+                <span className="px-2 py-0.5 rounded-lg bg-blue-950/70 border border-blue-500/40 font-bold text-blue-200">
+                  ⚙️ CNC: <strong>{kpis.cuttingUnits}</strong>
+                </span>
+                {kpis.alertCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-lg bg-amber-500/20 border border-amber-400/50 font-black text-amber-300">
+                    ⚠️ <strong>{kpis.alertCount}</strong> Atenção
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Direita TV: Controles Panorâmicos sempre fixos no topo */}
+            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+              {renderDisplayModeToggle("sm")}
+
               <button
-                key={col.key}
                 type="button"
-                onClick={() => setMobileActiveStage(col.key)}
-                className={`min-h-[42px] px-3 py-1.5 rounded-xl text-xs font-extrabold shrink-0 border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
-                  active
-                    ? "bg-cyan-600 text-white border-cyan-400 shadow"
-                    : "bg-slate-950 text-slate-300 border-slate-800"
+                onClick={toggleTvHideEmpty}
+                className={`min-h-[32px] px-2.5 py-1 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1 cursor-pointer transition-all ${
+                  tvHideEmpty
+                    ? "bg-cyan-600 text-white border-cyan-400"
+                    : "bg-slate-900 text-slate-300 border-slate-700 hover:text-white"
                 }`}
+                title="Compactar colunas sem pedidos para expandir as colunas ativas na TV"
               >
-                <span>{col.shortTitle}</span>
-                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-black/30">
-                  {colCount}
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">
+                  {tvHideEmpty ? "Vazias Compactas" : "Todas Abertas"}
                 </span>
               </button>
-            );
-          })}
+
+              <button
+                type="button"
+                onClick={toggleTvMacro}
+                className={`min-h-[32px] px-2.5 py-1 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1 cursor-pointer transition-all ${
+                  tvMacro
+                    ? "bg-indigo-600 text-white border-indigo-400"
+                    : "bg-slate-900 text-slate-300 border-slate-700 hover:text-white"
+                }`}
+                title="Alternar leitura ampliada à distância para Smart TV"
+              >
+                <Tv className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{tvMacro ? "TV Grande" : "TV Normal"}</span>
+              </button>
+
+              {canNativeFullscreen && onToggleNativeFullscreen && (
+                <button
+                  type="button"
+                  onClick={onToggleNativeFullscreen}
+                  className={`min-h-[32px] px-2.5 py-1 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1 cursor-pointer transition-all ${
+                    isNativeFullscreen
+                      ? "bg-amber-500 text-slate-950 border-amber-300"
+                      : "bg-slate-900 text-slate-200 border-slate-700 hover:text-white"
+                  }`}
+                  title={isNativeFullscreen ? "Sair da Tela Cheia do navegador" : "Expandir para Tela Cheia real (F11)"}
+                >
+                  {isNativeFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
+                  <span className="hidden md:inline">
+                    {isNativeFullscreen ? "Janela" : "Tela Cheia"}
+                  </span>
+                </button>
+              )}
+
+              {onRefresh && (
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  className="min-h-[32px] px-2 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 inline-flex items-center justify-center cursor-pointer"
+                  title="Sincronizar agora"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-cyan-400" : ""}`} />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setTvMode(false)}
+                className="min-h-[32px] px-3 py-1 rounded-xl bg-rose-600 hover:bg-rose-500 active:scale-95 text-white border border-rose-400 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer shadow"
+                title="Sair do Modo TV (ESC)"
+              >
+                <MonitorOff className="w-3.5 h-3.5" />
+                <span>Sair TV</span>
+              </button>
+            </div>
+          </div>
+
+          {renderMobileStageTabs()}
         </div>
-      </div>
+      ) : cleanTopMode ? (
+        <div className="px-2.5 py-1.5 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-cyan-500/30 shadow-lg space-y-1.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-black">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span>{lastSyncTimeStr ? `Sync ${lastSyncTimeStr}` : "Ao Vivo"}</span>
+              </span>
+              <span className="px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-800 font-bold text-slate-200">
+                📦 <strong>{kpis.totalCards}</strong> ({kpis.totalUnits} un.)
+              </span>
+              {kpis.alertCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyAlerts((p) => !p)}
+                  className={`px-2 py-0.5 rounded-lg border font-black inline-flex items-center gap-1 cursor-pointer ${
+                    onlyAlerts
+                      ? "bg-amber-500 text-slate-950 border-amber-300"
+                      : "bg-amber-500/15 text-amber-300 border-amber-400/40"
+                  }`}
+                >
+                  ⚠️ {kpis.alertCount} Atenção
+                </button>
+              )}
+              {clockStr && (
+                <span className="hidden sm:inline font-mono font-bold text-slate-400 px-1">
+                  {clockStr}
+                </span>
+              )}
+            </div>
 
-      {/* QUADRO DE COLUNAS KANBAN (COLUNA ÚNICA FOCADA NO MOBILE / QUADRO HORIZONTAL EM TABLET & DESKTOP) */}
-      <div
-        className={`flex items-start gap-3.5 md:overflow-x-auto pb-4 select-none ${
-          isFullscreen ? "flex-1" : "md:min-h-[70vh]"
-        }`}
-      >
-        {PRODUCTION_STAGE_COLUMNS.map((stageCol, colIdx) => {
-          const isCollapsed = Boolean(collapsedColumns[stageCol.key]);
-          const sortMode = columnSortBy[stageCol.key] || (stageCol.key === "pre_production" ? "fifo" : "newest");
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {renderDisplayModeToggle("sm")}
 
-          const colOrders = filteredOrders
-            .filter((o) => o.production_stage === stageCol.key)
-            .sort((a, b) => {
-              if (sortMode === "fifo") {
-                return new Date(a.$createdAt).getTime() - new Date(b.$createdAt).getTime();
-              }
-              if (sortMode === "urgent_first") {
-                const aUrg = extractProductionCardSummary(a).hasAnyAlert ? 1 : 0;
-                const bUrg = extractProductionCardSummary(b).hasAnyAlert ? 1 : 0;
-                if (bUrg !== aUrg) return bUrg - aUrg;
-              }
-              return new Date(b.$createdAt).getTime() - new Date(a.$createdAt).getTime();
-            });
+              <button
+                type="button"
+                onClick={() => setTvMode(true)}
+                className="min-h-[32px] px-2.5 py-1 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/45 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                title="Abrir Painel Panorâmico Modo TV"
+              >
+                <Monitor className="w-3.5 h-3.5" />
+                <span>Modo TV</span>
+              </button>
 
-          const totalColUnits = colOrders.reduce(
-            (acc, o) => acc + extractProductionCardSummary(o).totalUnits,
-            0
-          );
+              {canNativeFullscreen && onToggleNativeFullscreen && (
+                <button
+                  type="button"
+                  onClick={onToggleNativeFullscreen}
+                  className={`min-h-[32px] px-2.5 py-1 rounded-xl text-[11px] font-black border inline-flex items-center gap-1 cursor-pointer ${
+                    isNativeFullscreen
+                      ? "bg-amber-500 text-slate-950 border-amber-300"
+                      : "bg-slate-950 text-slate-200 border-slate-700 hover:text-white"
+                  }`}
+                  title={isNativeFullscreen ? "Sair da Tela Cheia do navegador" : "Tela Cheia do navegador"}
+                >
+                  {isNativeFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
+                  <span className="hidden sm:inline">{isNativeFullscreen ? "Janela" : "Tela Cheia"}</span>
+                </button>
+              )}
+
+              {onRefresh && (
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  className="min-h-[32px] px-2 py-1 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 hover:text-white inline-flex items-center cursor-pointer"
+                  title="Atualizar pedidos"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-cyan-400" : ""}`} />
+                </button>
+              )}
+
+              {onToggleCleanTopMode && (
+                <button
+                  type="button"
+                  onClick={onToggleCleanTopMode}
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white border border-cyan-400 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer shadow-sm"
+                  title="Restaurar cabeçalho e barra completa de busca/filtros"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Mostrar Topo</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {renderMobileStageTabs()}
+        </div>
+      ) : (
+        /* MODO NORMAL ENXUTO (SEM TÍTULO DUPLICADO) */
+        <div className="p-2.5 sm:px-3.5 sm:py-2.5 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-cyan-500/25 shadow-xl space-y-2">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+            {/* Esquerda: KPIs compactos de Chão de Fábrica */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-200">
+                📦 <strong>{kpis.totalCards}</strong> pedidos ({kpis.totalUnits} gabinetes)
+              </span>
+              <span className="px-2.5 py-1 rounded-xl bg-blue-950/60 border border-blue-500/35 text-[11px] font-bold text-blue-300">
+                ⚙️ Fila + CNC: <strong>{kpis.cuttingUnits}</strong> un.
+              </span>
+              <span className="px-2.5 py-1 rounded-xl bg-purple-950/60 border border-purple-500/35 text-[11px] font-bold text-purple-300">
+                🚚 Coleta / Retirada: <strong>{kpis.pickupReadyCount}</strong>
+              </span>
+              {kpis.alertCount > 0 && (
+                <span className="px-2.5 py-1 rounded-xl bg-amber-500/20 border border-amber-400/50 text-[11px] font-black text-amber-300">
+                  ⚠️ Atenção CNC: <strong>{kpis.alertCount}</strong>
+                </span>
+              )}
+            </div>
+
+            {/* Direita: Busca + Filtros + Sem Topo + Tela Cheia + Modo TV */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="relative flex-1 min-w-[170px] sm:max-w-[230px]">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar cliente, tela, cor..."
+                  className="w-full min-h-[34px] pl-8 pr-2.5 py-1 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                />
+              </div>
+
+              {availableColors.length > 0 && (
+                <div className="flex items-center gap-1 px-2 min-h-[34px] bg-slate-950 border border-slate-800 rounded-xl">
+                  <Palette className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <select
+                    value={colorFilter}
+                    onChange={(e) => setColorFilter(e.target.value)}
+                    className="bg-transparent text-xs font-bold text-slate-200 focus:outline-none cursor-pointer"
+                  >
+                    <option value="all" className="bg-slate-900">
+                      Cores
+                    </option>
+                    {availableColors.map((c) => (
+                      <option key={c} value={c} className="bg-slate-900">
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setOnlyMultiUnit((p) => !p)}
+                className={`min-h-[34px] px-2 py-1 rounded-xl text-xs font-black border inline-flex items-center gap-1 cursor-pointer transition-all ${
+                  onlyMultiUnit
+                    ? "bg-rose-600 text-white border-rose-400 shadow"
+                    : "bg-slate-950 text-rose-300 border-slate-800 hover:border-rose-500/40"
+                }`}
+              >
+                <Flame className="w-3.5 h-3.5" />
+                <span>2+</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOnlyAlerts((p) => !p)}
+                className={`min-h-[34px] px-2 py-1 rounded-xl text-xs font-black border inline-flex items-center gap-1 cursor-pointer transition-all ${
+                  onlyAlerts
+                    ? "bg-amber-500 text-slate-950 border-amber-300 shadow"
+                    : "bg-slate-950 text-amber-300 border-slate-800 hover:border-amber-500/40"
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                <span>Atenção</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onToggleIncludeDelivered(!includeDelivered)}
+                className={`min-h-[34px] px-2 py-1 rounded-xl text-xs font-bold border inline-flex items-center gap-1 cursor-pointer transition-all ${
+                  includeDelivered
+                    ? "bg-indigo-600 text-white border-indigo-400"
+                    : "bg-slate-950 text-slate-300 border-slate-800 hover:text-white"
+                }`}
+              >
+                <span>Entregues ({deliveredCount})</span>
+              </button>
+
+              {renderDisplayModeToggle("md")}
+
+              {onToggleCleanTopMode && (
+                <button
+                  type="button"
+                  onClick={onToggleCleanTopMode}
+                  className="min-h-[34px] px-2.5 py-1 rounded-xl text-xs font-black border bg-slate-950 hover:bg-slate-800 text-cyan-300 border-cyan-500/40 inline-flex items-center gap-1 cursor-pointer transition-all"
+                  title="Ocultar barras superiores e expandir o Kanban (com ou sem tela cheia)"
+                >
+                  <EyeOff className="w-3.5 h-3.5" />
+                  <span>Sem Topo</span>
+                </button>
+              )}
+
+              {canNativeFullscreen && onToggleNativeFullscreen && (
+                <button
+                  type="button"
+                  onClick={onToggleNativeFullscreen}
+                  className={`min-h-[34px] px-2.5 py-1 rounded-xl text-xs font-black border inline-flex items-center gap-1 cursor-pointer transition-all ${
+                    isNativeFullscreen
+                      ? "bg-amber-500 text-slate-950 border-amber-300"
+                      : "bg-slate-950 text-slate-200 border-slate-700 hover:text-white"
+                  }`}
+                  title="Alternar Tela Cheia do navegador (F11)"
+                >
+                  {isNativeFullscreen ? (
+                    <Minimize className="w-3.5 h-3.5" />
+                  ) : (
+                    <Maximize className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {isNativeFullscreen ? "Janela" : "Tela Cheia"}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setTvMode(true)}
+                className="min-h-[34px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border-emerald-500/45 inline-flex items-center gap-1 cursor-pointer transition-all"
+                title="Abrir Painel Panorâmico Modo TV"
+              >
+                <Monitor className="w-3.5 h-3.5" />
+                <span>Modo TV</span>
+              </button>
+            </div>
+          </div>
+
+          {renderMobileStageTabs()}
+        </div>
+      )}
+
+      {/* QUADRO DE COLUNAS KANBAN */}
+      <div className={boardColumnsViewportClass}>
+        {columnsWithData.map(({ stageCol, sortMode, colOrders, totalColUnits }, colIdx) => {
+          const isManuallyCollapsed = Boolean(collapsedColumns[stageCol.key]);
+          const isTvEmptyRail =
+            tvMode && tvHideEmpty && colOrders.length === 0 && !tvExpandedOverrides[stageCol.key];
+          const isSlimRail = isManuallyCollapsed || isTvEmptyRail;
+
           const isDropTarget = dragOverStage === stageCol.key;
           const prevStage = colIdx > 0 ? PRODUCTION_STAGE_COLUMNS[colIdx - 1] : null;
           const nextStage =
@@ -400,11 +779,28 @@ export function ProductionKanbanBoard({
               ? PRODUCTION_STAGE_COLUMNS[colIdx + 1]
               : null;
 
-          // No celular (< md), mostra somente a coluna selecionada na barra superior
-          const visibilityClass =
-            mobileActiveStage === stageCol.key ? "w-full md:w-[345px]" : "hidden md:flex md:w-[345px]";
+          // Largura responsiva: em Modo TV colunas ativas expandem proporcionalmente sem sobrar espaço morto
+          const tvColumnWidthClass =
+            tvMode && expandedColumnsCount <= 3
+              ? "md:flex-1 md:min-w-[300px]"
+              : tvMode
+              ? "md:flex-1 md:min-w-[260px]"
+              : "md:w-[340px]";
 
-          if (isCollapsed) {
+          const visibilityClass =
+            mobileActiveStage === stageCol.key
+              ? `w-full ${tvColumnWidthClass}`
+              : `hidden md:flex ${tvColumnWidthClass}`;
+
+          // No Modo TV com 1 ou 2 colunas ativas, exibe múltiplos cards lado a lado em grid!
+          const tvCardsGridClass =
+            tvMode && colOrders.length > 1 && expandedColumnsCount === 1
+              ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3 content-start"
+              : tvMode && colOrders.length > 1 && expandedColumnsCount === 2
+              ? "grid grid-cols-1 xl:grid-cols-2 gap-2.5 content-start"
+              : "space-y-2.5";
+
+          if (isSlimRail) {
             return (
               <div
                 key={stageCol.key}
@@ -418,23 +814,35 @@ export function ProductionKanbanBoard({
                   const orderId = e.dataTransfer.getData("text/plain") || draggedOrderId;
                   if (orderId) handleMove(orderId, stageCol.key);
                 }}
-                onClick={() => setCollapsedColumns((prev) => ({ ...prev, [stageCol.key]: false }))}
-                className={`hidden md:flex w-12 shrink-0 rounded-2xl bg-slate-900/90 border-2 border-t-4 ${
+                onClick={() => {
+                  if (isManuallyCollapsed) {
+                    setCollapsedColumns((prev) => ({ ...prev, [stageCol.key]: false }));
+                  } else {
+                    setTvExpandedOverrides((prev) => ({ ...prev, [stageCol.key]: true }));
+                  }
+                }}
+                title={`Expandir coluna: ${stageCol.title} (ou arraste um pedido para cá)`}
+                className={`hidden md:flex w-11 shrink-0 rounded-2xl bg-slate-900/90 border-2 border-t-4 ${
                   stageCol.borderTopClass
                 } ${
-                  isDropTarget ? "border-cyan-400 scale-105" : "border-slate-800"
-                } py-4 px-2 flex-col items-center justify-between gap-4 cursor-pointer min-h-[440px]`}
+                  isDropTarget ? "border-cyan-400 scale-[1.03] ring-2 ring-cyan-400/30" : "border-slate-800"
+                } py-3 px-1.5 flex-col items-center justify-between gap-3 cursor-pointer h-full min-h-[380px] transition-all hover:border-cyan-500/50`}
               >
-                <span className={`px-2 py-0.5 rounded-full text-xs font-black border ${stageCol.badgeClass}`}>
+                <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-black border ${stageCol.badgeClass}`}>
                   {colOrders.length}
                 </span>
-                <div className="transform -rotate-180 [writing-mode:vertical-rl] text-xs font-black text-slate-200 uppercase whitespace-nowrap">
-                  {stageCol.title}
+                <div className="transform -rotate-180 [writing-mode:vertical-rl] text-[11px] font-black text-slate-300 uppercase whitespace-nowrap tracking-wide">
+                  {stageCol.shortTitle}
                 </div>
-                <ChevronRight className="w-4 h-4 text-slate-400" />
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
               </div>
             );
           }
+
+          const isColumnCompact =
+            columnCompactOverrides[stageCol.key] !== undefined
+              ? columnCompactOverrides[stageCol.key]
+              : compactMode;
 
           return (
             <div
@@ -455,7 +863,7 @@ export function ProductionKanbanBoard({
               }}
               className={`${visibilityClass} shrink-0 rounded-2xl bg-slate-950/90 border-2 border-t-4 ${
                 stageCol.borderTopClass
-              } flex flex-col transition-all duration-200 shadow-xl ${
+              } flex flex-col md:h-full transition-all duration-200 shadow-xl ${
                 isDropTarget
                   ? "border-cyan-400 ring-4 ring-cyan-500/25 scale-[1.01]"
                   : "border-slate-800/90"
@@ -463,11 +871,15 @@ export function ProductionKanbanBoard({
             >
               {/* Cabeçalho da Coluna */}
               <div
-                className={`p-3 rounded-t-xl bg-gradient-to-b ${stageCol.headerGradientClass} border-b border-slate-800 space-y-1`}
+                className={`p-2.5 sm:p-3 rounded-t-xl bg-gradient-to-b ${stageCol.headerGradientClass} border-b border-slate-800 space-y-1 shrink-0`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <h3 className="font-black text-white text-xs sm:text-sm tracking-tight truncate">
+                    <h3
+                      className={`font-black text-white tracking-tight truncate ${
+                        tvMode && tvMacro ? "text-sm sm:text-base" : "text-xs sm:text-sm"
+                      }`}
+                    >
                       {stageCol.title}
                     </h3>
                     <span
@@ -478,6 +890,46 @@ export function ProductionKanbanBoard({
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextColCompact = !isColumnCompact;
+                        setColumnCompactOverrides((prev) => ({
+                          ...prev,
+                          [stageCol.key]: nextColCompact,
+                        }));
+                        setCardCompactOverrides((prev) => {
+                          const updated = { ...prev };
+                          colOrders.forEach((o) => {
+                            delete updated[o.$id];
+                          });
+                          return updated;
+                        });
+                      }}
+                      className={`px-2 py-0.5 rounded-lg border text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-all ${
+                        !isColumnCompact
+                          ? "bg-indigo-600 text-white border-indigo-400"
+                          : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700"
+                      }`}
+                      title={
+                        isColumnCompact
+                          ? "Expandir todos os cards desta lista (Detalhado)"
+                          : "Recolher cards desta lista (Resumido)"
+                      }
+                    >
+                      {isColumnCompact ? (
+                        <>
+                          <LayoutGrid className="w-3 h-3 shrink-0" />
+                          <span>Detalhado</span>
+                        </>
+                      ) : (
+                        <>
+                          <LayoutList className="w-3 h-3 shrink-0" />
+                          <span>Resumido</span>
+                        </>
+                      )}
+                    </button>
+
                     <div className="relative flex items-center">
                       <ArrowUpDown className="w-3 h-3 text-slate-400 pointer-events-none absolute left-1.5" />
                       <select
@@ -498,9 +950,13 @@ export function ProductionKanbanBoard({
 
                     <button
                       type="button"
-                      onClick={() =>
-                        setCollapsedColumns((prev) => ({ ...prev, [stageCol.key]: true }))
-                      }
+                      onClick={() => {
+                        if (isTvEmptyRail || (tvMode && tvExpandedOverrides[stageCol.key])) {
+                          setTvExpandedOverrides((prev) => ({ ...prev, [stageCol.key]: false }));
+                        } else {
+                          setCollapsedColumns((prev) => ({ ...prev, [stageCol.key]: true }));
+                        }
+                      }}
                       className="hidden md:inline-flex p-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
                       title="Minimizar coluna"
                     >
@@ -517,8 +973,8 @@ export function ProductionKanbanBoard({
                 </div>
               </div>
 
-              {/* Lista de Cards */}
-              <div className="p-2.5 space-y-2.5 overflow-y-auto md:max-h-[72vh] flex-1">
+              {/* Lista de Cards com Scroll Interno Isolado */}
+              <div className={`p-2.5 overflow-y-auto flex-1 min-h-0 ${tvCardsGridClass}`}>
                 {colOrders.length === 0 ? (
                   <div
                     className={`py-10 px-4 rounded-xl border-2 border-dashed text-center ${
@@ -534,30 +990,44 @@ export function ProductionKanbanBoard({
                     </p>
                   </div>
                 ) : (
-                  colOrders.map((ord) => (
-                    <ProductionKanbanCard
-                      key={ord.$id}
-                      order={ord}
-                      prevStage={prevStage}
-                      nextStage={nextStage}
-                      compactMode={compactMode}
-                      isDragging={draggedOrderId === ord.$id}
-                      isCelebrating={celebratingId === ord.$id}
-                      onDragStart={(e, orderId) => {
-                        setDraggedOrderId(orderId);
-                        e.dataTransfer.setData("text/plain", orderId);
-                        e.dataTransfer.effectAllowed = "move";
-                      }}
-                      onDragEnd={() => {
-                        setDraggedOrderId(null);
-                        setDragOverStage(null);
-                      }}
-                      onOpenModal={(o) => setActiveModalOrderId(o.$id)}
-                      onOpenPrintOp={(o) => setPrintingOrderId(o.$id)}
-                      onMoveStage={handleMove}
-                      onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
-                    />
-                  ))
+                  colOrders.map((ord) => {
+                    const effectiveCardCompact =
+                      cardCompactOverrides[ord.$id] !== undefined
+                        ? cardCompactOverrides[ord.$id]
+                        : isColumnCompact;
+                    return (
+                      <ProductionKanbanCard
+                        key={ord.$id}
+                        order={ord}
+                        prevStage={prevStage}
+                        nextStage={nextStage}
+                        compactMode={effectiveCardCompact}
+                        onToggleCompactCard={(id) =>
+                          setCardCompactOverrides((prev) => {
+                            const curr =
+                              prev[id] !== undefined ? prev[id] : isColumnCompact;
+                            return { ...prev, [id]: !curr };
+                          })
+                        }
+                        tvMacro={tvMode && tvMacro}
+                        isDragging={draggedOrderId === ord.$id}
+                        isCelebrating={celebratingId === ord.$id}
+                        onDragStart={(e, orderId) => {
+                          setDraggedOrderId(orderId);
+                          e.dataTransfer.setData("text/plain", orderId);
+                          e.dataTransfer.effectAllowed = "move";
+                        }}
+                        onDragEnd={() => {
+                          setDraggedOrderId(null);
+                          setDragOverStage(null);
+                        }}
+                        onOpenModal={(o) => setActiveModalOrderId(o.$id)}
+                        onOpenPrintOp={(o) => setPrintingOrderId(o.$id)}
+                        onMoveStage={handleMove}
+                        onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
+                      />
+                    );
+                  })
                 )}
               </div>
             </div>

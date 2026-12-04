@@ -6,8 +6,10 @@ import {
   Calendar,
   Camera,
   CheckSquare,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Flame,
   Home,
   MessageSquare,
@@ -36,6 +38,8 @@ export interface ProductionKanbanCardProps {
   prevStage: ProductionStageColumnDef | null;
   nextStage: ProductionStageColumnDef | null;
   compactMode?: boolean;
+  onToggleCompactCard?: (orderId: string) => void;
+  tvMacro?: boolean;
   isDragging?: boolean;
   isCelebrating?: boolean;
   onDragStart: (e: React.DragEvent<HTMLDivElement>, orderId: string) => void;
@@ -126,7 +130,9 @@ export function ProductionKanbanCard({
   order,
   prevStage,
   nextStage,
-  compactMode = false,
+  compactMode = true,
+  onToggleCompactCard,
+  tvMacro = false,
   isDragging = false,
   isCelebrating = false,
   onDragStart,
@@ -163,6 +169,112 @@ export function ProductionKanbanCard({
     month: "2-digit",
   });
 
+  if (compactMode) {
+    return (
+      <div
+        draggable
+        onDragStart={(e) => onDragStart(e, order.$id)}
+        onDragEnd={onDragEnd}
+        className={`group rounded-2xl bg-slate-900/95 border-2 transition-all duration-200 overflow-hidden cursor-grab active:cursor-grabbing ${
+          isDragging
+            ? "opacity-45 scale-95 rotate-1 border-indigo-400 shadow-2xl"
+            : isCelebrating
+            ? "ring-4 ring-emerald-400 border-emerald-400 scale-[1.01] shadow-xl shadow-emerald-500/25"
+            : !order.is_payment_confirmed
+            ? "border-orange-500/75 shadow-sm"
+            : isUrgent
+            ? "border-rose-500/80 shadow-sm"
+            : summary.isMultiUnit
+            ? "border-amber-400/75 hover:border-amber-300 shadow-sm"
+            : summary.hasAnyAlert
+            ? "border-amber-500/60 hover:border-amber-400"
+            : "border-slate-800 hover:border-cyan-500/60 hover:shadow-md"
+        }`}
+      >
+        {!order.is_payment_confirmed && (
+          <div className="px-2.5 py-0.5 bg-gradient-to-r from-orange-600 to-amber-500 text-slate-950 font-black text-[9px] uppercase tracking-wider flex items-center justify-between gap-1">
+            <span>📐 ORÇAMENTO — NÃO CORTAR ATÉ PAGTO</span>
+          </div>
+        )}
+
+        <div className="p-2.5 flex items-center gap-2.5">
+          {/* Foto compacta */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onZoomPhoto(
+                summary.primaryImageUrl,
+                `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
+              );
+            }}
+            className="relative w-14 h-14 rounded-xl bg-white border border-slate-700 hover:border-cyan-400 overflow-hidden flex items-center justify-center p-1 shrink-0 shadow-xs transition-all cursor-zoom-in"
+            title="Toque para ampliar a foto"
+          >
+            <img
+              src={summary.primaryImageUrl}
+              alt={firstItem?.cabinetName || "Gabinete"}
+              onError={(e) =>
+                handleCabinetImageError(
+                  e,
+                  firstItem?.cabinetName || order.items?.[0]?.cabinet_name,
+                  firstItem?.color?.label || order.items?.[0]?.color_name
+                )
+              }
+              className="w-full h-full object-contain"
+            />
+            {summary.totalUnits > 1 && (
+              <span className="absolute top-0.5 left-0.5 px-1 py-0.2 rounded bg-rose-600 text-white font-black text-[9px] shadow">
+                {summary.totalUnits}x
+              </span>
+            )}
+          </button>
+
+          {/* Conteúdo resumido idêntico ao padrão enxuto */}
+          <div
+            onClick={() => onOpenModal(order)}
+            className="min-w-0 flex-1 space-y-0.5 cursor-pointer"
+          >
+            <h4 className="font-black text-white text-sm leading-tight truncate group-hover:text-cyan-200 transition-colors">
+              {order.customer_name}
+            </h4>
+
+            <p className="font-extrabold text-xs text-cyan-300 leading-tight truncate">
+              {firstItem ? `${firstItem.quantity}x ${firstItem.cabinetName}` : "Gabinete CNC"}
+              {summary.itemsSummary.length > 1 ? ` +${summary.itemsSummary.length - 1}` : ""}
+            </p>
+
+            <div className="flex items-center gap-1.5 flex-wrap text-[10px] pt-0.5">
+              <span className="px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 font-extrabold leading-none">
+                {firstItem?.kitModeLabel || "Gabinete"}
+              </span>
+              {order.delivery_address?.city && (
+                <span className="text-slate-400 font-semibold truncate">
+                  📍 {order.delivery_address.city}/{order.delivery_address.state || "SP"}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {onToggleCompactCard && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleCompactCard(order.$id);
+              }}
+              className="shrink-0 w-7 h-7 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-all"
+              title="Ver card detalhado"
+              aria-label="Ver card detalhado"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       draggable
@@ -195,12 +307,14 @@ export function ProductionKanbanCard({
         <div className="h-1.5 w-full bg-gradient-to-r from-amber-500 via-rose-500 to-amber-400" />
       ) : null}
 
-      <div className="p-3 space-y-2.5">
+      <div className={tvMacro ? "p-3.5 space-y-2.5" : "p-3 space-y-2.5"}>
         {/* 1. TOPO: QUANTIDADE EM MEGA DESTAQUE + CÓDIGO + DATA + SLA */}
         <div className="flex items-center justify-between gap-1.5 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span
-              className={`px-2.5 py-1 rounded-xl font-black text-xs tracking-wide border inline-flex items-center gap-1 shadow-sm ${
+              className={`rounded-xl font-black tracking-wide border inline-flex items-center gap-1 shadow-sm ${
+                tvMacro ? "px-3 py-1 text-sm" : "px-2.5 py-1 text-xs"
+              } ${
                 summary.isMultiUnit
                   ? "bg-gradient-to-r from-rose-600 to-amber-500 text-white border-amber-300 animate-pulse"
                   : "bg-slate-800 text-white border-slate-700"
@@ -223,6 +337,20 @@ export function ProductionKanbanCard({
           <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
             <span className="font-bold text-slate-300">{shortOrderCode}</span>
             <span>• {orderDateShort}</span>
+            {onToggleCompactCard && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleCompactCard(order.$id);
+                }}
+                className="ml-0.5 p-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white cursor-pointer active:scale-95 transition-all"
+                title="Recolher para resumido"
+                aria-label="Recolher para resumido"
+              >
+                <ChevronUp className="w-3 h-3" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -237,7 +365,9 @@ export function ProductionKanbanCard({
                 `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
               );
             }}
-            className="relative w-[70px] h-[70px] sm:w-[76px] sm:h-[76px] rounded-xl bg-white border-2 border-slate-700 hover:border-cyan-400 overflow-hidden flex items-center justify-center p-1 shrink-0 shadow-md transition-all cursor-zoom-in group/img"
+            className={`relative rounded-xl bg-white border-2 border-slate-700 hover:border-cyan-400 overflow-hidden flex items-center justify-center p-1 shrink-0 shadow-md transition-all cursor-zoom-in group/img ${
+              tvMacro ? "w-[82px] h-[82px]" : "w-[70px] h-[70px] sm:w-[76px] sm:h-[76px]"
+            }`}
             title="Toque para ampliar a foto do gabinete"
           >
             <img
@@ -267,11 +397,19 @@ export function ProductionKanbanCard({
             onClick={() => onOpenModal(order)}
             className="min-w-0 flex-1 space-y-1 cursor-pointer"
           >
-            <h4 className="font-black text-white text-sm sm:text-[15px] leading-snug break-words group-hover:text-cyan-200 transition-colors">
+            <h4
+              className={`font-black text-white leading-snug break-words group-hover:text-cyan-200 transition-colors ${
+                tvMacro ? "text-base sm:text-[17px]" : "text-sm sm:text-[15px]"
+              }`}
+            >
               {order.customer_name}
             </h4>
 
-            <p className="font-extrabold text-xs text-cyan-300 leading-tight break-words">
+            <p
+              className={`font-extrabold text-cyan-300 leading-tight break-words ${
+                tvMacro ? "text-[13px]" : "text-xs"
+              }`}
+            >
               {firstItem ? `${firstItem.quantity}x ${firstItem.cabinetName}` : "Gabinete CNC"}
             </p>
 
@@ -292,7 +430,9 @@ export function ProductionKanbanCard({
         {firstItem && !compactMode && (
           <div
             onClick={() => onOpenModal(order)}
-            className="grid grid-cols-1 gap-1.5 p-2.5 rounded-xl bg-slate-950/90 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors text-[11px]"
+            className={`grid grid-cols-1 gap-1.5 p-2.5 rounded-xl bg-slate-950/90 border border-slate-800 cursor-pointer hover:border-slate-700 transition-colors ${
+              tvMacro ? "text-xs" : "text-[11px]"
+            }`}
           >
             {/* COR ESPECIFICADA */}
             <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-800/80">

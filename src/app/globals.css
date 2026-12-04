@@ -385,6 +385,7 @@ body {
 .admin-light [class*="bg-indigo-950"] strong {
   color: #0f172a !important;
 }
+.admin-light .text-indigo-200,
 .admin-light .text-indigo-300,
 .admin-light .text-indigo-400 {
   color: #4338ca !important;
@@ -393,6 +394,7 @@ body {
 .admin-light .bg-amber-500\/10,
 .admin-light .bg-amber-500\/15,
 .admin-light .bg-amber-500\/20,
+.admin-light .bg-amber-500\/25,
 .admin-light [class*="bg-amber-950"] {
   background-color: #fffbeb !important;
   color: #b45309 !important;
@@ -402,6 +404,7 @@ body {
 .admin-light [class*="bg-amber-950"] strong {
   color: #0f172a !important;
 }
+.admin-light .text-amber-100,
 .admin-light .text-amber-200,
 .admin-light .text-amber-300,
 .admin-light .text-amber-400 {
@@ -411,6 +414,7 @@ body {
 .admin-light .bg-rose-500\/10,
 .admin-light .bg-rose-500\/15,
 .admin-light .bg-rose-500\/20,
+.admin-light .bg-rose-500\/25,
 .admin-light [class*="bg-rose-950"] {
   background-color: #fff1f2 !important;
   color: #be123c !important;
@@ -420,6 +424,7 @@ body {
 .admin-light [class*="bg-rose-950"] strong {
   color: #0f172a !important;
 }
+.admin-light .text-rose-200,
 .admin-light .text-rose-300,
 .admin-light .text-rose-400 {
   color: #be123c !important;
@@ -428,6 +433,7 @@ body {
 .admin-light .bg-cyan-500\/10,
 .admin-light .bg-cyan-500\/15,
 .admin-light .bg-cyan-500\/20,
+.admin-light .bg-cyan-600\/25,
 .admin-light [class*="bg-cyan-950"] {
   background-color: #ecfeff !important;
   color: #0e7490 !important;
@@ -437,6 +443,7 @@ body {
 .admin-light [class*="bg-cyan-950"] strong {
   color: #0f172a !important;
 }
+.admin-light .text-cyan-200,
 .admin-light .text-cyan-300,
 .admin-light .text-cyan-400 {
   color: #0e7490 !important;
@@ -454,6 +461,7 @@ body {
 .admin-light [class*="bg-purple-950"] strong {
   color: #0f172a !important;
 }
+.admin-light .text-purple-200,
 .admin-light .text-purple-300,
 .admin-light .text-purple-400 {
   color: #7e22ce !important;

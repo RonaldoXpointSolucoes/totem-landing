@@ -7,9 +7,12 @@ import {
   Bell,
   Download,
   ExternalLink,
+  EyeOff,
   Factory,
   Lock,
   LogOut,
+  Maximize,
+  Minimize,
   Moon,
   RefreshCw,
   Smartphone,
@@ -30,6 +33,7 @@ import { ProductionKanbanBoard } from "@/components/production/ProductionKanbanB
 const OFFLINE_CACHE_KEY = "totem_production_orders_offline_cache_v1";
 const OPERATOR_STORAGE_KEY = "totem_production_operator_name";
 const THEME_STORAGE_KEY = "totem_production_theme";
+const CLEAN_TOP_STORAGE_KEY = "totem_production_clean_top_v1";
 
 export default function ProductionPwaPage() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
@@ -57,6 +61,9 @@ export default function ProductionPwaPage() {
   const [showPwaModal, setShowPwaModal] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [cleanTopMode, setCleanTopMode] = useState(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [canNativeFullscreen, setCanNativeFullscreen] = useState(false);
 
   const wakeLockRef = useRef<any>(null);
   const knownIdsRef = useRef<Set<string>>(new Set());
@@ -196,6 +203,8 @@ export default function ProductionPwaPage() {
       if (savedTheme === "light" || savedTheme === "dark") setTheme(savedTheme);
       const savedOp = localStorage.getItem(OPERATOR_STORAGE_KEY);
       if (savedOp) setOperatorName(savedOp);
+      const savedCleanTop = localStorage.getItem(CLEAN_TOP_STORAGE_KEY);
+      if (savedCleanTop === "1") setCleanTopMode(true);
       const cached = localStorage.getItem(OFFLINE_CACHE_KEY);
       if (cached) {
         const parsed = JSON.parse(cached);
@@ -213,6 +222,14 @@ export default function ProductionPwaPage() {
     const onOffline = () => setIsOnline(false);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
+
+    setCanNativeFullscreen(
+      typeof document !== "undefined" && Boolean(document.fullscreenEnabled)
+    );
+    const onFullscreenChange = () => {
+      setIsNativeFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
 
     const standaloneCheck =
       window.matchMedia?.("(display-mode: standalone)").matches ||
@@ -247,6 +264,7 @@ export default function ProductionPwaPage() {
     return () => {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
       window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -367,6 +385,28 @@ export default function ProductionPwaPage() {
     setTheme(next);
     try {
       localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {}
+  };
+
+  const toggleCleanTopMode = () => {
+    setCleanTopMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(CLEAN_TOP_STORAGE_KEY, next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  };
+
+  const toggleNativeFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        setIsNativeFullscreen(false);
+      } else if (document.documentElement?.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+        setIsNativeFullscreen(true);
+      }
     } catch {}
   };
 
@@ -491,135 +531,162 @@ export default function ProductionPwaPage() {
         theme === "light" ? "admin-light bg-slate-50 text-slate-900" : "bg-[#090d16] text-slate-100"
       } flex flex-col antialiased transition-colors duration-200`}
     >
-      {/* HEADER DO PWA MARCENARIA */}
-      <header className="admin-pwa-header sticky top-0 z-40 bg-gradient-to-r from-[#090d16] via-[#0d1e2b] to-[#090d16] border-b border-cyan-500/30 shadow-xl backdrop-blur-xl">
-        <div className="h-[2px] w-full bg-gradient-to-r from-cyan-400 via-emerald-400 to-indigo-500" />
-        <div className="max-w-[1720px] mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setShowPwaModal(true)}
-              className="w-9 h-9 rounded-xl bg-gradient-to-tr from-cyan-500 to-emerald-500 flex items-center justify-center shadow-md shrink-0 cursor-pointer active:scale-95"
-              title="Recursos do App da Marcenaria (Instalar, Tela Sempre Acesa, Som)"
-            >
-              <Wrench className="w-4 h-4 text-slate-950" />
-            </button>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="pwa-keep-white font-black text-white text-sm sm:text-base truncate">
-                  {boardTitle}
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 font-black text-[10px] uppercase">
-                  Marcenaria PWA
-                </span>
-                <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono font-bold text-emerald-300">
-                  v{siteConfig.version}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 text-[10px] sm:text-[11px] text-slate-300">
-                {isOnline ? (
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    <span>{lastSyncTimeStr ? `Ao Vivo • Sync ${lastSyncTimeStr}` : "Conectado"}</span>
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-amber-300 font-bold">
-                    <WifiOff className="w-3 h-3" />
-                    <span>Offline (Cache Local)</span>
-                  </span>
-                )}
-                {wakeLockActive && (
-                  <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 font-black text-[9px]">
-                    💡 Tela Acesa
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setShowPwaModal(true)}
-              className="px-2.5 py-2 rounded-xl bg-cyan-600/25 hover:bg-cyan-600/40 text-cyan-200 border border-cyan-400/40 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-            >
-              {installPrompt ? <Download className="w-3.5 h-3.5 text-emerald-300" /> : <Smartphone className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{installPrompt ? "Instalar App" : "PWA"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleWakeLock}
-              className={`p-2 rounded-xl border text-xs font-bold cursor-pointer ${
-                wakeLockActive
-                  ? "bg-amber-500 text-slate-950 border-amber-300"
-                  : "bg-slate-800/90 text-slate-300 border-slate-700"
-              }`}
-              title="Manter tela do tablet/celular sempre acesa na bancada"
-            >
-              <Zap className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSoundEnabled((p) => !p)}
-              className={`p-2 rounded-xl border text-xs cursor-pointer ${
-                soundEnabled
-                  ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
-                  : "bg-slate-800/90 text-slate-400 border-slate-700"
-              }`}
-              title={soundEnabled ? "Alerta sonoro ativo" : "Alerta sonoro mudo"}
-            >
-              {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="p-2 rounded-xl bg-slate-800/90 border border-slate-700 text-slate-200 cursor-pointer"
-              title="Alternar tema Claro/Escuro"
-            >
-              {theme === "light" ? <Moon className="w-3.5 h-3.5 text-indigo-300" /> : <Sun className="w-3.5 h-3.5 text-amber-400" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => loadProductionOrders()}
-              className="p-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
-              title="Atualizar fila de produção agora"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingOrders ? "animate-spin text-cyan-400" : ""}`} />
-            </button>
-
-            {canOpenAdmin && (
-              <a
-                href="/admin?tab=orders"
-                className="px-2.5 py-2 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/40 text-indigo-200 text-xs font-extrabold inline-flex items-center gap-1"
-                title="Voltar para o Painel do Escritório (/admin)"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">Escritório</span>
-              </a>
-            )}
-
-            {role === "production" && (
+      {/* HEADER DO PWA MARCENARIA (OCULTADO NO MODO SEM TOPO) */}
+      {!cleanTopMode && (
+        <header className="admin-pwa-header sticky top-0 z-40 bg-gradient-to-r from-[#090d16] via-[#0d1e2b] to-[#090d16] border-b border-cyan-500/30 shadow-xl backdrop-blur-xl">
+          <div className="h-[2px] w-full bg-gradient-to-r from-cyan-400 via-emerald-400 to-indigo-500" />
+          <div className="max-w-[1840px] mx-auto px-3 sm:px-5 py-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
-                onClick={handleLogout}
-                className="p-2 sm:px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                title="Sair da Marcenaria"
+                onClick={() => setShowPwaModal(true)}
+                className="w-8 h-8 rounded-xl bg-gradient-to-tr from-cyan-500 to-emerald-500 flex items-center justify-center shadow-md shrink-0 cursor-pointer active:scale-95"
+                title="Recursos do App da Marcenaria (Instalar, Tela Sempre Acesa, Som)"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Sair</span>
+                <Wrench className="w-4 h-4 text-slate-950" />
               </button>
-            )}
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="pwa-keep-white font-black text-white text-sm sm:text-base truncate">
+                    {boardTitle}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 font-black text-[10px] uppercase">
+                    Marcenaria PWA
+                  </span>
+                  <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono font-bold text-emerald-300">
+                    v{siteConfig.version}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-[10px] sm:text-[11px] text-slate-300">
+                  {isOnline ? (
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      <span>{lastSyncTimeStr ? `Ao Vivo • Sync ${lastSyncTimeStr}` : "Conectado"}</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-amber-300 font-bold">
+                      <WifiOff className="w-3 h-3" />
+                      <span>Offline (Cache Local)</span>
+                    </span>
+                  )}
+                  {wakeLockActive && (
+                    <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 font-black text-[9px]">
+                      💡 Tela Acesa
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={toggleCleanTopMode}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-cyan-300 border border-cyan-500/40 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                title="Ocultar cabeçalho e barra de filtros para focar no Kanban"
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Sem Topo</span>
+              </button>
+
+              {canNativeFullscreen && (
+                <button
+                  type="button"
+                  onClick={toggleNativeFullscreen}
+                  className={`p-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                    isNativeFullscreen
+                      ? "bg-amber-500 text-slate-950 border-amber-300"
+                      : "bg-slate-800/90 text-slate-200 border-slate-700 hover:text-white"
+                  }`}
+                  title={isNativeFullscreen ? "Sair da Tela Cheia" : "Tela Cheia (F11)"}
+                >
+                  {isNativeFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowPwaModal(true)}
+                className="px-2.5 py-1.5 rounded-xl bg-cyan-600/25 hover:bg-cyan-600/40 text-cyan-200 border border-cyan-400/40 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              >
+                {installPrompt ? <Download className="w-3.5 h-3.5 text-emerald-300" /> : <Smartphone className="w-3.5 h-3.5" />}
+                <span className="hidden sm:inline">{installPrompt ? "Instalar App" : "PWA"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleWakeLock}
+                className={`p-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                  wakeLockActive
+                    ? "bg-amber-500 text-slate-950 border-amber-300"
+                    : "bg-slate-800/90 text-slate-300 border-slate-700"
+                }`}
+                title="Manter tela do tablet/celular sempre acesa na bancada"
+              >
+                <Zap className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSoundEnabled((p) => !p)}
+                className={`p-2 rounded-xl border text-xs cursor-pointer ${
+                  soundEnabled
+                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                    : "bg-slate-800/90 text-slate-400 border-slate-700"
+                }`}
+                title={soundEnabled ? "Alerta sonoro ativo" : "Alerta sonoro mudo"}
+              >
+                {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="p-2 rounded-xl bg-slate-800/90 border border-slate-700 text-slate-200 cursor-pointer"
+                title="Alternar tema Claro/Escuro"
+              >
+                {theme === "light" ? <Moon className="w-3.5 h-3.5 text-indigo-300" /> : <Sun className="w-3.5 h-3.5 text-amber-400" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => loadProductionOrders()}
+                className="p-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
+                title="Atualizar fila de produção agora"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingOrders ? "animate-spin text-cyan-400" : ""}`} />
+              </button>
+
+              {canOpenAdmin && (
+                <a
+                  href="/admin?tab=orders"
+                  className="px-2.5 py-1.5 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/40 text-indigo-200 text-xs font-extrabold inline-flex items-center gap-1"
+                  title="Voltar para o Painel do Escritório (/admin)"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span className="hidden lg:inline">Escritório</span>
+                </a>
+              )}
+
+              {role === "production" && (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="p-2 sm:px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  title="Sair da Marcenaria"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Sair</span>
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* FEEDBACK */}
       {feedbackMsg && (
-        <div className="max-w-[1720px] w-full mx-auto px-3 sm:px-6 pt-3">
+        <div className="max-w-[1840px] w-full mx-auto px-3 sm:px-5 pt-2">
           <div
             className={`p-3 rounded-2xl border text-xs font-bold flex items-center justify-between gap-2 shadow-lg ${
               feedbackMsg.type === "error"
@@ -636,7 +703,11 @@ export default function ProductionPwaPage() {
       )}
 
       {/* CORPO KANBAN */}
-      <main className="flex-1 max-w-[1720px] w-full mx-auto p-3 sm:p-5">
+      <main
+        className={`flex-1 max-w-[1840px] w-full mx-auto flex flex-col min-h-0 ${
+          cleanTopMode ? "p-1.5 sm:p-2.5" : "p-2.5 sm:p-4"
+        }`}
+      >
         {isLoadingOrders && orders.length === 0 ? (
           <div className="py-24 flex flex-col items-center justify-center text-slate-400 gap-3">
             <RefreshCw className="w-8 h-8 animate-spin text-cyan-400" />
@@ -646,6 +717,17 @@ export default function ProductionPwaPage() {
           <ProductionKanbanBoard
             orders={orders}
             operatorDefaultName={operatorName}
+            boardTitle={boardTitle}
+            lastSyncTimeStr={lastSyncTimeStr}
+            isOnline={isOnline}
+            isRefreshing={isLoadingOrders}
+            onRefresh={() => loadProductionOrders()}
+            cleanTopMode={cleanTopMode}
+            onToggleCleanTopMode={toggleCleanTopMode}
+            isNativeFullscreen={isNativeFullscreen}
+            onToggleNativeFullscreen={toggleNativeFullscreen}
+            canNativeFullscreen={canNativeFullscreen}
+            theme={theme}
             includeDelivered={includeDelivered}
             deliveredCount={deliveredCount}
             onToggleIncludeDelivered={(next) => {
