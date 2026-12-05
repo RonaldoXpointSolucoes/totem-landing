@@ -2,14 +2,15 @@
 
 import React from "react";
 import {
-  AlertTriangle,
   Calendar,
+  AlertTriangle,
   Camera,
   CheckSquare,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Clock,
   Flame,
   Home,
   MessageSquare,
@@ -32,6 +33,12 @@ import {
   extractProductionCardSummary,
   handleCabinetImageError,
 } from "@/lib/production/cabinetVisuals";
+import {
+  analyzeOrderTraceability,
+  formatDurationCompact,
+  formatOrderDayMonth,
+  resolveOrderEntryDateIso,
+} from "@/lib/production/productionAnalytics";
 
 export interface ProductionKanbanCardProps {
   order: SanitizedProductionOrder;
@@ -73,7 +80,7 @@ function getDueBadge(order: SanitizedProductionOrder) {
     exec?.trelloCard?.dueDate ||
     exec?.deadlineDate ||
     exec?.targetDispatchDate ||
-    addBusinessDays(order.$createdAt, 5).toISOString().slice(0, 10);
+    addBusinessDays(resolveOrderEntryDateIso(order), 5).toISOString().slice(0, 10);
   if (!dueStr) return null;
 
   const today = new Date();
@@ -164,10 +171,9 @@ export function ProductionKanbanCard({
   const shortOrderCode = order.order_number
     ? `#${order.order_number.slice(-8)}`
     : `#${order.$id.slice(0, 8)}`;
-  const orderDateShort = new Date(order.$createdAt).toLocaleDateString("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-  });
+  const orderDateShort = formatOrderDayMonth(order);
+  const trace = analyzeOrderTraceability(order);
+  const queueTimeCompact = formatDurationCompact(trace.currentStageElapsedMs);
 
   if (compactMode) {
     return (
@@ -175,7 +181,7 @@ export function ProductionKanbanCard({
         draggable
         onDragStart={(e) => onDragStart(e, order.$id)}
         onDragEnd={onDragEnd}
-        className={`group rounded-2xl bg-slate-900/95 border-2 transition-all duration-200 overflow-hidden cursor-grab active:cursor-grabbing ${
+        className={`group rounded-2xl bg-slate-900/95 border-2 transition-all duration-200 overflow-visible cursor-grab active:cursor-grabbing ${
           isDragging
             ? "opacity-45 scale-95 rotate-1 border-indigo-400 shadow-2xl"
             : isCelebrating
@@ -192,57 +198,67 @@ export function ProductionKanbanCard({
         }`}
       >
         {!order.is_payment_confirmed && (
-          <div className="px-2.5 py-0.5 bg-gradient-to-r from-orange-600 to-amber-500 text-slate-950 font-black text-[9px] uppercase tracking-wider flex items-center justify-between gap-1">
+          <div className="px-2.5 py-0.5 rounded-t-[14px] bg-gradient-to-r from-orange-600 to-amber-500 text-slate-950 font-black text-[9px] uppercase tracking-wider flex items-center justify-between gap-1">
             <span>📐 ORÇAMENTO — NÃO CORTAR ATÉ PAGTO</span>
           </div>
         )}
 
-        <div className="p-2.5 flex items-center gap-2.5">
-          {/* Foto compacta */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onZoomPhoto(
-                summary.primaryImageUrl,
-                `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
-              );
-            }}
-            className="relative w-16 h-16 rounded-xl bg-white border border-slate-700 hover:border-cyan-400 overflow-hidden flex items-center justify-center p-1 shrink-0 shadow-xs transition-all cursor-zoom-in"
-            title="Toque para ampliar a foto"
-          >
-            <img
-              src={summary.primaryImageUrl}
-              alt={firstItem?.cabinetName || "Gabinete"}
-              onError={(e) =>
-                handleCabinetImageError(
-                  e,
-                  firstItem?.cabinetName || order.items?.[0]?.cabinet_name,
-                  firstItem?.color?.label || order.items?.[0]?.color_name
-                )
-              }
-              className="w-full h-full object-contain"
-            />
+        <div className="pt-3 pl-3 pr-2.5 pb-2.5 flex items-center gap-2.5">
+          {/* Foto compacta com badge verde deslocada para cima e esquerda sem cobrir a foto */}
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onZoomPhoto(
+                  summary.primaryImageUrl,
+                  `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
+                );
+              }}
+              className="w-16 h-16 rounded-xl bg-white border border-slate-700 hover:border-cyan-400 overflow-hidden flex items-center justify-center p-1 shadow-xs transition-all cursor-zoom-in"
+              title="Toque para ampliar a foto"
+            >
+              <img
+                src={summary.primaryImageUrl}
+                alt={firstItem?.cabinetName || "Gabinete"}
+                onError={(e) =>
+                  handleCabinetImageError(
+                    e,
+                    firstItem?.cabinetName || order.items?.[0]?.cabinet_name,
+                    firstItem?.color?.label || order.items?.[0]?.color_name
+                  )
+                }
+                className="w-full h-full object-contain"
+              />
+            </button>
             <span
-              className={`absolute top-0.5 left-0.5 rounded-lg text-white font-black leading-none shadow-md border ${
+              className={`pointer-events-none absolute -top-2 -left-2 z-10 rounded-lg text-white font-black leading-none shadow-md border ${
                 summary.totalUnits > 1
                   ? "px-2 py-1 text-[13px] bg-emerald-500 border-emerald-200 ring-2 ring-emerald-300/75"
-                  : "px-1.5 py-0.5 text-[11px] bg-emerald-600 border-emerald-300/60"
+                  : "px-1.5 py-0.5 text-[11px] bg-emerald-600 border-emerald-300/70"
               }`}
               title={`Quantidade: ${summary.totalUnits} unidade(s)`}
             >
               {summary.totalUnits}x
             </span>
-          </button>
+          </div>
 
-          {/* Conteúdo resumido com modelo limpo e periféricos discretos */}
+          {/* Conteúdo resumido com data DD/MM, tempo na fila e periféricos discretos */}
           <div
             onClick={() => onOpenModal(order)}
             className="min-w-0 flex-1 space-y-0.5 cursor-pointer"
           >
-            <h4 className="font-black text-white text-sm leading-tight truncate group-hover:text-cyan-200 transition-colors">
-              {order.customer_name}
-            </h4>
+            <div className="flex items-center justify-between gap-1.5">
+              <h4 className="font-black text-white text-sm leading-tight truncate group-hover:text-cyan-200 transition-colors min-w-0">
+                {order.customer_name}
+              </h4>
+              <span
+                className="text-[10px] font-mono font-bold text-slate-400 shrink-0"
+                title={`Pedido de ${orderDateShort} • Na fila atual há ${queueTimeCompact}`}
+              >
+                {orderDateShort}
+              </span>
+            </div>
 
             <p className="font-extrabold text-xs text-cyan-300 leading-tight truncate">
               {firstItem ? firstItem.cabinetName : "Gabinete CNC"}
@@ -253,6 +269,21 @@ export function ProductionKanbanCard({
               <span className="px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 font-extrabold leading-none">
                 {firstItem?.kitModeLabel || "Gabinete"}
               </span>
+              {!trace.isCompleted && (
+                <span
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md font-mono font-bold leading-none border ${
+                    trace.isOverdue
+                      ? "bg-rose-500/20 text-rose-200 border-rose-500/40"
+                      : "bg-slate-800/80 text-slate-300 border-slate-700/80"
+                  }`}
+                  title={`Tempo nesta lista: ${queueTimeCompact} • Total produção: ${formatDurationCompact(
+                    trace.totalQueueElapsedMs
+                  )}`}
+                >
+                  <Clock className="w-2.5 h-2.5 shrink-0" />
+                  <span>{queueTimeCompact}</span>
+                </span>
+              )}
               {order.delivery_address?.city && (
                 <span className="text-slate-400 font-semibold truncate">
                   📍 {order.delivery_address.city}/{order.delivery_address.state || "SP"}
@@ -604,6 +635,25 @@ export function ProductionKanbanCard({
               </span>
             )}
           </div>
+        </div>
+
+        {/* Rastreabilidade rápida no card detalhado: Tempo na fila + WIP na entrada */}
+        <div
+          onClick={() => onOpenModal(order)}
+          className="px-2.5 py-1.5 rounded-xl bg-slate-950/75 border border-slate-800/90 flex items-center justify-between gap-2 text-[10px] cursor-pointer hover:border-cyan-500/40"
+        >
+          <span className="inline-flex items-center gap-1 font-bold text-slate-300">
+            <Clock className="w-3 h-3 text-cyan-400" />
+            <span>
+              Fila: <strong className="text-white">{queueTimeCompact}</strong> • Total:{" "}
+              <strong className="text-cyan-300">{formatDurationCompact(trace.totalQueueElapsedMs)}</strong>
+            </span>
+          </span>
+          {trace.entryWipSnapshot && (
+            <span className="font-mono text-slate-400 truncate">
+              Entr: {trace.entryWipSnapshot.preProductionOrders} pré / {trace.entryWipSnapshot.inProductionOrders} CNC
+            </span>
+          )}
         </div>
 
         {/* Progresso Checklist de Bancada */}

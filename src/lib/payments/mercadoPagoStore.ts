@@ -98,7 +98,7 @@ export async function appendOrderPaymentAuditEntry(
       paymentHistory: nextHistory,
     });
 
-    if (updatedJson.length < 9500) {
+    if (updatedJson.length < 64000) {
       await getServerDatabases().updateDocument(
         APPWRITE_CONFIG.databaseId,
         APPWRITE_CONFIG.collections.orders,
@@ -341,6 +341,17 @@ export async function reconcileMercadoPagoPayment(
   await appendOrderPaymentAuditEntry(order, auditEntry);
 
   if (transitionedToPaid) {
+    try {
+      const { stampOrderStageTelemetryInAppwrite } = await import(
+        "@/lib/production/productionTelemetryServer"
+      );
+      await stampOrderStageTelemetryInAppwrite({
+        orderIdOrNumber: order.$id,
+        targetStatus: "paid",
+        actor: triggerSource,
+      });
+    } catch {}
+
     adsLeadsCartsStore
       .syncOrderPaymentApproved({
         orderNumber: order.order_number || order.$id,

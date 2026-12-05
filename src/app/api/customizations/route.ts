@@ -109,6 +109,17 @@ export async function POST(req: Request) {
       subtotal_cents: basePriceCents,
     });
 
+    try {
+      const { stampOrderStageTelemetryInAppwrite } = await import(
+        "@/lib/production/productionTelemetryServer"
+      );
+      await stampOrderStageTelemetryInAppwrite({
+        orderIdOrNumber: orderDoc.$id,
+        targetStatus: "awaiting_custom_analysis",
+        actor: "Solicitação Sob Medida",
+      });
+    } catch {}
+
     // Notifica Ronaldo e Daniela no WhatsApp sobre a nova solicitação sob medida
     await notifyCustomRequestOnWhatsApp({
       orderNumber,

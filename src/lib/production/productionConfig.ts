@@ -5,12 +5,18 @@ import {
   APP_SETTINGS_COLLECTION_ID,
   ensureAppSettingsCollection,
 } from "@/modules/shipping/correiosSettingsPersistence";
+import {
+  PRODUCTION_STAGE_COLUMNS,
+  ProductionStageColumnDef,
+  normalizeProductionColumns,
+} from "./productionStages";
 
 export const PRODUCTION_SETTINGS_DOC_ID = "production_workshop_config";
 
 export interface ProductionWorkshopConfig {
   pin: string;
   boardTitle: string;
+  columns: ProductionStageColumnDef[];
   updatedAt: string;
   updatedBy?: string;
 }
@@ -27,6 +33,7 @@ function getDefaultWorkshopConfig(): ProductionWorkshopConfig {
   return {
     pin: getFallbackPin(),
     boardTitle: "Linha de Produção — Marcenaria CNC",
+    columns: PRODUCTION_STAGE_COLUMNS.map((c) => ({ ...c })),
     updatedAt: new Date(0).toISOString(),
     updatedBy: "Sistema Padrão",
   };
@@ -99,6 +106,7 @@ export async function loadProductionWorkshopConfig(options?: {
           typeof parsed.boardTitle === "string" && parsed.boardTitle.trim()
             ? parsed.boardTitle.trim()
             : "Linha de Produção — Marcenaria CNC",
+        columns: normalizeProductionColumns(parsed.columns),
         updatedAt: String(parsed.updatedAt || new Date().toISOString()),
         updatedBy: parsed.updatedBy ? String(parsed.updatedBy) : "Admin",
       };
@@ -137,6 +145,9 @@ export async function saveProductionWorkshopConfig(
       typeof next.boardTitle === "string" && next.boardTitle.trim()
         ? next.boardTitle.trim().slice(0, 80)
         : current.boardTitle,
+    columns: next.columns
+      ? normalizeProductionColumns(next.columns)
+      : normalizeProductionColumns(current.columns),
     updatedAt: new Date().toISOString(),
     updatedBy: actor,
   };
@@ -178,6 +189,22 @@ export async function saveProductionWorkshopConfig(
   }
 
   return merged;
+}
+
+export async function saveProductionColumns(
+  columns: ReadonlyArray<Partial<ProductionStageColumnDef>>,
+  actor = "Marcenaria / Gestão",
+  boardTitle?: string
+): Promise<ProductionWorkshopConfig> {
+  return saveProductionWorkshopConfig(
+    {
+      columns: normalizeProductionColumns(columns),
+      ...(typeof boardTitle === "string" && boardTitle.trim()
+        ? { boardTitle: boardTitle.trim() }
+        : {}),
+    },
+    actor
+  );
 }
 
 export async function verifyWorkshopPin(candidatePin: string): Promise<boolean> {

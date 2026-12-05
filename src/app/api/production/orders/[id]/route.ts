@@ -15,6 +15,11 @@ import {
   validateProductionTransition,
   buildStatusUpdateForProductionStage,
 } from "@/lib/production/productionStages";
+import { loadProductionWorkshopConfig } from "@/lib/production/productionConfig";
+import {
+  applyStageTransitionTelemetry,
+  computeCurrentWorkshopWipSnapshot,
+} from "@/lib/production/productionTelemetryServer";
 import {
   isOrderEligibleForProduction,
   mergeProductionExecutionPatch,
@@ -80,23 +85,34 @@ export async function PATCH(
       );
     }
 
+    const workshopConfig = await loadProductionWorkshopConfig().catch(() => null);
+    const activeColumns = workshopConfig?.columns;
+
     let nextStatus = String(baseOrder.status || "paid");
     let nextStage: ProductionStageKey | undefined;
 
     if (body?.productionStage !== undefined) {
-      if (!isValidProductionStage(body.productionStage)) {
+      if (!isValidProductionStage(body.productionStage, activeColumns)) {
         return NextResponse.json(
           { ok: false, error: "Coluna de produção inválida." },
           { status: 400 }
         );
       }
 
-      const check = validateProductionTransition(baseOrder, body.productionStage);
+      const check = validateProductionTransition(
+        baseOrder,
+        body.productionStage,
+        activeColumns
+      );
       if (!check.ok) {
         return NextResponse.json({ ok: false, error: check.error }, { status: check.statusCode });
       }
 
-      const statusResult = buildStatusUpdateForProductionStage(baseOrder, body.productionStage);
+      const statusResult = buildStatusUpdateForProductionStage(
+        baseOrder,
+        body.productionStage,
+        activeColumns
+      );
       nextStatus = statusResult.nextStatus;
       nextStage = statusResult.nextProductionStage;
     }
@@ -106,7 +122,25 @@ export async function PATCH(
       baseOrder.delivery_address || baseOrder.delivery_address_json
     );
 
-    const mergedAddr = mergeProductionExecutionPatch(existingAddr, {
+    let telemetryAddr = existingAddr;
+    if (nextStage) {
+      const wipSnapshot = await computeCurrentWorkshopWipSnapshot({
+        columns: activeColumns,
+        excludeOrderIdOrNumber: baseOrder.$id,
+        source: "stage_transition",
+      }).catch(() => null);
+      if (wipSnapshot) {
+        telemetryAddr = applyStageTransitionTelemetry(existingAddr, {
+          targetStage: nextStage,
+          columns: activeColumns,
+          wipSnapshot,
+          actor: operatorName,
+          orderCreatedAtIso: baseOrder.$createdAt,
+        });
+      }
+    }
+
+    const mergedAddr = mergeProductionExecutionPatch(telemetryAddr, {
       productionStage: nextStage,
       trelloCard:
         body?.trelloCard && typeof body.trelloCard === "object" ? body.trelloCard : undefined,
@@ -158,7 +192,7 @@ export async function PATCH(
       });
     } catch {}
 
-    const sanitized = sanitizeOrderForProduction(updatedMergedOrder);
+    const sanitized = sanitizeOrderForProduction(updatedMergedOrder, activeColumns);
 
     return NextResponse.json({
       ok: true,

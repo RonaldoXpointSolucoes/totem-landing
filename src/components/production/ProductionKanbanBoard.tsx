@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowUpDown,
+  BarChart3,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -16,23 +17,29 @@ import {
   Monitor,
   MonitorOff,
   Palette,
+  Pencil,
   RefreshCw,
   Search,
+  Settings2,
   Tv,
   Wrench,
   X,
 } from "lucide-react";
 import {
   PRODUCTION_STAGE_COLUMNS,
+  ProductionStageColumnDef,
   ProductionStageKey,
 } from "@/lib/production/productionStages";
 import { SanitizedProductionOrder } from "@/lib/production/sanitizeOrderForProduction";
+import { resolveOrderEntryDateIso } from "@/lib/production/productionAnalytics";
 import {
   extractProductionCardSummary,
   handleCabinetImageError,
 } from "@/lib/production/cabinetVisuals";
 import { ProductionKanbanCard } from "./ProductionKanbanCard";
 import { ProductionOrderModal } from "./ProductionOrderModal";
+import { ProductionListManagerModal } from "./ProductionListManagerModal";
+import { ProductionAnalyticsModal } from "./ProductionAnalyticsModal";
 import {
   ProductionOrderPrintModal,
   PrintableOrderData,
@@ -40,6 +47,7 @@ import {
 
 export interface ProductionKanbanBoardProps {
   orders: SanitizedProductionOrder[];
+  columns?: ProductionStageColumnDef[];
   operatorDefaultName: string;
   boardTitle?: string;
   lastSyncTimeStr?: string;
@@ -63,6 +71,11 @@ export interface ProductionKanbanBoardProps {
       executionOrderPatch?: Record<string, any>;
     }
   ) => Promise<void>;
+  onColumnsChange?: (
+    nextColumns: ProductionStageColumnDef[],
+    nextBoardTitle?: string
+  ) => Promise<void>;
+  onDeleteColumn?: (key: string, moveToStageKey?: string) => Promise<void>;
 }
 
 const TV_HIDE_EMPTY_KEY = "totem_production_tv_hide_empty_v1";
@@ -96,6 +109,7 @@ function toPrintableData(order: SanitizedProductionOrder): PrintableOrderData {
 
 export function ProductionKanbanBoard({
   orders,
+  columns,
   operatorDefaultName,
   boardTitle = "Linha de Produção — Marcenaria CNC",
   lastSyncTimeStr = "",
@@ -113,7 +127,17 @@ export function ProductionKanbanBoard({
   onToggleIncludeDelivered,
   onMoveStage,
   onSaveMetadata,
+  onColumnsChange,
+  onDeleteColumn,
 }: ProductionKanbanBoardProps) {
+  const activeColumns = useMemo<ProductionStageColumnDef[]>(
+    () =>
+      columns && columns.length > 0
+        ? columns.map((c) => ({ ...c }))
+        : PRODUCTION_STAGE_COLUMNS.map((c) => ({ ...c })),
+    [columns]
+  );
+
   const [searchQuery, setSearchQuery] = useState("");
   const [onlyMultiUnit, setOnlyMultiUnit] = useState(false);
   const [onlyAlerts, setOnlyAlerts] = useState(false);
@@ -134,11 +158,15 @@ export function ProductionKanbanBoard({
 
   const [draggedOrderId, setDraggedOrderId] = useState<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<ProductionStageKey | null>(null);
+  const [draggingColumnKey, setDraggingColumnKey] = useState<string | null>(null);
   const [celebratingId, setCelebratingId] = useState<string | null>(null);
 
   const [activeModalOrderId, setActiveModalOrderId] = useState<string | null>(null);
   const [printingOrderId, setPrintingOrderId] = useState<string | null>(null);
   const [zoomPhoto, setZoomPhoto] = useState<{ url: string; title: string } | null>(null);
+  const [showAnalyticsModal, setShowAnalyticsModal] = useState(false);
+  const [showListManager, setShowListManager] = useState(false);
+  const [listManagerFocusKey, setListManagerFocusKey] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -289,8 +317,46 @@ export function ProductionKanbanBoard({
     [orders, printingOrderId]
   );
 
+  const effectiveMobileStage = useMemo(() => {
+    if (activeColumns.some((c) => c.key === mobileActiveStage)) return mobileActiveStage;
+    return activeColumns[0]?.key || "pre_production";
+  }, [activeColumns, mobileActiveStage]);
+
+  const stageCountsMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    activeColumns.forEach((col) => {
+      map[col.key] = 0;
+    });
+    orders.forEach((o) => {
+      map[o.production_stage] = (map[o.production_stage] || 0) + 1;
+    });
+    return map;
+  }, [orders, activeColumns]);
+
+  const handleQuickMoveColumn = async (colKey: string, delta: -1 | 1) => {
+    if (!onColumnsChange) return;
+    const idx = activeColumns.findIndex((c) => c.key === colKey);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= activeColumns.length) return;
+    const cloned = [...activeColumns];
+    const [moved] = cloned.splice(idx, 1);
+    cloned.splice(nextIdx, 0, moved);
+    await onColumnsChange(cloned, boardTitle);
+  };
+
+  const handleReorderColumnToTarget = async (sourceKey: string, targetKey: string) => {
+    if (!onColumnsChange || !sourceKey || sourceKey === targetKey) return;
+    const fromIdx = activeColumns.findIndex((c) => c.key === sourceKey);
+    const toIdx = activeColumns.findIndex((c) => c.key === targetKey);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const cloned = [...activeColumns];
+    const [moved] = cloned.splice(fromIdx, 1);
+    cloned.splice(toIdx, 0, moved);
+    await onColumnsChange(cloned, boardTitle);
+  };
+
   const columnsWithData = useMemo(() => {
-    return PRODUCTION_STAGE_COLUMNS.map((stageCol) => {
+    return activeColumns.map((stageCol) => {
       const sortMode =
         columnSortBy[stageCol.key] ||
         (stageCol.key === "pre_production" ? "fifo" : "newest");
@@ -298,15 +364,17 @@ export function ProductionKanbanBoard({
       const colOrders = filteredOrders
         .filter((o) => o.production_stage === stageCol.key)
         .sort((a, b) => {
+          const aTime = new Date(resolveOrderEntryDateIso(a)).getTime();
+          const bTime = new Date(resolveOrderEntryDateIso(b)).getTime();
           if (sortMode === "fifo") {
-            return new Date(a.$createdAt).getTime() - new Date(b.$createdAt).getTime();
+            return aTime - bTime;
           }
           if (sortMode === "urgent_first") {
             const aUrg = extractProductionCardSummary(a).hasAnyAlert ? 1 : 0;
             const bUrg = extractProductionCardSummary(b).hasAnyAlert ? 1 : 0;
             if (bUrg !== aUrg) return bUrg - aUrg;
           }
-          return new Date(b.$createdAt).getTime() - new Date(a.$createdAt).getTime();
+          return bTime - aTime;
         });
 
       const totalColUnits = colOrders.reduce(
@@ -315,7 +383,7 @@ export function ProductionKanbanBoard({
       );
       return { stageCol, sortMode, colOrders, totalColUnits };
     });
-  }, [filteredOrders, columnSortBy]);
+  }, [activeColumns, filteredOrders, columnSortBy]);
 
   const expandedColumnsCount = useMemo(() => {
     return columnsWithData.filter(({ stageCol, colOrders }) => {
@@ -374,7 +442,7 @@ export function ProductionKanbanBoard({
   const renderMobileStageTabs = () => (
     <div className="flex md:hidden items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-slate-800/70">
       {columnsWithData.map(({ stageCol, colOrders }) => {
-        const active = mobileActiveStage === stageCol.key;
+        const active = effectiveMobileStage === stageCol.key;
         return (
           <button
             key={stageCol.key}
@@ -458,6 +526,31 @@ export function ProductionKanbanBoard({
             {/* Direita TV: Controles Panorâmicos sempre fixos no topo em 1 linha */}
             <div className="flex items-center gap-1 shrink-0 flex-wrap">
               {renderDisplayModeToggle("sm")}
+
+              <button
+                type="button"
+                onClick={() => setShowAnalyticsModal(true)}
+                className="min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border bg-slate-900 text-cyan-300 border-cyan-500/40 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition-all"
+                title="Abrir Gestão de Gargalos e Analytics da Fila"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Analytics</span>
+              </button>
+
+              {onColumnsChange && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setListManagerFocusKey(null);
+                    setShowListManager(true);
+                  }}
+                  className="min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border bg-slate-900 text-indigo-300 border-indigo-500/40 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition-all"
+                  title="Editar, reordenar e criar listas da produção"
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Listas</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -565,6 +658,31 @@ export function ProductionKanbanBoard({
 
             <div className="flex items-center gap-1.5 flex-wrap">
               {renderDisplayModeToggle("sm")}
+
+              <button
+                type="button"
+                onClick={() => setShowAnalyticsModal(true)}
+                className="min-h-[32px] px-2.5 py-1 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-300 border border-cyan-500/45 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                title="Abrir Gestão de Filas, Atrasos e Gargalos CNC"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>Analytics</span>
+              </button>
+
+              {onColumnsChange && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setListManagerFocusKey(null);
+                    setShowListManager(true);
+                  }}
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 border border-indigo-500/45 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                  title="Editar nomes, cores, ordem e criar novas listas"
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  <span>Listas</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -714,6 +832,31 @@ export function ProductionKanbanBoard({
 
               {renderDisplayModeToggle("sm")}
 
+              <button
+                type="button"
+                onClick={() => setShowAnalyticsModal(true)}
+                className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-300 border-cyan-500/45 inline-flex items-center gap-1 cursor-pointer transition-all"
+                title="Rastreabilidade, Tempo na Fila & Diagnóstico de Atrasos (Demanda vs Técnica)"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>Analytics</span>
+              </button>
+
+              {onColumnsChange && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setListManagerFocusKey(null);
+                    setShowListManager(true);
+                  }}
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 border-indigo-500/45 inline-flex items-center gap-1 cursor-pointer transition-all"
+                  title="Gerenciar Listas: renomear, mudar posição, criar e remover"
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  <span>Listas</span>
+                </button>
+              )}
+
               {onToggleCleanTopMode && (
                 <button
                   type="button"
@@ -751,10 +894,10 @@ export function ProductionKanbanBoard({
           const isSlimRail = isManuallyCollapsed || isTvEmptyRail;
 
           const isDropTarget = dragOverStage === stageCol.key;
-          const prevStage = colIdx > 0 ? PRODUCTION_STAGE_COLUMNS[colIdx - 1] : null;
+          const prevStage = colIdx > 0 ? activeColumns[colIdx - 1] : null;
           const nextStage =
-            colIdx < PRODUCTION_STAGE_COLUMNS.length - 1
-              ? PRODUCTION_STAGE_COLUMNS[colIdx + 1]
+            colIdx < activeColumns.length - 1
+              ? activeColumns[colIdx + 1]
               : null;
 
           // Largura responsiva: em Modo TV colunas ativas expandem proporcionalmente sem sobrar espaço morto
@@ -766,7 +909,7 @@ export function ProductionKanbanBoard({
               : "md:w-[340px]";
 
           const visibilityClass =
-            mobileActiveStage === stageCol.key
+            effectiveMobileStage === stageCol.key
               ? `w-full ${tvColumnWidthClass}`
               : `hidden md:flex ${tvColumnWidthClass}`;
 
@@ -835,8 +978,16 @@ export function ProductionKanbanBoard({
                   setDragOverStage(null);
                 }
               }}
-              onDrop={(e) => {
+              onDrop={async (e) => {
                 e.preventDefault();
+                setDragOverStage(null);
+                const droppedColKey =
+                  e.dataTransfer.getData("application/x-production-column") || draggingColumnKey;
+                if (droppedColKey) {
+                  setDraggingColumnKey(null);
+                  await handleReorderColumnToTarget(droppedColKey, stageCol.key);
+                  return;
+                }
                 const orderId = e.dataTransfer.getData("text/plain") || draggedOrderId;
                 if (orderId) handleMove(orderId, stageCol.key);
               }}
@@ -846,14 +997,28 @@ export function ProductionKanbanBoard({
                 isDropTarget
                   ? "border-cyan-400 ring-4 ring-cyan-500/25 scale-[1.01]"
                   : "border-slate-800/90"
-              }`}
+              } ${draggingColumnKey === stageCol.key ? "opacity-60" : ""}`}
             >
               {/* Cabeçalho da Coluna em 2 linhas nítidas (nunca trunca título) */}
               <div
-                className={`p-2.5 sm:px-3 sm:py-2.5 rounded-t-xl bg-gradient-to-b ${stageCol.headerGradientClass} border-b border-slate-800 space-y-1.5 shrink-0`}
+                draggable={!tvMode && Boolean(onColumnsChange)}
+                onDragStart={(e) => {
+                  if (tvMode || !onColumnsChange) return;
+                  setDraggingColumnKey(stageCol.key);
+                  e.dataTransfer.setData("application/x-production-column", stageCol.key);
+                  e.dataTransfer.effectAllowed = "move";
+                }}
+                onDragEnd={() => {
+                  setDraggingColumnKey(null);
+                  setDragOverStage(null);
+                }}
+                title={!tvMode && onColumnsChange ? "Arraste o topo da lista para reordenar" : undefined}
+                className={`p-2.5 sm:px-3 sm:py-2.5 rounded-t-xl bg-gradient-to-b ${stageCol.headerGradientClass} border-b border-slate-800 space-y-1.5 shrink-0 ${
+                  !tvMode && onColumnsChange ? "cursor-grab active:cursor-grabbing" : ""
+                }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <h3
                       className={`font-black text-white tracking-tight truncate ${
                         tvMode && tvMacro ? "text-sm sm:text-base" : "text-xs sm:text-sm"
@@ -862,16 +1027,63 @@ export function ProductionKanbanBoard({
                       {stageCol.title}
                     </h3>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-black border shrink-0 ${stageCol.badgeClass}`}
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-black border shrink-0 ${
+                        stageCol.wipLimit && colOrders.length > stageCol.wipLimit
+                          ? "bg-rose-500/25 text-rose-300 border-rose-400"
+                          : stageCol.badgeClass
+                      }`}
+                      title={
+                        stageCol.wipLimit
+                          ? `Meta máxima recomendada: ${stageCol.wipLimit} pedidos`
+                          : undefined
+                      }
                     >
                       {colOrders.length}
+                      {stageCol.wipLimit && colOrders.length > stageCol.wipLimit
+                        ? `/${stageCol.wipLimit}`
+                        : ""}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-[10px] font-black text-slate-300">
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span className="text-[10px] font-black text-slate-300 mr-0.5">
                       {totalColUnits} un.
                     </span>
+                    {!tvMode && onColumnsChange && (
+                      <>
+                        {colIdx > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleQuickMoveColumn(stageCol.key, -1)}
+                            className="hidden md:inline-flex p-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                            title="Mover lista para a esquerda"
+                          >
+                            <ChevronLeft className="w-3 h-3" />
+                          </button>
+                        )}
+                        {colIdx < activeColumns.length - 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleQuickMoveColumn(stageCol.key, 1)}
+                            className="hidden md:inline-flex p-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                            title="Mover lista para a direita"
+                          >
+                            <ChevronRight className="w-3 h-3" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setListManagerFocusKey(stageCol.key);
+                            setShowListManager(true);
+                          }}
+                          className="p-1 rounded-lg bg-slate-900 hover:bg-indigo-600/30 text-slate-400 hover:text-indigo-200 cursor-pointer"
+                          title={`Editar lista "${stageCol.title}"`}
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -1024,6 +1236,7 @@ export function ProductionKanbanBoard({
       {activeModalOrder && (
         <ProductionOrderModal
           order={activeModalOrder}
+          columns={activeColumns}
           operatorDefaultName={operatorDefaultName}
           onClose={() => setActiveModalOrderId(null)}
           onOpenPrintOp={(o) => {
@@ -1033,6 +1246,36 @@ export function ProductionKanbanBoard({
           onMoveStage={handleMove}
           onSaveMetadata={onSaveMetadata}
           onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
+        />
+      )}
+
+      {/* Modal MES — Analytics, Gargalos & Causa de Atrasos */}
+      {showAnalyticsModal && (
+        <ProductionAnalyticsModal
+          orders={orders}
+          columns={activeColumns}
+          onClose={() => setShowAnalyticsModal(false)}
+          onSelectOrder={(ord) => {
+            setShowAnalyticsModal(false);
+            setActiveModalOrderId(ord.$id);
+          }}
+        />
+      )}
+
+      {/* Modal de Gerenciamento de Listas / Colunas */}
+      {showListManager && onColumnsChange && (
+        <ProductionListManagerModal
+          columns={activeColumns}
+          boardTitle={boardTitle}
+          stageCounts={stageCountsMap}
+          initialFocusStageKey={listManagerFocusKey}
+          onClose={() => setShowListManager(false)}
+          onSaveAll={onColumnsChange}
+          onDeleteColumn={async (key, moveToStageKey) => {
+            if (onDeleteColumn) {
+              await onDeleteColumn(key, moveToStageKey);
+            }
+          }}
         />
       )}
 

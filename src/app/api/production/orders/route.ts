@@ -23,8 +23,10 @@ export async function GET(req: Request) {
 
     const [{ allConsolidated }, workshopConfig] = await Promise.all([
       loadConsolidatedOrders(),
-      loadProductionWorkshopConfig().catch(() => null),
+      loadProductionWorkshopConfig({ forceRefresh: true }).catch(() => null),
     ]);
+
+    const activeColumns = workshopConfig?.columns;
 
     const deliveredCount = allConsolidated.filter(
       (o) => String(o?.status || "") === "delivered"
@@ -34,14 +36,17 @@ export async function GET(req: Request) {
       isOrderEligibleForProduction(o, { includeDelivered })
     );
 
-    const sanitizedOrders = eligible.map((o) => sanitizeOrderForProduction(o));
-    const stageCounts = computeProductionStageCounts(sanitizedOrders);
+    const sanitizedOrders = eligible.map((o) =>
+      sanitizeOrderForProduction(o, activeColumns)
+    );
+    const stageCounts = computeProductionStageCounts(sanitizedOrders, activeColumns);
 
     return NextResponse.json({
       ok: true,
       total: sanitizedOrders.length,
       deliveredCount,
       stageCounts,
+      columns: activeColumns || undefined,
       boardTitle: workshopConfig?.boardTitle || "Linha de Produção — Marcenaria CNC",
       canOpenAdmin: session.role === "admin",
       role: session.role,

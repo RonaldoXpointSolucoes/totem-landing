@@ -111,8 +111,18 @@ export async function PATCH(
       });
     }
 
-    // Sincroniza status do voucher e conversão de venda em ads_leads_carts (se pago)
+    // Sincroniza status do voucher, telemetria da fila CNC e conversão de venda em ads_leads_carts (se pago)
     if (body.status) {
+      try {
+        const { stampOrderStageTelemetryInAppwrite } = await import(
+          "@/lib/production/productionTelemetryServer"
+        );
+        await stampOrderStageTelemetryInAppwrite({
+          orderIdOrNumber: id,
+          targetStatus: body.status,
+          actor: "Admin (Painel Escritório)",
+        });
+      } catch {}
       try {
         const orderNumber = (updated as any)?.order_number || body.order_number || id;
         const { syncOrderStatusToVoucherUsage } = await import("@/lib/vouchers/voucherStore");

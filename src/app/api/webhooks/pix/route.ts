@@ -118,6 +118,17 @@ export async function POST(req: Request) {
       });
     }
 
+    try {
+      const { stampOrderStageTelemetryInAppwrite } = await import(
+        "@/lib/production/productionTelemetryServer"
+      );
+      await stampOrderStageTelemetryInAppwrite({
+        orderIdOrNumber: orderDoc.$id,
+        targetStatus: paymentStatus,
+        actor: "Webhook Pix",
+      });
+    } catch {}
+
     console.log(`[Webhook Pix] Pedido ${orderDoc.order_number} compensado com sucesso!`);
 
     await notifyPaymentConfirmedOnWhatsApp({

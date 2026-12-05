@@ -1,5 +1,6 @@
 import {
   PRODUCTION_STAGE_COLUMNS,
+  ProductionStageColumnDef,
   ProductionStageKey,
   isOrderPaymentConfirmed,
   resolveOrderProductionStage,
@@ -52,6 +53,7 @@ export interface SanitizedProductionOrder {
     city?: string;
     state?: string;
     customerNotes?: string | null;
+    originalEntryDate?: string | null;
     executionOrder?: Record<string, any> | null;
   } | null;
   shipping_method: {
@@ -170,7 +172,10 @@ function sanitizeManufacturingSheet(sheet: any): Record<string, any> {
  * Converte um pedido consolidado completo para DTO exclusivo do PWA da Marcenaria,
  * garantindo zero vazamento de preços, dados de pagamento, CPF/CNPJ, e-mail ou WhatsApp.
  */
-export function sanitizeOrderForProduction(order: any): SanitizedProductionOrder {
+export function sanitizeOrderForProduction(
+  order: any,
+  columns: ReadonlyArray<ProductionStageColumnDef> = PRODUCTION_STAGE_COLUMNS
+): SanitizedProductionOrder {
   const rawAddr = safeParseJson<Record<string, any>>(
     order?.delivery_address || order?.delivery_address_json,
     {}
@@ -181,7 +186,8 @@ export function sanitizeOrderForProduction(order: any): SanitizedProductionOrder
     : safeParseJson<any[]>(order?.manufacturing_sheet_json, []);
 
   const paid = isOrderPaymentConfirmed(order);
-  const stage = resolveOrderProductionStage(order) || "pre_production";
+  const stage =
+    resolveOrderProductionStage(order, columns) || columns[0]?.key || "pre_production";
 
   const sanitizedItems: SanitizedProductionItem[] = (
     Array.isArray(order?.items) ? order.items : []
@@ -258,6 +264,9 @@ export function sanitizeOrderForProduction(order: any): SanitizedProductionOrder
       city: rawAddr?.city ? String(rawAddr.city) : undefined,
       state: rawAddr?.state ? String(rawAddr.state) : undefined,
       customerNotes: rawAddr?.customerNotes ? String(rawAddr.customerNotes) : null,
+      originalEntryDate: rawAddr?.originalEntryDate
+        ? String(rawAddr.originalEntryDate)
+        : null,
       executionOrder: sanitizedExec,
     },
     shipping_method: rawShip
@@ -345,24 +354,18 @@ export function mergeProductionExecutionPatch(
  * Calcula quantos pedidos existem em cada uma das 6 colunas oficiais da Marcenaria.
  */
 export function computeProductionStageCounts(
-  orders: SanitizedProductionOrder[]
-): Record<ProductionStageKey, number> {
-  const counts: Record<ProductionStageKey, number> = {
-    design: 0,
-    pre_production: 0,
-    in_production: 0,
-    ready_collection: 0,
-    ready_pickup: 0,
-    dispatched: 0,
-  };
+  orders: SanitizedProductionOrder[],
+  columns: ReadonlyArray<ProductionStageColumnDef> = PRODUCTION_STAGE_COLUMNS
+): Record<string, number> {
+  const counts: Record<string, number> = {};
 
-  for (const col of PRODUCTION_STAGE_COLUMNS) {
+  for (const col of columns) {
     counts[col.key] = 0;
   }
 
   for (const ord of orders) {
     const st = ord?.production_stage;
-    if (st && st in counts) {
+    if (st) {
       counts[st] = (counts[st] || 0) + 1;
     }
   }

@@ -2,11 +2,15 @@
 
 import React, { useRef, useState } from "react";
 import {
+  Activity,
   AlertTriangle,
   Camera,
   CheckCircle2,
   CheckSquare,
+  Clock,
   FileText,
+  Gauge,
+  History,
   Home,
   MessageSquare,
   Monitor,
@@ -23,8 +27,17 @@ import {
 import { SanitizedProductionOrder } from "@/lib/production/sanitizeOrderForProduction";
 import {
   PRODUCTION_STAGE_COLUMNS,
+  ProductionStageColumnDef,
   ProductionStageKey,
 } from "@/lib/production/productionStages";
+import {
+  analyzeOrderTraceability,
+  DELAY_CAUSE_LABELS,
+  DelayIncidentEntry,
+  DelayRootCause,
+  formatDurationCompact,
+  formatDurationVerbose,
+} from "@/lib/production/productionAnalytics";
 import {
   extractProductionCardSummary,
   handleCabinetImageError,
@@ -34,6 +47,7 @@ import { resolveKitEquipmentSummary, buildOrderDeliveryChecklist } from "@/modul
 
 export interface ProductionOrderModalProps {
   order: SanitizedProductionOrder;
+  columns?: ProductionStageColumnDef[];
   operatorDefaultName: string;
   onClose: () => void;
   onOpenPrintOp: (order: SanitizedProductionOrder) => void;
@@ -50,6 +64,7 @@ export interface ProductionOrderModalProps {
 
 export function ProductionOrderModal({
   order,
+  columns,
   operatorDefaultName,
   onClose,
   onOpenPrintOp,
@@ -57,6 +72,8 @@ export function ProductionOrderModal({
   onSaveMetadata,
   onZoomPhoto,
 }: ProductionOrderModalProps) {
+  const stageColumns = columns && columns.length > 0 ? columns : PRODUCTION_STAGE_COLUMNS;
+  const trace = analyzeOrderTraceability(order, stageColumns);
   const summary = extractProductionCardSummary(order);
   const addr = order.delivery_address || {};
   const exec = addr.executionOrder || {};
@@ -108,9 +125,59 @@ export function ProductionOrderModal({
   const [attachments, setAttachments] = useState<any[]>(
     Array.isArray(exec.attachments) ? exec.attachments : []
   );
+  const [delayCause, setDelayCause] = useState<DelayRootCause>(
+    (exec.delayCause as DelayRootCause) || "none"
+  );
+  const [delayIncidents, setDelayIncidents] = useState<DelayIncidentEntry[]>(
+    Array.isArray(exec.delayIncidents) ? exec.delayIncidents : []
+  );
+  const [incidentCause, setIncidentCause] = useState<DelayRootCause>(
+    exec.delayCause && exec.delayCause !== "none"
+      ? (exec.delayCause as DelayRootCause)
+      : "technical_failure"
+  );
+  const [incidentReason, setIncidentReason] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleChangeDelayCause = async (nextCause: DelayRootCause) => {
+    setDelayCause(nextCause);
+    await persistPatch({ executionOrderPatch: { delayCause: nextCause } });
+  };
+
+  const handleAddDelayIncident = async () => {
+    const reason = incidentReason.trim();
+    if (!reason) return;
+    const nextEntry: DelayIncidentEntry = {
+      id: `dly_${Date.now()}`,
+      cause: incidentCause,
+      reason,
+      stageKey: trace.currentStageKey,
+      stageTitle: trace.currentStageTitle,
+      createdAt: new Date().toISOString(),
+      actor: assignedOperator.trim() || operatorDefaultName || "Marcenaria CNC",
+    };
+    const nextIncidents = [nextEntry, ...delayIncidents];
+    const nextCause = delayCause === "none" && incidentCause !== "none" ? incidentCause : delayCause;
+    setIncidentReason("");
+    setDelayIncidents(nextIncidents);
+    setDelayCause(nextCause);
+    await persistPatch({
+      executionOrderPatch: {
+        delayCause: nextCause,
+        delayIncidents: nextIncidents,
+      },
+    });
+  };
+
+  const handleRemoveDelayIncident = async (incidentId: string) => {
+    const nextIncidents = delayIncidents.filter((item) => item.id !== incidentId);
+    setDelayIncidents(nextIncidents);
+    await persistPatch({
+      executionOrderPatch: { delayIncidents: nextIncidents },
+    });
+  };
 
   const doneCount = checklist.filter((c) => c.done).length;
   const chkPct = checklist.length > 0 ? Math.round((doneCount / checklist.length) * 100) : 0;
@@ -273,7 +340,7 @@ export function ProductionOrderModal({
                 onChange={(e) => onMoveStage(order.$id, e.target.value as ProductionStageKey)}
                 className="w-full min-h-[42px] px-2.5 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white font-bold text-xs cursor-pointer"
               >
-                {PRODUCTION_STAGE_COLUMNS.map((col) => (
+                {stageColumns.map((col) => (
                   <option key={col.key} value={col.key}>
                     {col.title}
                   </option>
@@ -342,6 +409,244 @@ export function ProductionOrderModal({
               <p className="text-sm font-extrabold text-white">{summary.customerNotes}</p>
             </div>
           )}
+
+          {/* Rastreabilidade MES, Tempo em Cada Fila & Causa de Atraso */}
+          <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-black uppercase text-[11px] text-cyan-400 flex items-center gap-1.5">
+                <Activity className="w-4 h-4" />
+                <span>Rastreabilidade de Fila & Diagnóstico de Gargalo</span>
+              </span>
+              <span
+                className={`px-2.5 py-1 rounded-lg font-black text-[10px] border ${
+                  trace.diagnosisCode === "completed"
+                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                    : trace.diagnosisCode === "high_demand"
+                    ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                    : trace.diagnosisCode === "technical_hold" ||
+                      trace.diagnosisCode === "technical_or_bottleneck"
+                    ? "bg-rose-500/20 text-rose-300 border-rose-500/40"
+                    : trace.diagnosisCode === "due_soon"
+                    ? "bg-orange-500/20 text-orange-300 border-orange-500/40"
+                    : "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
+                }`}
+              >
+                {trace.diagnosisLabel}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
+                <div className="text-[9px] font-black uppercase text-slate-400">Entrada na Fila</div>
+                <div className="text-sm font-black text-white mt-0.5">{trace.dayMonthLabel}</div>
+                <div className="text-[10px] text-slate-400 font-mono">
+                  {new Date(trace.enteredAtIso).toLocaleDateString("pt-BR")}
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
+                <div className="text-[9px] font-black uppercase text-slate-400 flex items-center gap-1">
+                  <Clock className="w-3 h-3 text-cyan-400" />
+                  <span>Tempo nesta Lista</span>
+                </div>
+                <div className="text-sm font-black text-cyan-300 mt-0.5">
+                  {formatDurationVerbose(trace.currentStageElapsedMs)}
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">{trace.currentStageTitle}</div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
+                <div className="text-[9px] font-black uppercase text-slate-400">Tempo Total na Fila</div>
+                <div
+                  className={`text-sm font-black mt-0.5 ${
+                    trace.isOverdue ? "text-rose-400" : "text-white"
+                  }`}
+                >
+                  {formatDurationVerbose(trace.totalQueueElapsedMs)}
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  {trace.isOverdue
+                    ? `⚠️ ${trace.overdueDays}d além da meta`
+                    : trace.dueDateIso
+                    ? `Meta ${new Date(trace.dueDateIso).toLocaleDateString("pt-BR")}`
+                    : "Dentro do SLA"}
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
+                <div className="text-[9px] font-black uppercase text-slate-400 flex items-center gap-1">
+                  <Gauge className="w-3 h-3 text-amber-400" />
+                  <span>Carga na Entrada</span>
+                </div>
+                {trace.entryWipSnapshot ? (
+                  <>
+                    <div className="text-xs font-black text-white mt-0.5">
+                      Pré {trace.entryWipSnapshot.preProductionOrders} ped ({trace.entryWipSnapshot.preProductionUnits}u) • CNC {trace.entryWipSnapshot.inProductionOrders} ({trace.entryWipSnapshot.inProductionUnits}u)
+                    </div>
+                    <div className="text-[10px] text-amber-300 font-bold">
+                      Demanda {trace.entryWipSnapshot.demandLevel.toUpperCase()} ({trace.entryWipSnapshot.capacityRatioPct}%)
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-[10px] text-slate-500 mt-0.5">
+                    Snapshot será gravado na próxima transição.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-800 text-[11px] text-slate-300">
+              <strong className="text-white">Diagnóstico automático:</strong> {trace.diagnosisDetail}
+            </div>
+
+            {/* Permanência em cada Lista */}
+            {trace.stageTimeline.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-black uppercase text-slate-400 flex items-center gap-1.5">
+                  <History className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Tempo de Permanência por Lista ({trace.stageTimeline.length})</span>
+                </div>
+                <div className="space-y-1.5">
+                  {trace.stageTimeline.map((item, idx) => {
+                    const pct =
+                      trace.totalQueueElapsedMs > 0
+                        ? Math.max(4, Math.min(100, Math.round((item.durationMs / trace.totalQueueElapsedMs) * 100)))
+                        : 100;
+                    return (
+                      <div
+                        key={`${item.stageKey}_${idx}`}
+                        className="p-2 rounded-xl bg-slate-900 border border-slate-800 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 ${
+                                item.isCurrent ? "bg-emerald-400 animate-pulse" : "bg-slate-500"
+                              }`}
+                            />
+                            <span className="font-bold text-white truncate">{item.stageTitle}</span>
+                            {item.isCurrent && (
+                              <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-black uppercase">
+                                Atual
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0 font-mono text-[10px]">
+                            <span className="text-slate-400">
+                              {new Date(item.enteredAt).toLocaleDateString("pt-BR", {
+                                day: "2-digit",
+                                month: "2-digit",
+                              })}
+                            </span>
+                            <span className="font-black text-cyan-300">
+                              {formatDurationCompact(item.durationMs)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${
+                              item.isCurrent ? "bg-emerald-500" : "bg-cyan-500/70"
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Classificação Manual de Causa + Registro de Ocorrência */}
+            <div className="pt-2 border-t border-slate-800 space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[9px] font-black uppercase text-slate-400 mb-1">
+                    Causa Principal / Status de Gargalo
+                  </label>
+                  <select
+                    value={delayCause}
+                    onChange={(e) => handleChangeDelayCause(e.target.value as DelayRootCause)}
+                    className="w-full min-h-[38px] px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-bold text-[11px] cursor-pointer"
+                  >
+                    {(Object.keys(DELAY_CAUSE_LABELS) as DelayRootCause[]).map((causeKey) => (
+                      <option key={causeKey} value={causeKey}>
+                        {DELAY_CAUSE_LABELS[causeKey]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[9px] font-black uppercase text-slate-400 mb-1">
+                    Registrar Ocorrência (Falha Técnica / Pico / Insumo)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={incidentCause}
+                      onChange={(e) => setIncidentCause(e.target.value as DelayRootCause)}
+                      className="max-w-[130px] min-h-[38px] px-2 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-bold text-[10px] cursor-pointer"
+                    >
+                      <option value="high_demand">Alta Demanda</option>
+                      <option value="technical_failure">Falha Técnica</option>
+                      <option value="material_shortage">Falta Insumo</option>
+                      <option value="waiting_customer">Aguard. Cliente</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={incidentReason}
+                      onChange={(e) => setIncidentReason(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleAddDelayIncident();
+                        }
+                      }}
+                      placeholder="Ex: Fresa quebrou / aguardando medida..."
+                      className="flex-1 min-w-0 min-h-[38px] px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddDelayIncident}
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-black text-[11px] cursor-pointer shrink-0"
+                    >
+                      + Log
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {delayIncidents.length > 0 && (
+                <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                  {delayIncidents.map((inc) => (
+                    <div
+                      key={inc.id}
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-2 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-black text-amber-300 mr-1.5">
+                          [{DELAY_CAUSE_LABELS[inc.cause] || inc.cause}]
+                        </span>
+                        <span className="text-slate-100">{inc.reason}</span>
+                        <span className="text-slate-500 ml-2 text-[10px]">
+                          • {inc.stageTitle} ({new Date(inc.createdAt).toLocaleDateString("pt-BR")})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveDelayIncident(inc.id)}
+                        className="text-slate-500 hover:text-rose-400 p-1 cursor-pointer shrink-0"
+                        title="Remover ocorrência"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
 
           {/* Lista Técnica de Todos os Gabinetes do Pedido */}
           <div className="space-y-3">

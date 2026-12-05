@@ -27,7 +27,11 @@ import {
 } from "lucide-react";
 import { siteConfig } from "@/config/site";
 import { SanitizedProductionOrder } from "@/lib/production/sanitizeOrderForProduction";
-import { ProductionStageKey } from "@/lib/production/productionStages";
+import {
+  PRODUCTION_STAGE_COLUMNS,
+  ProductionStageColumnDef,
+  ProductionStageKey,
+} from "@/lib/production/productionStages";
 import { ProductionKanbanBoard } from "@/components/production/ProductionKanbanBoard";
 
 const OFFLINE_CACHE_KEY = "totem_production_orders_offline_cache_v1";
@@ -40,6 +44,9 @@ export default function ProductionPwaPage() {
   const [role, setRole] = useState<"production" | "admin">("production");
   const [canOpenAdmin, setCanOpenAdmin] = useState(false);
   const [boardTitle, setBoardTitle] = useState("Linha de Produção — Marcenaria CNC");
+  const [columns, setColumns] = useState<ProductionStageColumnDef[]>(() =>
+    PRODUCTION_STAGE_COLUMNS.map((c) => ({ ...c }))
+  );
 
   const [pinInput, setPinInput] = useState("");
   const [operatorName, setOperatorName] = useState("Marcenaria CNC");
@@ -109,17 +116,28 @@ export default function ProductionPwaPage() {
     }
   };
 
-  const computeSignature = (list: SanitizedProductionOrder[], delivCount: number, incDel: boolean) => {
+  const computeSignature = (
+    list: SanitizedProductionOrder[],
+    delivCount: number,
+    incDel: boolean,
+    cols?: ProductionStageColumnDef[],
+    title?: string
+  ) => {
     try {
       return JSON.stringify({
         incDel,
         delivCount,
+        title,
+        cols: (cols || []).map((c, i) => `${i}:${c.key}:${c.title}:${c.colorPreset || ""}:${c.wipLimit ?? ""}`),
         rows: list.map((o) => ({
           id: o.$id,
           st: o.status,
           ps: o.production_stage,
           paid: o.is_payment_confirmed,
           up: o.delivery_address?.executionOrder?.updatedAt,
+          sh: o.delivery_address?.executionOrder?.stageHistory?.length,
+          dc: o.delivery_address?.executionOrder?.delayCause,
+          di: o.delivery_address?.executionOrder?.delayIncidents?.length,
           chk: o.delivery_address?.executionOrder?.trelloCard?.checklist?.length,
           cmt: o.delivery_address?.executionOrder?.trelloCard?.comments?.length,
         })),
@@ -148,7 +166,13 @@ export default function ProductionPwaPage() {
 
       const list: SanitizedProductionOrder[] = json.orders || [];
       setCanOpenAdmin(Boolean(json.canOpenAdmin));
+      const nextBoardTitle = json.boardTitle || boardTitle;
       if (json.boardTitle) setBoardTitle(json.boardTitle);
+      const nextCols =
+        Array.isArray(json.columns) && json.columns.length > 0 ? json.columns : columns;
+      if (Array.isArray(json.columns) && json.columns.length > 0) {
+        setColumns(json.columns);
+      }
       if (typeof json.deliveredCount === "number") setDeliveredCount(json.deliveredCount);
 
       if (knownIdsRef.current.size > 0 && list.length > 0 && soundEnabled) {
@@ -166,7 +190,7 @@ export default function ProductionPwaPage() {
         if (o.$id) knownIdsRef.current.add(o.$id);
       });
 
-      const nextSig = computeSignature(list, json.deliveredCount || 0, incDeliv);
+      const nextSig = computeSignature(list, json.deliveredCount || 0, incDeliv, nextCols, nextBoardTitle);
       if (!isSilent || nextSig !== signatureRef.current) {
         signatureRef.current = nextSig;
         setOrders(list);
@@ -372,6 +396,65 @@ export default function ProductionPwaPage() {
         setOrders((curr) => curr.map((o) => (o.$id === orderId ? json.order : o)));
       }
     } catch {}
+  };
+
+  const handleSaveColumns = async (
+    nextColumns: ProductionStageColumnDef[],
+    nextBoardTitle?: string
+  ) => {
+    const res = await fetch("/api/production/columns", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        columns: nextColumns,
+        ...(typeof nextBoardTitle === "string" && nextBoardTitle.trim()
+          ? { boardTitle: nextBoardTitle.trim() }
+          : {}),
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      const msg = json.error || "Não foi possível salvar a configuração das listas.";
+      setFeedbackMsg({ type: "error", text: msg });
+      setTimeout(() => setFeedbackMsg(null), 5000);
+      throw new Error(msg);
+    }
+    if (Array.isArray(json.columns) && json.columns.length > 0) {
+      setColumns(json.columns);
+    }
+    if (json.boardTitle) setBoardTitle(json.boardTitle);
+    setFeedbackMsg({
+      type: "ok",
+      text: `✅ Estrutura atualizada (${json.columns?.length || nextColumns.length} listas salvas).`,
+    });
+    setTimeout(() => setFeedbackMsg(null), 3500);
+  };
+
+  const handleDeleteColumn = async (key: string, moveToStageKey?: string) => {
+    const res = await fetch("/api/production/columns", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key, moveToStageKey }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      const msg = json.error || "Não foi possível excluir a lista.";
+      setFeedbackMsg({ type: "error", text: msg });
+      setTimeout(() => setFeedbackMsg(null), 5000);
+      throw new Error(msg);
+    }
+    if (Array.isArray(json.columns) && json.columns.length > 0) {
+      setColumns(json.columns);
+    }
+    await loadProductionOrders({ silent: false });
+    setFeedbackMsg({
+      type: "ok",
+      text:
+        json.migratedOrders > 0
+          ? `✅ Lista removida e ${json.migratedOrders} pedido(s) transferido(s) sem perdas.`
+          : "✅ Lista removida com sucesso.",
+    });
+    setTimeout(() => setFeedbackMsg(null), 4000);
   };
 
   const handleLogout = async () => {
@@ -716,6 +799,7 @@ export default function ProductionPwaPage() {
         ) : (
           <ProductionKanbanBoard
             orders={orders}
+            columns={columns}
             operatorDefaultName={operatorName}
             boardTitle={boardTitle}
             lastSyncTimeStr={lastSyncTimeStr}
@@ -736,6 +820,8 @@ export default function ProductionPwaPage() {
             }}
             onMoveStage={handleMoveStage}
             onSaveMetadata={handleSaveMetadata}
+            onColumnsChange={handleSaveColumns}
+            onDeleteColumn={handleDeleteColumn}
           />
         )}
       </main>
