@@ -32,6 +32,10 @@ import {
   ProductionStageColumnDef,
   ProductionStageKey,
 } from "@/lib/production/productionStages";
+import {
+  ProductionCardAssignee,
+  ProductionTeamMember,
+} from "@/lib/production/productionTeam";
 import { ProductionKanbanBoard } from "@/components/production/ProductionKanbanBoard";
 
 const OFFLINE_CACHE_KEY = "totem_production_orders_offline_cache_v1";
@@ -47,6 +51,7 @@ export default function ProductionPwaPage() {
   const [columns, setColumns] = useState<ProductionStageColumnDef[]>(() =>
     PRODUCTION_STAGE_COLUMNS.map((c) => ({ ...c }))
   );
+  const [teamMembers, setTeamMembers] = useState<ProductionTeamMember[]>([]);
 
   const [pinInput, setPinInput] = useState("");
   const [operatorName, setOperatorName] = useState("Marcenaria CNC");
@@ -121,7 +126,8 @@ export default function ProductionPwaPage() {
     delivCount: number,
     incDel: boolean,
     cols?: ProductionStageColumnDef[],
-    title?: string
+    title?: string,
+    team?: ProductionTeamMember[]
   ) => {
     try {
       return JSON.stringify({
@@ -129,6 +135,7 @@ export default function ProductionPwaPage() {
         delivCount,
         title,
         cols: (cols || []).map((c, i) => `${i}:${c.key}:${c.title}:${c.colorPreset || ""}:${c.wipLimit ?? ""}`),
+        team: (team || []).map((t) => `${t.id}:${t.name}:${t.active}:${t.dailyHours}:${t.efficiencyFactor}`),
         rows: list.map((o) => ({
           id: o.$id,
           st: o.status,
@@ -138,6 +145,9 @@ export default function ProductionPwaPage() {
           sh: o.delivery_address?.executionOrder?.stageHistory?.length,
           dc: o.delivery_address?.executionOrder?.delayCause,
           di: o.delivery_address?.executionOrder?.delayIncidents?.length,
+          tmRun: o.delivery_address?.executionOrder?.workTimer?.runningSince,
+          tmAcc: o.delivery_address?.executionOrder?.workTimer?.accumulatedActiveMs,
+          mem: (o.delivery_address?.executionOrder?.assignedMembers || []).map((m: any) => m.memberId),
           chk: o.delivery_address?.executionOrder?.trelloCard?.checklist?.length,
           cmt: o.delivery_address?.executionOrder?.trelloCard?.comments?.length,
         })),
@@ -173,6 +183,10 @@ export default function ProductionPwaPage() {
       if (Array.isArray(json.columns) && json.columns.length > 0) {
         setColumns(json.columns);
       }
+      const nextTeam = Array.isArray(json.teamMembers) ? json.teamMembers : teamMembers;
+      if (Array.isArray(json.teamMembers)) {
+        setTeamMembers(json.teamMembers);
+      }
       if (typeof json.deliveredCount === "number") setDeliveredCount(json.deliveredCount);
 
       if (knownIdsRef.current.size > 0 && list.length > 0 && soundEnabled) {
@@ -190,7 +204,14 @@ export default function ProductionPwaPage() {
         if (o.$id) knownIdsRef.current.add(o.$id);
       });
 
-      const nextSig = computeSignature(list, json.deliveredCount || 0, incDeliv, nextCols, nextBoardTitle);
+      const nextSig = computeSignature(
+        list,
+        json.deliveredCount || 0,
+        incDeliv,
+        nextCols,
+        nextBoardTitle,
+        nextTeam
+      );
       if (!isSilent || nextSig !== signatureRef.current) {
         signatureRef.current = nextSig;
         setOrders(list);
@@ -455,6 +476,81 @@ export default function ProductionPwaPage() {
           : "✅ Lista removida com sucesso.",
     });
     setTimeout(() => setFeedbackMsg(null), 4000);
+  };
+
+  const handleTimerAction = async (
+    orderId: string,
+    action: "start" | "pause" | "finish" | "set_start" | "reset",
+    opts?: {
+      memberId?: string | null;
+      memberName?: string | null;
+      customStartedAt?: string | null;
+      note?: string;
+    }
+  ) => {
+    try {
+      const res = await fetch(`/api/production/orders/${orderId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          timerAction: {
+            action,
+            memberId: opts?.memberId,
+            memberName: opts?.memberName || operatorName,
+            customStartedAt: opts?.customStartedAt,
+            note: opts?.note,
+          },
+          operatorName,
+        }),
+      });
+      const json = await res.json();
+      if (json.ok && json.order) {
+        setOrders((curr) => curr.map((o) => (o.$id === orderId ? json.order : o)));
+      }
+    } catch {}
+  };
+
+  const handleUpdateAssignees = async (
+    orderId: string,
+    assignees: ProductionCardAssignee[]
+  ) => {
+    try {
+      const res = await fetch(`/api/production/orders/${orderId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          assignedMembers: assignees,
+          operatorName,
+        }),
+      });
+      const json = await res.json();
+      if (json.ok && json.order) {
+        setOrders((curr) => curr.map((o) => (o.$id === orderId ? json.order : o)));
+      }
+    } catch {}
+  };
+
+  const handleSaveTeamMembers = async (nextMembers: ProductionTeamMember[]) => {
+    const res = await fetch("/api/production/team", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ teamMembers: nextMembers }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      const msg = json.error || "Não foi possível salvar os membros do time.";
+      setFeedbackMsg({ type: "error", text: msg });
+      setTimeout(() => setFeedbackMsg(null), 5000);
+      throw new Error(msg);
+    }
+    if (Array.isArray(json.teamMembers)) {
+      setTeamMembers(json.teamMembers);
+    }
+    setFeedbackMsg({
+      type: "ok",
+      text: `✅ Equipe atualizada (${json.teamMembers?.length || nextMembers.length} membro(s)).`,
+    });
+    setTimeout(() => setFeedbackMsg(null), 3500);
   };
 
   const handleLogout = async () => {
@@ -800,6 +896,7 @@ export default function ProductionPwaPage() {
           <ProductionKanbanBoard
             orders={orders}
             columns={columns}
+            teamMembers={teamMembers}
             operatorDefaultName={operatorName}
             boardTitle={boardTitle}
             lastSyncTimeStr={lastSyncTimeStr}
@@ -820,6 +917,9 @@ export default function ProductionPwaPage() {
             }}
             onMoveStage={handleMoveStage}
             onSaveMetadata={handleSaveMetadata}
+            onTimerAction={handleTimerAction}
+            onUpdateAssignees={handleUpdateAssignees}
+            onSaveTeamMembers={handleSaveTeamMembers}
             onColumnsChange={handleSaveColumns}
             onDeleteColumn={handleDeleteColumn}
           />

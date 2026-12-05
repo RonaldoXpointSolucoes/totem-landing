@@ -4,46 +4,78 @@ import React, { useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  Award,
   BarChart3,
+  Calendar,
   CheckCircle2,
   Clock,
+  Cpu,
   Download,
   Flame,
+  Gauge,
   Search,
+  Sparkles,
+  TrendingUp,
+  Users,
   Wrench,
   X,
 } from "lucide-react";
 import { ProductionStageColumnDef } from "@/lib/production/productionStages";
 import { SanitizedProductionOrder } from "@/lib/production/sanitizeOrderForProduction";
+import { ProductionTeamMember } from "@/lib/production/productionTeam";
 import {
   DELAY_CAUSE_LABELS,
   buildProductionAnalyticsCsv,
   computeWorkshopAnalytics,
   formatDurationCompact,
 } from "@/lib/production/productionAnalytics";
+import { computeWorkshopForecastAndTeamIntel } from "@/lib/production/productionForecasting";
 
 export interface ProductionAnalyticsModalProps {
   orders: SanitizedProductionOrder[];
   columns: ProductionStageColumnDef[];
+  teamMembers?: ProductionTeamMember[];
   onClose: () => void;
   onSelectOrder: (order: SanitizedProductionOrder) => void;
+  onOpenTeamManager?: () => void;
 }
 
+type AnalyticsTabId = "overview" | "forecasts" | "team";
 type AnalyticsFilterMode = "all" | "overdue" | "high_demand" | "technical";
 
 export function ProductionAnalyticsModal({
   orders,
   columns,
+  teamMembers = [],
   onClose,
   onSelectOrder,
+  onOpenTeamManager,
 }: ProductionAnalyticsModalProps) {
+  const [activeTab, setActiveTab] = useState<AnalyticsTabId>("overview");
   const [filterMode, setFilterMode] = useState<AnalyticsFilterMode>("all");
   const [query, setQuery] = useState("");
+
+  // Simulador Preditivo "What-If" na aba de Previsões
+  const [whatIfExtraMembers, setWhatIfExtraMembers] = useState(0);
+  const [whatIfBoostPct, setWhatIfBoostPct] = useState(0);
 
   const summary = useMemo(
     () => computeWorkshopAnalytics(orders, columns),
     [orders, columns]
   );
+
+  const baselineIntel = useMemo(
+    () => computeWorkshopForecastAndTeamIntel(orders, columns, teamMembers),
+    [orders, columns, teamMembers]
+  );
+
+  const simulatedIntel = useMemo(() => {
+    if (whatIfExtraMembers === 0 && whatIfBoostPct === 0) return baselineIntel;
+    return computeWorkshopForecastAndTeamIntel(orders, columns, teamMembers, {
+      whatIfExtraMembers,
+      whatIfEfficiencyBoostPct: whatIfBoostPct,
+    });
+  }, [orders, columns, teamMembers, whatIfExtraMembers, whatIfBoostPct, baselineIntel]);
 
   const filteredAnalyses = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -102,42 +134,96 @@ export function ProductionAnalyticsModal({
         className="w-full sm:max-w-6xl bg-slate-900 border-t-2 sm:border-2 border-indigo-500/40 rounded-t-[28px] sm:rounded-3xl max-h-[94dvh] flex flex-col overflow-hidden shadow-2xl"
       >
         {/* Header */}
-        <div className="px-4 sm:px-6 py-4 border-b border-slate-800 bg-slate-950 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-indigo-500/20 border border-indigo-400/45 flex items-center justify-center text-indigo-300 shrink-0">
-              <BarChart3 className="w-5 h-5" />
+        <div className="px-4 sm:px-6 py-4 border-b border-slate-800 bg-slate-950 flex flex-col gap-3 shrink-0">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-indigo-500/20 border border-indigo-400/45 flex items-center justify-center text-indigo-300 shrink-0">
+                <BarChart3 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-black text-white truncate">
+                  Inteligência MES — Previsão Preditiva, Filas & Potencial do Time
+                </h2>
+                <p className="text-[11px] text-slate-400 truncate">
+                  Simulação Monte Carlo P20–P80, Lei de Little, calibração EWMA e OEE da equipe
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-black text-white truncate">
-                Gestão MES — Rastreabilidade de Filas, Gargalos & Causa de Atrasos
-              </h2>
-              <p className="text-[11px] text-slate-400 truncate">
-                Tempo em cada fila, carga de pedidos na entrada e diagnóstico Alta Demanda vs. Falha Técnica
-              </p>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {onOpenTeamManager && (
+                <button
+                  type="button"
+                  onClick={onOpenTeamManager}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-cyan-600/25 hover:bg-cyan-600/40 text-cyan-200 border border-cyan-500/40 font-black text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Gerenciar Time ({teamMembers.filter((m) => m.active).length})</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleDownloadCsv}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Exportar CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-10 h-10 rounded-xl bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Navegação por Abas */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             <button
               type="button"
-              onClick={handleDownloadCsv}
-              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              onClick={() => setActiveTab("overview")}
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-black border inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-all ${
+                activeTab === "overview"
+                  ? "bg-indigo-600 text-white border-indigo-400 shadow"
+                  : "bg-slate-900 text-slate-300 border-slate-800 hover:text-white"
+              }`}
             >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Exportar CSV</span>
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span>Visão Geral & Rastreabilidade</span>
             </button>
             <button
               type="button"
-              onClick={onClose}
-              className="w-10 h-10 rounded-xl bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 flex items-center justify-center cursor-pointer"
+              onClick={() => setActiveTab("forecasts")}
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-black border inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-all ${
+                activeTab === "forecasts"
+                  ? "bg-cyan-600 text-white border-cyan-400 shadow"
+                  : "bg-slate-900 text-slate-300 border-slate-800 hover:text-white"
+              }`}
             >
-              <X className="w-5 h-5" />
+              <Cpu className="w-3.5 h-3.5" />
+              <span>Previsão Preditiva & Simulador (Monte Carlo)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("team")}
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-black border inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-all ${
+                activeTab === "team"
+                  ? "bg-emerald-600 text-white border-emerald-400 shadow"
+                  : "bg-slate-900 text-slate-300 border-slate-800 hover:text-white"
+              }`}
+            >
+              <Award className="w-3.5 h-3.5" />
+              <span>Potencial & Produtividade do Time (OEE {baselineIntel.oeeScorePct}%)</span>
             </button>
           </div>
         </div>
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 text-xs">
+          {activeTab === "overview" && (
+            <>
           {/* 1. KPIs Executivos */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
@@ -417,6 +503,535 @@ export function ProductionAnalyticsModal({
               </table>
             </div>
           </div>
+            </>
+          )}
+
+          {activeTab === "forecasts" && (
+            <div className="space-y-5">
+              {/* KPIs de Capacidade e Fluxo (Lei de Little) */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
+                  <span className="text-[10px] font-black uppercase text-slate-400 flex items-center gap-1">
+                    <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Vazão Projetada (Throughput)</span>
+                  </span>
+                  <div className="text-xl font-black text-emerald-300 font-mono">
+                    {simulatedIntel.throughputUnitsPerWeek} un/sem
+                  </div>
+                  <p className="text-[10px] text-slate-400">
+                    ~{simulatedIntel.throughputUnitsPerDay} un./dia útil ({simulatedIntel.effectiveDailyCapacityHours}h/dia equipe)
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
+                  <span className="text-[10px] font-black uppercase text-slate-400 flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Lead Time Lei de Little (W=L/λ)</span>
+                  </span>
+                  <div className="text-xl font-black text-cyan-300 font-mono">
+                    {simulatedIntel.littlesLawLeadDays} dias úteis
+                  </div>
+                  <p className="text-[10px] text-slate-400">
+                    {simulatedIntel.totalActiveUnits} un. ativas no fluxo agora
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
+                  <span className="text-[10px] font-black uppercase text-slate-400 flex items-center gap-1">
+                    <Gauge className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Fator de Saturação Gargalo (ρ)</span>
+                  </span>
+                  <div
+                    className={`text-xl font-black font-mono ${
+                      simulatedIntel.bottleneckUtilizationRho >= 1
+                        ? "text-rose-400"
+                        : simulatedIntel.bottleneckUtilizationRho >= 0.8
+                        ? "text-amber-300"
+                        : "text-emerald-300"
+                    }`}
+                  >
+                    {Math.round(simulatedIntel.bottleneckUtilizationRho * 100)}%
+                  </div>
+                  <p className="text-[10px] text-slate-400 truncate">
+                    {simulatedIntel.bottleneckStageTitle || "Linha balanceada"}
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
+                  <span className="text-[10px] font-black uppercase text-slate-400 flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>Restante Médio P50 (Fila + Corte)</span>
+                  </span>
+                  <div className="text-xl font-black text-white font-mono">
+                    {simulatedIntel.avgPredictedHours}h úteis
+                  </div>
+                  <p className="text-[10px] text-slate-400">
+                    Base: {baselineIntel.avgPredictedHours}h úteis sem alterações
+                  </p>
+                </div>
+              </div>
+
+              {/* Simulador Interativo What-If */}
+              <div className="p-4 rounded-2xl bg-gradient-to-r from-cyan-950/35 via-slate-950 to-indigo-950/35 border border-cyan-500/35 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-black text-xs uppercase text-cyan-300 flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4" />
+                      <span>Simulador Preditivo “What-If” (Capacidade x Prazo Real)</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Simule adicionar operadores na bancada ou acelerar o setup CNC e veja instantaneamente o ganho no prazo P50 de todos os pedidos:
+                    </p>
+                  </div>
+                  {(whatIfExtraMembers > 0 || whatIfBoostPct !== 0) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWhatIfExtraMembers(0);
+                        setWhatIfBoostPct(0);
+                      }}
+                      className="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-[11px] cursor-pointer"
+                    >
+                      Resetar Cenário Real
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
+                  <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5">
+                    <div className="flex justify-between font-bold text-[11px]">
+                      <span className="text-slate-300">+ Operadores Adicionais</span>
+                      <span className="text-cyan-300 font-mono">+{whatIfExtraMembers}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={4}
+                      step={1}
+                      value={whatIfExtraMembers}
+                      onChange={(e) => setWhatIfExtraMembers(Number(e.target.value))}
+                      className="w-full accent-cyan-400 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5">
+                    <div className="flex justify-between font-bold text-[11px]">
+                      <span className="text-slate-300">Ganho de Setup / Ritmo (%)</span>
+                      <span className="text-emerald-300 font-mono">
+                        {whatIfBoostPct >= 0 ? `+${whatIfBoostPct}%` : `${whatIfBoostPct}%`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-15}
+                      max={40}
+                      step={5}
+                      value={whatIfBoostPct}
+                      onChange={(e) => setWhatIfBoostPct(Number(e.target.value))}
+                      className="w-full accent-emerald-400 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-900/90 border border-indigo-500/40 space-y-0.5">
+                    <div className="text-[10px] font-black uppercase text-indigo-300">
+                      Impacto Simulado no Backlog
+                    </div>
+                    <div className="text-sm font-black text-white">
+                      {baselineIntel.littlesLawLeadDays - simulatedIntel.littlesLawLeadDays > 0
+                        ? `🚀 Reduz Lead Time em ${(
+                            baselineIntel.littlesLawLeadDays - simulatedIntel.littlesLawLeadDays
+                          ).toFixed(1)} dia(s) útil(eis)`
+                        : baselineIntel.littlesLawLeadDays - simulatedIntel.littlesLawLeadDays < 0
+                        ? `⚠️ Aumenta Lead Time em ${(
+                            simulatedIntel.littlesLawLeadDays - baselineIntel.littlesLawLeadDays
+                          ).toFixed(1)} dia(s)`
+                        : "Ajuste os controles para simular ganho"}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Vazão: {baselineIntel.throughputUnitsPerWeek} →{" "}
+                      <strong className="text-emerald-300">
+                        {simulatedIntel.throughputUnitsPerWeek} un./sem
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Calibração EWMA por Etapa */}
+              <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+                <h3 className="font-black uppercase text-xs text-slate-200 flex items-center gap-1.5">
+                  <Activity className="w-4 h-4 text-cyan-400" />
+                  <span>Modelo EWMA & Capacidade Calibrada por Lista</span>
+                </h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-[10px] font-black uppercase text-slate-400">
+                        <th className="py-2 pr-3">Lista</th>
+                        <th className="py-2 pr-3">Fila Atual</th>
+                        <th className="py-2 pr-3">Horas/Un. (Modelo EWMA)</th>
+                        <th className="py-2 pr-3">Amostras Cronômetro/Hist.</th>
+                        <th className="py-2 pr-3">Variância (CV)</th>
+                        <th className="py-2 text-right">Saturação (ρ)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {simulatedIntel.stageCalibrations.map((sc) => (
+                        <tr key={sc.stageKey} className="hover:bg-slate-900/50">
+                          <td className="py-2 pr-3 font-bold text-white">{sc.stageTitle}</td>
+                          <td className="py-2 pr-3 font-mono text-slate-300">
+                            {sc.queueOrdersCount} ped. ({sc.queueUnitsCount} un.)
+                          </td>
+                          <td className="py-2 pr-3 font-mono font-black text-cyan-300">
+                            {sc.blendedHours}h/un.
+                          </td>
+                          <td className="py-2 pr-3 text-slate-400">
+                            {sc.sampleCount > 0 ? `${sc.sampleCount} amostras reais` : "Prior industrial"}
+                          </td>
+                          <td className="py-2 pr-3 font-mono text-slate-300">
+                            ±{Math.round(sc.cv * 100)}%
+                          </td>
+                          <td className="py-2 text-right font-mono font-black">
+                            <span
+                              className={`px-2 py-0.5 rounded-md ${
+                                sc.utilizationRho >= 1
+                                  ? "bg-rose-500/20 text-rose-300"
+                                  : sc.utilizationRho >= 0.75
+                                  ? "bg-amber-500/20 text-amber-300"
+                                  : "bg-emerald-500/20 text-emerald-300"
+                              }`}
+                            >
+                              {Math.round(sc.utilizationRho * 100)}%
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Previsão Detalhada de Entrega Pedido a Pedido */}
+              <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+                <h3 className="font-black uppercase text-xs text-cyan-300 flex items-center gap-1.5">
+                  <Calendar className="w-4 h-4" />
+                  <span>
+                    Previsão de Entrega por Pedido — Simulação de Fila (
+                    {simulatedIntel.forecasts.filter((f) => f.riskLevel !== "concluido").length} ativos)
+                  </span>
+                </h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-[10px] font-black uppercase text-slate-400">
+                        <th className="py-2 pr-3">Pos.</th>
+                        <th className="py-2 pr-3">Cliente / Pedido</th>
+                        <th className="py-2 pr-3">Espera + Execução</th>
+                        <th className="py-2 pr-3">Previsão P50</th>
+                        <th className="py-2 pr-3">Janela (P20–P80)</th>
+                        <th className="py-2 pr-3">Confiança</th>
+                        <th className="py-2 pr-3">Risco & Gargalo</th>
+                        <th className="py-2 text-right">Abrir</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {simulatedIntel.forecasts
+                        .filter((f) => f.riskLevel !== "concluido")
+                        .map((f) => {
+                          const matched = orders.find((o) => o.$id === f.orderId);
+                          return (
+                            <tr key={f.orderId} className="hover:bg-slate-900/60">
+                              <td className="py-2.5 pr-3 font-mono font-bold text-slate-400">
+                                #{f.queuePositionInStage}
+                              </td>
+                              <td className="py-2.5 pr-3 min-w-[170px]">
+                                <div className="font-black text-white truncate max-w-[210px]">
+                                  {f.customerName}
+                                </div>
+                                <div className="text-[10px] font-mono text-slate-400 flex items-center gap-1.5">
+                                  <span>{f.orderNumber}</span>
+                                  {f.hasActiveTimer && (
+                                    <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+                                      ▶ Timer
+                                    </span>
+                                  )}
+                                  {f.assignedMemberNames.length > 0 && (
+                                    <span className="text-cyan-300 truncate max-w-[100px]">
+                                      • {f.assignedMemberNames.join(", ")}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-2.5 pr-3 font-mono text-slate-300 whitespace-nowrap">
+                                <span className="text-amber-300">{f.queueWaitHours}h fila</span> +{" "}
+                                <span className="text-cyan-300">{f.remainingWorkHours}h prod</span>
+                              </td>
+                              <td className="py-2.5 pr-3 font-black text-white whitespace-nowrap">
+                                {f.predictedShortLabel}
+                              </td>
+                              <td className="py-2.5 pr-3 font-mono text-slate-300 whitespace-nowrap">
+                                {f.windowShortLabel}
+                              </td>
+                              <td className="py-2.5 pr-3 font-mono font-bold text-cyan-300">
+                                {f.confidenceScorePct}%
+                              </td>
+                              <td className="py-2.5 pr-3 min-w-[200px]">
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-black border ${
+                                    f.riskLevel === "atrasado_critico"
+                                      ? "bg-rose-500/20 text-rose-200 border-rose-500/45"
+                                      : f.riskLevel === "risco_atraso"
+                                      ? "bg-orange-500/20 text-orange-200 border-orange-500/45"
+                                      : f.riskLevel === "atencao"
+                                      ? "bg-amber-500/20 text-amber-200 border-amber-500/45"
+                                      : "bg-emerald-500/20 text-emerald-200 border-emerald-500/45"
+                                  }`}
+                                >
+                                  {f.riskLabel}
+                                </span>
+                                <div className="text-[10px] text-slate-400 mt-0.5">
+                                  {f.primaryDriver}
+                                </div>
+                              </td>
+                              <td className="py-2.5 text-right whitespace-nowrap">
+                                {matched && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelectOrder(matched)}
+                                    className="px-2.5 py-1 rounded-lg bg-cyan-600/25 hover:bg-cyan-600/45 border border-cyan-400/45 text-cyan-200 font-bold text-[11px] cursor-pointer"
+                                  >
+                                    Ficha
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "team" && (
+            <div className="space-y-5">
+              {/* OEE Industrial da Oficina */}
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                <div className="p-3.5 rounded-2xl bg-gradient-to-br from-emerald-950/60 to-slate-950 border border-emerald-500/40 space-y-1">
+                  <span className="text-[10px] font-black uppercase text-emerald-300">
+                    OEE Geral da Marcenaria
+                  </span>
+                  <div className="text-2xl font-black text-white font-mono">
+                    {baselineIntel.oeeScorePct}%
+                  </div>
+                  <p className="text-[10px] text-emerald-300 font-bold">
+                    +{baselineIntel.unleashedPotentialPct}% potencial desbloqueável
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
+                  <span className="text-[10px] font-black uppercase text-slate-400">
+                    Disponibilidade & Rastreio
+                  </span>
+                  <div className="text-xl font-black text-cyan-300 font-mono">
+                    {baselineIntel.oeeAvailabilityPct}%
+                  </div>
+                  <p className="text-[10px] text-slate-400">
+                    Cards destravados e rastreados
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
+                  <span className="text-[10px] font-black uppercase text-slate-400">
+                    Performance de Fluxo
+                  </span>
+                  <div className="text-xl font-black text-indigo-300 font-mono">
+                    {baselineIntel.oeePerformancePct}%
+                  </div>
+                  <p className="text-[10px] text-slate-400">
+                    Equilíbrio vs saturação do gargalo
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
+                  <span className="text-[10px] font-black uppercase text-slate-400">
+                    Qualidade / Pontualidade
+                  </span>
+                  <div className="text-xl font-black text-amber-300 font-mono">
+                    {baselineIntel.oeeQualityPct}%
+                  </div>
+                  <p className="text-[10px] text-slate-400">
+                    Taxa sem atrasos ou retrabalhos
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
+                  <span className="text-[10px] font-black uppercase text-slate-400">
+                    Time Ativo & Capacidade
+                  </span>
+                  <div className="text-xl font-black text-white font-mono">
+                    {baselineIntel.teamActiveCount} op.
+                  </div>
+                  <p className="text-[10px] text-slate-400">
+                    {baselineIntel.effectiveDailyCapacityHours}h/dia útil
+                  </p>
+                </div>
+              </div>
+
+              {/* Recomendações Quantificadas de Melhoria */}
+              {baselineIntel.prescriptions.length > 0 && (
+                <div className="p-4 rounded-2xl bg-slate-950 border border-indigo-500/35 space-y-2.5">
+                  <h3 className="font-black uppercase text-xs text-indigo-300 flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4" />
+                    <span>Diagnóstico & Ações para Destravar Produtividade</span>
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {baselineIntel.prescriptions.map((rx) => (
+                      <div
+                        key={rx.id}
+                        className={`p-3 rounded-xl border space-y-1 ${
+                          rx.severity === "alta"
+                            ? "bg-amber-950/25 border-amber-500/45"
+                            : "bg-slate-900 border-slate-800"
+                        }`}
+                      >
+                        <div className="font-black text-white text-xs">{rx.title}</div>
+                        <p className="text-[11px] text-slate-300">{rx.detail}</p>
+                        <div className="text-[10px] font-black text-emerald-300 pt-0.5">
+                          💡 Impacto: {rx.impactSummary}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Scorecard por Membro do Time */}
+              <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="font-black uppercase text-xs text-cyan-300 flex items-center gap-1.5">
+                    <Users className="w-4 h-4" />
+                    <span>Scorecard Individual de Produtividade & Carga WIP</span>
+                  </h3>
+                  {onOpenTeamManager && (
+                    <button
+                      type="button"
+                      onClick={onOpenTeamManager}
+                      className="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-black text-[11px] cursor-pointer"
+                    >
+                      + Cadastrar / Editar Membros
+                    </button>
+                  )}
+                </div>
+
+                {baselineIntel.memberStats.length === 0 ? (
+                  <div className="p-6 rounded-xl border-2 border-dashed border-slate-800 text-center text-slate-400 space-y-2">
+                    <p className="font-bold text-slate-200">
+                      Nenhum operador cadastrado ainda para medir produtividade individual.
+                    </p>
+                    <p className="text-[11px]">
+                      Clique em &quot;+ Cadastrar / Editar Membros&quot; acima para registrar sua equipe e acompanhar tempo focado, carga de cartões e eficiência por unidade.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {baselineIntel.memberStats.map((st) => (
+                      <div
+                        key={st.member.id}
+                        className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className="w-9 h-9 rounded-xl font-black text-xs text-slate-950 flex items-center justify-center shrink-0"
+                              style={{ backgroundColor: st.member.accentHex }}
+                            >
+                              {st.member.shortName}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="font-black text-white text-sm truncate">
+                                {st.member.name}
+                              </div>
+                              <div className="text-[10px] text-slate-400 truncate">
+                                {st.member.role} • {st.member.dailyHours}h/dia
+                              </div>
+                            </div>
+                          </div>
+
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase border ${
+                              st.statusTag === "sobrecarregado"
+                                ? "bg-rose-500/20 text-rose-300 border-rose-500/40"
+                                : st.statusTag === "disponivel"
+                                ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
+                                : st.statusTag === "sem_apontamento"
+                                ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                                : "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                            }`}
+                          >
+                            {st.statusTag.replace("_", " ")}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-1.5 text-center">
+                          <div className="p-1.5 rounded-lg bg-slate-950 border border-slate-800">
+                            <div className="text-[9px] text-slate-400 font-bold">CARDS</div>
+                            <div className="text-xs font-black text-white">
+                              {st.activeOrdersCount} ({st.activeUnitsCount}u)
+                            </div>
+                          </div>
+                          <div className="p-1.5 rounded-lg bg-slate-950 border border-slate-800">
+                            <div className="text-[9px] text-slate-400 font-bold">TIMER</div>
+                            <div className="text-xs font-black text-cyan-300 font-mono">
+                              {st.loggedHoursTotal}h
+                            </div>
+                          </div>
+                          <div className="p-1.5 rounded-lg bg-slate-950 border border-slate-800">
+                            <div className="text-[9px] text-slate-400 font-bold">SESSÕES</div>
+                            <div className="text-xs font-black text-white font-mono">
+                              {st.sessionsCount}
+                            </div>
+                          </div>
+                          <div className="p-1.5 rounded-lg bg-slate-950 border border-slate-800">
+                            <div className="text-[9px] text-slate-400 font-bold">RITMO</div>
+                            <div className="text-xs font-black text-emerald-300 font-mono">
+                              {st.efficiencyIndexPct}%
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-[10px]">
+                            <span className="text-slate-400">Carga WIP simultânea (ideal até 4)</span>
+                            <span className="font-mono font-bold text-slate-200">
+                              {st.wipUtilizationPct}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                st.wipUtilizationPct > 100
+                                  ? "bg-rose-500"
+                                  : st.wipUtilizationPct >= 50
+                                  ? "bg-emerald-500"
+                                  : "bg-cyan-500"
+                              }`}
+                              style={{ width: `${Math.min(100, st.wipUtilizationPct)}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        <p className="text-[10px] text-slate-300 bg-slate-950/70 px-2.5 py-1.5 rounded-lg border border-slate-800/80">
+                          {st.potentialGainHint}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -22,6 +22,7 @@ import {
   Search,
   Settings2,
   Tv,
+  Users,
   Wrench,
   X,
 } from "lucide-react";
@@ -30,8 +31,14 @@ import {
   ProductionStageColumnDef,
   ProductionStageKey,
 } from "@/lib/production/productionStages";
+import {
+  ProductionCardAssignee,
+  ProductionTeamMember,
+  sanitizeCardAssignees,
+} from "@/lib/production/productionTeam";
 import { SanitizedProductionOrder } from "@/lib/production/sanitizeOrderForProduction";
 import { resolveOrderEntryDateIso } from "@/lib/production/productionAnalytics";
+import { computeWorkshopForecastAndTeamIntel } from "@/lib/production/productionForecasting";
 import {
   extractProductionCardSummary,
   handleCabinetImageError,
@@ -40,6 +47,7 @@ import { ProductionKanbanCard } from "./ProductionKanbanCard";
 import { ProductionOrderModal } from "./ProductionOrderModal";
 import { ProductionListManagerModal } from "./ProductionListManagerModal";
 import { ProductionAnalyticsModal } from "./ProductionAnalyticsModal";
+import { ProductionTeamManagerModal } from "./ProductionTeamManagerModal";
 import {
   ProductionOrderPrintModal,
   PrintableOrderData,
@@ -48,6 +56,7 @@ import {
 export interface ProductionKanbanBoardProps {
   orders: SanitizedProductionOrder[];
   columns?: ProductionStageColumnDef[];
+  teamMembers?: ProductionTeamMember[];
   operatorDefaultName: string;
   boardTitle?: string;
   lastSyncTimeStr?: string;
@@ -71,6 +80,21 @@ export interface ProductionKanbanBoardProps {
       executionOrderPatch?: Record<string, any>;
     }
   ) => Promise<void>;
+  onTimerAction?: (
+    orderId: string,
+    action: "start" | "pause" | "finish" | "set_start" | "reset",
+    opts?: {
+      memberId?: string | null;
+      memberName?: string | null;
+      customStartedAt?: string | null;
+      note?: string;
+    }
+  ) => Promise<void>;
+  onUpdateAssignees?: (
+    orderId: string,
+    assignees: ProductionCardAssignee[]
+  ) => Promise<void>;
+  onSaveTeamMembers?: (nextMembers: ProductionTeamMember[]) => Promise<void>;
   onColumnsChange?: (
     nextColumns: ProductionStageColumnDef[],
     nextBoardTitle?: string
@@ -110,6 +134,7 @@ function toPrintableData(order: SanitizedProductionOrder): PrintableOrderData {
 export function ProductionKanbanBoard({
   orders,
   columns,
+  teamMembers = [],
   operatorDefaultName,
   boardTitle = "Linha de Produção — Marcenaria CNC",
   lastSyncTimeStr = "",
@@ -127,6 +152,9 @@ export function ProductionKanbanBoard({
   onToggleIncludeDelivered,
   onMoveStage,
   onSaveMetadata,
+  onTimerAction,
+  onUpdateAssignees,
+  onSaveTeamMembers,
   onColumnsChange,
   onDeleteColumn,
 }: ProductionKanbanBoardProps) {
@@ -142,6 +170,7 @@ export function ProductionKanbanBoard({
   const [onlyMultiUnit, setOnlyMultiUnit] = useState(false);
   const [onlyAlerts, setOnlyAlerts] = useState(false);
   const [colorFilter, setColorFilter] = useState("all");
+  const [memberFilter, setMemberFilter] = useState("all");
   const [compactMode, setCompactMode] = useState(true);
   const [columnCompactOverrides, setColumnCompactOverrides] = useState<Record<string, boolean>>({});
   const [cardCompactOverrides, setCardCompactOverrides] = useState<Record<string, boolean>>({});
@@ -165,8 +194,14 @@ export function ProductionKanbanBoard({
   const [printingOrderId, setPrintingOrderId] = useState<string | null>(null);
   const [zoomPhoto, setZoomPhoto] = useState<{ url: string; title: string } | null>(null);
   const [showAnalyticsModal, setShowAnalyticsModal] = useState(false);
+  const [showTeamManager, setShowTeamManager] = useState(false);
   const [showListManager, setShowListManager] = useState(false);
   const [listManagerFocusKey, setListManagerFocusKey] = useState<string | null>(null);
+
+  const workshopIntel = useMemo(
+    () => computeWorkshopForecastAndTeamIntel(orders, activeColumns, teamMembers),
+    [orders, activeColumns, teamMembers]
+  );
 
   useEffect(() => {
     try {
@@ -244,6 +279,14 @@ export function ProductionKanbanBoard({
       if (colorFilter !== "all") {
         if (!sum.itemsSummary.some((it) => it.color.label === colorFilter)) return false;
       }
+      if (memberFilter !== "all") {
+        const assignees = sanitizeCardAssignees(ord.delivery_address?.executionOrder?.assignedMembers);
+        if (memberFilter === "unassigned") {
+          if (assignees.length > 0) return false;
+        } else if (!assignees.some((a) => a.memberId === memberFilter)) {
+          return false;
+        }
+      }
       if (q) {
         const haystack = [
           ord.order_number,
@@ -266,7 +309,7 @@ export function ProductionKanbanBoard({
       }
       return true;
     });
-  }, [orders, searchQuery, onlyMultiUnit, onlyAlerts, colorFilter]);
+  }, [orders, searchQuery, onlyMultiUnit, onlyAlerts, colorFilter, memberFilter]);
 
   const kpis = useMemo(() => {
     let totalUnits = 0;
@@ -531,11 +574,25 @@ export function ProductionKanbanBoard({
                 type="button"
                 onClick={() => setShowAnalyticsModal(true)}
                 className="min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border bg-slate-900 text-cyan-300 border-cyan-500/40 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition-all"
-                title="Abrir Gestão de Gargalos e Analytics da Fila"
+                title="Abrir Gestão de Gargalos, Previsões e Analytics da Fila"
               >
                 <BarChart3 className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Analytics</span>
               </button>
+
+              {onSaveTeamMembers && (
+                <button
+                  type="button"
+                  onClick={() => setShowTeamManager(true)}
+                  className="min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border bg-slate-900 text-emerald-300 border-emerald-500/40 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition-all"
+                  title="Cadastrar e gerenciar equipe da marcenaria"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">
+                    Time ({teamMembers.filter((m) => m.active !== false).length})
+                  </span>
+                </button>
+              )}
 
               {onColumnsChange && (
                 <button
@@ -663,11 +720,23 @@ export function ProductionKanbanBoard({
                 type="button"
                 onClick={() => setShowAnalyticsModal(true)}
                 className="min-h-[32px] px-2.5 py-1 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-300 border border-cyan-500/45 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
-                title="Abrir Gestão de Filas, Atrasos e Gargalos CNC"
+                title="Abrir Gestão de Filas, Previsões e Produtividade do Time"
               >
                 <BarChart3 className="w-3.5 h-3.5" />
                 <span>Analytics</span>
               </button>
+
+              {onSaveTeamMembers && (
+                <button
+                  type="button"
+                  onClick={() => setShowTeamManager(true)}
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/45 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                  title="Cadastrar e gerenciar membros do time"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Time ({teamMembers.filter((m) => m.active !== false).length})</span>
+                </button>
+              )}
 
               {onColumnsChange && (
                 <button
@@ -792,6 +861,31 @@ export function ProductionKanbanBoard({
                 </div>
               )}
 
+              {teamMembers.length > 0 && (
+                <div className="flex items-center gap-1 px-2 min-h-[32px] bg-slate-950 border border-slate-800 rounded-xl">
+                  <Users className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <select
+                    value={memberFilter}
+                    onChange={(e) => setMemberFilter(e.target.value)}
+                    className="bg-transparent text-xs font-bold text-slate-200 focus:outline-none cursor-pointer"
+                  >
+                    <option value="all" className="bg-slate-900">
+                      Equipe
+                    </option>
+                    <option value="unassigned" className="bg-slate-900">
+                      Sem operador
+                    </option>
+                    {teamMembers
+                      .filter((m) => m.active !== false)
+                      .map((tm) => (
+                        <option key={tm.id} value={tm.id} className="bg-slate-900">
+                          {tm.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={() => setOnlyMultiUnit((p) => !p)}
@@ -836,11 +930,23 @@ export function ProductionKanbanBoard({
                 type="button"
                 onClick={() => setShowAnalyticsModal(true)}
                 className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-300 border-cyan-500/45 inline-flex items-center gap-1 cursor-pointer transition-all"
-                title="Rastreabilidade, Tempo na Fila & Diagnóstico de Atrasos (Demanda vs Técnica)"
+                title="Rastreabilidade, Previsões Monte Carlo & Produtividade do Time"
               >
                 <BarChart3 className="w-3.5 h-3.5" />
                 <span>Analytics</span>
               </button>
+
+              {onSaveTeamMembers && (
+                <button
+                  type="button"
+                  onClick={() => setShowTeamManager(true)}
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border-emerald-500/45 inline-flex items-center gap-1 cursor-pointer transition-all"
+                  title="Cadastrar e gerenciar membros do time"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Time ({teamMembers.filter((m) => m.active !== false).length})</span>
+                </button>
+              )}
 
               {onColumnsChange && (
                 <button
@@ -1197,6 +1303,7 @@ export function ProductionKanbanBoard({
                           order={ord}
                           prevStage={prevStage}
                           nextStage={nextStage}
+                          forecast={workshopIntel.forecastByOrderId[ord.$id]}
                           compactMode={effectiveCardCompact}
                           onToggleCompactCard={(id) =>
                             setCardCompactOverrides((prev) => {
@@ -1221,6 +1328,15 @@ export function ProductionKanbanBoard({
                           onOpenPrintOp={(o) => setPrintingOrderId(o.$id)}
                           onMoveStage={handleMove}
                           onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
+                          onTimerAction={
+                            onTimerAction
+                              ? (orderId, action, member) =>
+                                  onTimerAction(orderId, action, {
+                                    memberId: member?.id,
+                                    memberName: member?.name || operatorDefaultName,
+                                  })
+                              : undefined
+                          }
                         />
                       );
                     })}
@@ -1237,6 +1353,8 @@ export function ProductionKanbanBoard({
         <ProductionOrderModal
           order={activeModalOrder}
           columns={activeColumns}
+          teamMembers={teamMembers}
+          forecast={workshopIntel.forecastByOrderId[activeModalOrder.$id]}
           operatorDefaultName={operatorDefaultName}
           onClose={() => setActiveModalOrderId(null)}
           onOpenPrintOp={(o) => {
@@ -1245,20 +1363,51 @@ export function ProductionKanbanBoard({
           }}
           onMoveStage={handleMove}
           onSaveMetadata={onSaveMetadata}
+          onTimerAction={onTimerAction}
+          onUpdateAssignees={onUpdateAssignees}
+          onOpenTeamManager={
+            onSaveTeamMembers
+              ? () => {
+                  setActiveModalOrderId(null);
+                  setShowTeamManager(true);
+                }
+              : undefined
+          }
           onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
         />
       )}
 
-      {/* Modal MES — Analytics, Gargalos & Causa de Atrasos */}
+      {/* Modal MES — Analytics, Previsões Monte Carlo & Potencial do Time */}
       {showAnalyticsModal && (
         <ProductionAnalyticsModal
           orders={orders}
           columns={activeColumns}
+          teamMembers={teamMembers}
           onClose={() => setShowAnalyticsModal(false)}
           onSelectOrder={(ord) => {
             setShowAnalyticsModal(false);
             setActiveModalOrderId(ord.$id);
           }}
+          onOpenTeamManager={
+            onSaveTeamMembers
+              ? () => {
+                  setShowAnalyticsModal(false);
+                  setShowTeamManager(true);
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {/* Modal de Cadastro e Capacidade da Equipe */}
+      {showTeamManager && onSaveTeamMembers && (
+        <ProductionTeamManagerModal
+          teamMembers={teamMembers}
+          memberStats={workshopIntel.memberStats}
+          columns={activeColumns}
+          orders={orders}
+          onClose={() => setShowTeamManager(false)}
+          onSaveTeamMembers={onSaveTeamMembers}
         />
       )}
 

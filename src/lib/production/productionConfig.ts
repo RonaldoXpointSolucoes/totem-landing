@@ -10,6 +10,10 @@ import {
   ProductionStageColumnDef,
   normalizeProductionColumns,
 } from "./productionStages";
+import {
+  ProductionTeamMember,
+  normalizeProductionTeamMembers,
+} from "./productionTeam";
 
 export const PRODUCTION_SETTINGS_DOC_ID = "production_workshop_config";
 
@@ -17,6 +21,7 @@ export interface ProductionWorkshopConfig {
   pin: string;
   boardTitle: string;
   columns: ProductionStageColumnDef[];
+  teamMembers: ProductionTeamMember[];
   updatedAt: string;
   updatedBy?: string;
 }
@@ -34,6 +39,7 @@ function getDefaultWorkshopConfig(): ProductionWorkshopConfig {
     pin: getFallbackPin(),
     boardTitle: "Linha de Produção — Marcenaria CNC",
     columns: PRODUCTION_STAGE_COLUMNS.map((c) => ({ ...c })),
+    teamMembers: [],
     updatedAt: new Date(0).toISOString(),
     updatedBy: "Sistema Padrão",
   };
@@ -107,6 +113,7 @@ export async function loadProductionWorkshopConfig(options?: {
             ? parsed.boardTitle.trim()
             : "Linha de Produção — Marcenaria CNC",
         columns: normalizeProductionColumns(parsed.columns),
+        teamMembers: normalizeProductionTeamMembers(parsed.teamMembers),
         updatedAt: String(parsed.updatedAt || new Date().toISOString()),
         updatedBy: parsed.updatedBy ? String(parsed.updatedBy) : "Admin",
       };
@@ -148,6 +155,9 @@ export async function saveProductionWorkshopConfig(
     columns: next.columns
       ? normalizeProductionColumns(next.columns)
       : normalizeProductionColumns(current.columns),
+    teamMembers: next.teamMembers
+      ? normalizeProductionTeamMembers(next.teamMembers)
+      : normalizeProductionTeamMembers(current.teamMembers),
     updatedAt: new Date().toISOString(),
     updatedBy: actor,
   };
@@ -202,6 +212,18 @@ export async function saveProductionColumns(
       ...(typeof boardTitle === "string" && boardTitle.trim()
         ? { boardTitle: boardTitle.trim() }
         : {}),
+    },
+    actor
+  );
+}
+
+export async function saveProductionTeamMembers(
+  teamMembers: ReadonlyArray<Partial<ProductionTeamMember> & { name: string }>,
+  actor = "Marcenaria / Gestão"
+): Promise<ProductionWorkshopConfig> {
+  return saveProductionWorkshopConfig(
+    {
+      teamMembers: normalizeProductionTeamMembers(teamMembers),
     },
     actor
   );

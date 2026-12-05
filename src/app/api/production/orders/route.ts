@@ -47,6 +47,7 @@ export async function GET(req: Request) {
       deliveredCount,
       stageCounts,
       columns: activeColumns || undefined,
+      teamMembers: workshopConfig?.teamMembers || [],
       boardTitle: workshopConfig?.boardTitle || "Linha de Produção — Marcenaria CNC",
       canOpenAdmin: session.role === "admin",
       role: session.role,

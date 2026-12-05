@@ -13,6 +13,143 @@ import {
   classifyDemandLevel,
   resolveOrderEntryDateIso,
 } from "./productionAnalytics";
+import {
+  ProductionWorkTimerState,
+  WorkTimerSession,
+} from "./productionTeam";
+
+export function normalizeWorkTimerState(raw: any): ProductionWorkTimerState {
+  if (!raw || typeof raw !== "object") {
+    return {
+      startedAt: null,
+      runningSince: null,
+      accumulatedActiveMs: 0,
+      completedAt: null,
+      activeMemberId: null,
+      activeMemberName: null,
+      sessions: [],
+    };
+  }
+  const sessions: WorkTimerSession[] = Array.isArray(raw.sessions)
+    ? raw.sessions
+        .filter((s: any) => s && typeof s === "object" && s.startedAt && s.endedAt)
+        .slice(-40)
+        .map((s: any) => ({
+          id: String(s.id || `tm_${Date.now()}`),
+          startedAt: String(s.startedAt),
+          endedAt: String(s.endedAt),
+          durationMs: Math.max(0, Number(s.durationMs) || 0),
+          stageKey: String(s.stageKey || "in_production"),
+          stageTitle: String(s.stageTitle || s.stageKey || "Produção"),
+          ...(s.memberId ? { memberId: String(s.memberId) } : {}),
+          ...(s.memberName ? { memberName: String(s.memberName) } : {}),
+          ...(s.note ? { note: String(s.note).slice(0, 140) } : {}),
+        }))
+    : [];
+
+  return {
+    startedAt: raw.startedAt ? String(raw.startedAt) : null,
+    runningSince: raw.runningSince ? String(raw.runningSince) : null,
+    accumulatedActiveMs: Math.max(0, Number(raw.accumulatedActiveMs) || 0),
+    completedAt: raw.completedAt ? String(raw.completedAt) : null,
+    activeMemberId: raw.activeMemberId ? String(raw.activeMemberId) : null,
+    activeMemberName: raw.activeMemberName ? String(raw.activeMemberName) : null,
+    sessions,
+  };
+}
+
+export function applyWorkTimerAction(
+  existingTimerRaw: any,
+  params: {
+    action: "start" | "pause" | "finish" | "set_start" | "reset";
+    stageKey: string;
+    stageTitle: string;
+    memberId?: string | null;
+    memberName?: string | null;
+    customStartedAt?: string | null;
+    note?: string;
+    nowIso?: string;
+  }
+): ProductionWorkTimerState {
+  const timer = normalizeWorkTimerState(existingTimerRaw);
+  const nowIso = params.nowIso || new Date().toISOString();
+
+  const closeActiveSegment = (closeIso: string, noteOverride?: string) => {
+    if (!timer.runningSince) return;
+    const startMs = Date.parse(timer.runningSince);
+    const closeMs = Date.parse(closeIso);
+    const delta = Number.isNaN(startMs) || Number.isNaN(closeMs) ? 0 : Math.max(1000, closeMs - startMs);
+    timer.accumulatedActiveMs += delta;
+    timer.sessions = [
+      ...timer.sessions,
+      {
+        id: `wts_${closeMs}_${Math.random().toString(36).slice(2, 6)}`,
+        startedAt: timer.runningSince,
+        endedAt: closeIso,
+        durationMs: delta,
+        stageKey: params.stageKey,
+        stageTitle: params.stageTitle,
+        ...(timer.activeMemberId ? { memberId: timer.activeMemberId } : {}),
+        ...(timer.activeMemberName ? { memberName: timer.activeMemberName } : {}),
+        ...(noteOverride || params.note ? { note: (noteOverride || params.note || "").slice(0, 140) } : {}),
+      },
+    ].slice(-40);
+    timer.runningSince = null;
+  };
+
+  if (params.action === "reset") {
+    return {
+      startedAt: null,
+      runningSince: null,
+      accumulatedActiveMs: 0,
+      completedAt: null,
+      activeMemberId: null,
+      activeMemberName: null,
+      sessions: [],
+    };
+  }
+
+  if (params.action === "set_start") {
+    const candidate = String(params.customStartedAt || "").trim();
+    if (candidate && !Number.isNaN(Date.parse(candidate))) {
+      timer.startedAt = new Date(candidate).toISOString();
+    }
+    return timer;
+  }
+
+  if (params.action === "pause" || params.action === "finish") {
+    closeActiveSegment(nowIso);
+    if (params.action === "finish") {
+      timer.completedAt = nowIso;
+    }
+    return timer;
+  }
+
+  // "start"
+  if (timer.runningSince) {
+    // Se trocar o membro enquanto o timer está rodando, fecha sessão do membro anterior sem perder tempo!
+    if (
+      params.memberId &&
+      timer.activeMemberId &&
+      params.memberId !== timer.activeMemberId
+    ) {
+      closeActiveSegment(nowIso, `Passagem para ${params.memberName || "próximo operador"}`);
+    } else {
+      if (params.memberId && !timer.activeMemberId) {
+        timer.activeMemberId = params.memberId;
+        timer.activeMemberName = params.memberName || null;
+      }
+      return timer;
+    }
+  }
+
+  timer.startedAt = timer.startedAt || nowIso;
+  timer.runningSince = nowIso;
+  timer.completedAt = null;
+  if (params.memberId !== undefined) timer.activeMemberId = params.memberId || null;
+  if (params.memberName !== undefined) timer.activeMemberName = params.memberName || null;
+  return timer;
+}
 
 function countOrderUnits(order: any): number {
   const items = Array.isArray(order?.items) ? order.items : [];
@@ -231,6 +368,43 @@ export function applyStageTransitionTelemetry(
   // Limita histórico a 30 passagens mantendo JSON leve no Appwrite
   const trimmedHistory = prevHistory.slice(-30);
 
+  // Atualiza temporizador ativo se o card mudar de lista enquanto o cronômetro estiver rodando
+  let nextWorkTimer = prevExec.workTimer
+    ? normalizeWorkTimerState(prevExec.workTimer)
+    : undefined;
+  const prevStageKey = String(prevExec.productionStage || "").trim();
+  if (nextWorkTimer?.runningSince && prevStageKey && prevStageKey !== params.targetStage) {
+    const prevCol = cols.find((c) => c.key === prevStageKey);
+    const paused = applyWorkTimerAction(nextWorkTimer, {
+      action:
+        ["ready_collection", "ready_pickup", "dispatched"].includes(params.targetStage) ||
+        targetCol?.linkedOrderStatus === "ready" ||
+        targetCol?.linkedOrderStatus === "shipped"
+          ? "finish"
+          : "pause",
+      stageKey: prevStageKey,
+      stageTitle: prevCol?.title || prevStageKey,
+      nowIso,
+      note: `Movido para ${targetTitle}`,
+    });
+
+    const isTargetTerminal =
+      ["ready_collection", "ready_pickup", "dispatched"].includes(params.targetStage) ||
+      targetCol?.linkedOrderStatus === "ready" ||
+      targetCol?.linkedOrderStatus === "shipped";
+
+    nextWorkTimer = isTargetTerminal
+      ? paused
+      : applyWorkTimerAction(paused, {
+          action: "start",
+          stageKey: params.targetStage,
+          stageTitle: targetTitle,
+          memberId: paused.activeMemberId,
+          memberName: paused.activeMemberName,
+          nowIso,
+        });
+  }
+
   return {
     ...baseAddr,
     executionOrder: {
@@ -238,6 +412,7 @@ export function applyStageTransitionTelemetry(
       enteredQueueAt,
       entryWipSnapshot,
       stageHistory: trimmedHistory,
+      ...(nextWorkTimer ? { workTimer: nextWorkTimer } : {}),
       productionStage: params.targetStage,
       productionUpdatedAt: nowIso,
       productionUpdatedBy: params.actor.slice(0, 60),

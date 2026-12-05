@@ -2,6 +2,12 @@ import {
   PRODUCTION_STAGE_COLUMNS,
   ProductionStageColumnDef,
 } from "./productionStages";
+import {
+  ProductionCardAssignee,
+  ProductionWorkTimerState,
+  WorkTimerSession,
+  sanitizeCardAssignees,
+} from "./productionTeam";
 import { SanitizedProductionOrder } from "./sanitizeOrderForProduction";
 
 export type DemandLevel = "baixa" | "normal" | "alta" | "critica";
@@ -98,6 +104,11 @@ export interface OrderTraceabilityAnalysis {
   diagnosisCode: AutoDelayDiagnosisCode;
   diagnosisLabel: string;
   diagnosisDetail: string;
+  assignedMembers: ProductionCardAssignee[];
+  workStartedAtIso: string | null;
+  workActiveElapsedMs: number;
+  isTimerRunning: boolean;
+  timerSessionsCount: number;
 }
 
 export interface ColumnAnalyticsStat {
@@ -165,6 +176,61 @@ export function resolveOrderEntryDateIso(order: any): string {
   }
 
   return String(order?.$createdAt || new Date().toISOString());
+}
+
+export function resolveWorkTimerStats(
+  order: any,
+  nowMs = Date.now()
+): {
+  timer: ProductionWorkTimerState;
+  startedAtIso: string | null;
+  runningSinceIso: string | null;
+  isRunning: boolean;
+  activeElapsedMs: number;
+  sessions: WorkTimerSession[];
+} {
+  const raw = order?.delivery_address?.executionOrder?.workTimer;
+  const sessions: WorkTimerSession[] = Array.isArray(raw?.sessions) ? raw.sessions : [];
+  const accumulated = Math.max(0, Number(raw?.accumulatedActiveMs) || 0);
+  const runningSince =
+    typeof raw?.runningSince === "string" && raw.runningSince.trim()
+      ? raw.runningSince.trim()
+      : null;
+  const runningMs =
+    runningSince && !Number.isNaN(Date.parse(runningSince))
+      ? Math.max(0, nowMs - Date.parse(runningSince))
+      : 0;
+  const startedAt =
+    typeof raw?.startedAt === "string" && raw.startedAt.trim()
+      ? raw.startedAt.trim()
+      : sessions[0]?.startedAt || null;
+
+  return {
+    timer: {
+      startedAt,
+      runningSince,
+      accumulatedActiveMs: accumulated,
+      completedAt: raw?.completedAt ? String(raw.completedAt) : null,
+      activeMemberId: raw?.activeMemberId ? String(raw.activeMemberId) : null,
+      activeMemberName: raw?.activeMemberName ? String(raw.activeMemberName) : null,
+      sessions,
+    },
+    startedAtIso: startedAt,
+    runningSinceIso: runningSince,
+    isRunning: Boolean(runningSince),
+    activeElapsedMs: accumulated + runningMs,
+    sessions,
+  };
+}
+
+export function formatStopwatchHms(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (hours > 0) return `${pad(hours)}:${pad(mins)}:${pad(secs)}`;
+  return `${pad(mins)}:${pad(secs)}`;
 }
 
 export function formatOrderDayMonth(order: any): string {
@@ -412,6 +478,9 @@ export function analyzeOrderTraceability(
     diagnosisDetail = "Priorizar conclusão imediata para não ultrapassar o SLA de 5 dias úteis.";
   }
 
+  const timerStats = resolveWorkTimerStats(order, nowMs);
+  const assignedMembers = sanitizeCardAssignees(exec?.assignedMembers);
+
   return {
     orderId: order.$id,
     orderNumber: order.order_number,
@@ -437,6 +506,11 @@ export function analyzeOrderTraceability(
     diagnosisCode,
     diagnosisLabel,
     diagnosisDetail,
+    assignedMembers,
+    workStartedAtIso: timerStats.startedAtIso,
+    workActiveElapsedMs: timerStats.activeElapsedMs,
+    isTimerRunning: timerStats.isRunning,
+    timerSessionsCount: timerStats.sessions.length,
   };
 }
 
@@ -581,6 +655,8 @@ export function buildProductionAnalyticsCsv(
     "Nivel_Demanda_Entrada",
     "Diagnostico_Atraso",
     "Causa_Confirmada",
+    "Membros_Alocados",
+    "Tempo_Cronometro_Ativo",
     ...stageHeaders,
   ];
 
@@ -610,6 +686,8 @@ export function buildProductionAnalyticsCsv(
       a.entryWipSnapshot?.demandLevel ?? "",
       a.diagnosisLabel,
       DELAY_CAUSE_LABELS[a.manualCause],
+      a.assignedMembers.map((m) => m.name).join(" / ") || "-",
+      a.workActiveElapsedMs > 0 ? formatDurationCompact(a.workActiveElapsedMs) : "0m",
       ...stageCols,
     ]
       .map(escapeCsv)

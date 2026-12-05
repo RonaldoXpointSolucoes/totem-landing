@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   Calendar,
   AlertTriangle,
@@ -11,11 +11,14 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
+  Cpu,
   Flame,
   Home,
   MessageSquare,
   Monitor,
   Package,
+  Pause,
+  Play,
   Printer,
   QrCode,
   Truck,
@@ -37,13 +40,18 @@ import {
   analyzeOrderTraceability,
   formatDurationCompact,
   formatOrderDayMonth,
+  formatStopwatchHms,
   resolveOrderEntryDateIso,
+  resolveWorkTimerStats,
 } from "@/lib/production/productionAnalytics";
+import { OrderForecastResult } from "@/lib/production/productionForecasting";
+import { ProductionTeamMember } from "@/lib/production/productionTeam";
 
 export interface ProductionKanbanCardProps {
   order: SanitizedProductionOrder;
   prevStage: ProductionStageColumnDef | null;
   nextStage: ProductionStageColumnDef | null;
+  forecast?: OrderForecastResult;
   compactMode?: boolean;
   onToggleCompactCard?: (orderId: string) => void;
   tvMacro?: boolean;
@@ -55,6 +63,11 @@ export interface ProductionKanbanCardProps {
   onOpenPrintOp: (order: SanitizedProductionOrder) => void;
   onMoveStage: (orderId: string, targetStage: ProductionStageKey) => void;
   onZoomPhoto: (photoUrl: string, title: string) => void;
+  onTimerAction?: (
+    orderId: string,
+    action: "start" | "pause",
+    member?: ProductionTeamMember | null
+  ) => void;
 }
 
 function addBusinessDays(startIso: string, businessDays: number): Date {
@@ -137,6 +150,7 @@ export function ProductionKanbanCard({
   order,
   prevStage,
   nextStage,
+  forecast,
   compactMode = true,
   onToggleCompactCard,
   tvMacro = false,
@@ -148,6 +162,7 @@ export function ProductionKanbanCard({
   onOpenPrintOp,
   onMoveStage,
   onZoomPhoto,
+  onTimerAction,
 }: ProductionKanbanCardProps) {
   const summary = extractProductionCardSummary(order);
   const firstItem = summary.itemsSummary[0];
@@ -168,12 +183,28 @@ export function ProductionKanbanCard({
   const operator = trelloMeta?.assignedOperator || exec?.technicianName || "";
   const dueBadge = getDueBadge(order);
 
+  const rawTimerStats = resolveWorkTimerStats(order);
+  const [liveNowMs, setLiveNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!rawTimerStats.isRunning) return;
+    setLiveNowMs(Date.now());
+    const t = setInterval(() => setLiveNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [rawTimerStats.isRunning, rawTimerStats.runningSinceIso]);
+
+  const timerStats = rawTimerStats.isRunning
+    ? resolveWorkTimerStats(order, liveNowMs)
+    : rawTimerStats;
+  const stopwatchLabel = formatStopwatchHms(timerStats.activeElapsedMs);
+
   const shortOrderCode = order.order_number
     ? `#${order.order_number.slice(-8)}`
     : `#${order.$id.slice(0, 8)}`;
   const orderDateShort = formatOrderDayMonth(order);
-  const trace = analyzeOrderTraceability(order);
+  const trace = analyzeOrderTraceability(order, undefined, rawTimerStats.isRunning ? liveNowMs : undefined);
   const queueTimeCompact = formatDurationCompact(trace.currentStageElapsedMs);
+  const assignees = trace.assignedMembers;
 
   if (compactMode) {
     return (
@@ -282,6 +313,51 @@ export function ProductionKanbanCard({
                 >
                   <Clock className="w-2.5 h-2.5 shrink-0" />
                   <span>{queueTimeCompact}</span>
+                </span>
+              )}
+              {(timerStats.isRunning || timerStats.activeElapsedMs > 0) && (
+                <span
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md font-mono font-black leading-none border ${
+                    timerStats.isRunning
+                      ? "bg-emerald-500/25 text-emerald-200 border-emerald-400/60 animate-pulse"
+                      : "bg-slate-800 text-cyan-300 border-slate-700"
+                  }`}
+                  title={`Cronômetro de trabalho: ${stopwatchLabel}`}
+                >
+                  {timerStats.isRunning ? "▶" : "⏸"} {stopwatchLabel}
+                </span>
+              )}
+              {forecast && forecast.riskLevel !== "concluido" && (
+                <span
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md font-bold leading-none border ${
+                    forecast.riskLevel === "atrasado_critico"
+                      ? "bg-rose-500/20 text-rose-200 border-rose-500/45"
+                      : forecast.riskLevel === "risco_atraso" || forecast.riskLevel === "atencao"
+                      ? "bg-amber-500/20 text-amber-200 border-amber-500/45"
+                      : "bg-cyan-500/15 text-cyan-200 border-cyan-500/40"
+                  }`}
+                  title={`Previsão P50: ${forecast.predictedShortLabel} (${forecast.windowShortLabel} • Confiança ${forecast.confidenceScorePct}%)`}
+                >
+                  Prev {forecast.predictedShortLabel.replace(/\s*\(.*\)/, "").slice(0, 9)}
+                </span>
+              )}
+              {assignees.length > 0 && (
+                <span className="inline-flex items-center -space-x-1">
+                  {assignees.slice(0, 3).map((m) => (
+                    <span
+                      key={m.memberId}
+                      className="w-4 h-4 rounded-full text-[8px] font-black text-slate-950 inline-flex items-center justify-center ring-1 ring-slate-900"
+                      style={{ backgroundColor: m.accentHex || "#06b6d4" }}
+                      title={`${m.name}${m.role ? ` (${m.role})` : ""}`}
+                    >
+                      {m.shortName || m.name.slice(0, 2).toUpperCase()}
+                    </span>
+                  ))}
+                  {assignees.length > 3 && (
+                    <span className="w-4 h-4 rounded-full bg-slate-700 text-white text-[8px] font-black inline-flex items-center justify-center ring-1 ring-slate-900">
+                      +{assignees.length - 3}
+                    </span>
+                  )}
                 </span>
               )}
               {order.delivery_address?.city && (
@@ -621,12 +697,30 @@ export function ProductionKanbanCard({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 text-[10px] text-slate-300 font-bold">
-            {operator && (
-              <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 inline-flex items-center gap-1 max-w-[90px] truncate">
-                <User className="w-2.5 h-2.5 text-cyan-400 shrink-0" />
-                <span className="truncate">{operator}</span>
-              </span>
+          <div className="flex items-center gap-1.5 text-[10px] text-slate-300 font-bold flex-wrap">
+            {assignees.length > 0 ? (
+              <div className="flex items-center gap-1 flex-wrap">
+                {assignees.map((m) => (
+                  <span
+                    key={m.memberId}
+                    className="px-1.5 py-0.5 rounded-md bg-slate-800 border border-slate-700 inline-flex items-center gap-1"
+                    title={m.role || m.name}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: m.accentHex || "#06b6d4" }}
+                    />
+                    <span className="truncate max-w-[85px]">{m.name}</span>
+                  </span>
+                ))}
+              </div>
+            ) : (
+              operator && (
+                <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 inline-flex items-center gap-1 max-w-[90px] truncate">
+                  <User className="w-2.5 h-2.5 text-cyan-400 shrink-0" />
+                  <span className="truncate">{operator}</span>
+                </span>
+              )
             )}
             {commentsCount > 0 && (
               <span className="px-1.5 py-0.5 rounded bg-slate-800 inline-flex items-center gap-0.5">
@@ -635,6 +729,73 @@ export function ProductionKanbanCard({
               </span>
             )}
           </div>
+        </div>
+
+        {/* Cronômetro direto + Previsão Preditiva no card detalhado */}
+        <div className="px-2.5 py-2 rounded-xl bg-slate-950/90 border border-slate-800 flex items-center justify-between gap-2 text-[10px]">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {onTimerAction && !trace.isCompleted && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTimerAction(order.$id, timerStats.isRunning ? "pause" : "start", null);
+                }}
+                className={`px-2 py-1 rounded-lg font-black inline-flex items-center gap-1 cursor-pointer shrink-0 transition-all ${
+                  timerStats.isRunning
+                    ? "bg-amber-500/25 hover:bg-amber-500/40 text-amber-200 border border-amber-400/50"
+                    : "bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-200 border border-emerald-500/50"
+                }`}
+                title={timerStats.isRunning ? "Pausar cronômetro" : "Iniciar cronômetro neste card"}
+              >
+                {timerStats.isRunning ? (
+                  <>
+                    <Pause className="w-3 h-3" />
+                    <span>Pausar</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3 h-3" />
+                    <span>Iniciar</span>
+                  </>
+                )}
+              </button>
+            )}
+            <div className="min-w-0">
+              <div
+                className={`font-mono font-black ${
+                  timerStats.isRunning ? "text-emerald-300 animate-pulse" : "text-slate-200"
+                }`}
+              >
+                ⏱ {stopwatchLabel}
+              </div>
+              {timerStats.startedAtIso && (
+                <div className="text-[9px] text-slate-400 truncate">
+                  Início{" "}
+                  {new Date(timerStats.startedAtIso).toLocaleDateString("pt-BR", {
+                    day: "2-digit",
+                    month: "2-digit",
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {forecast && forecast.riskLevel !== "concluido" && (
+            <div
+              onClick={() => onOpenModal(order)}
+              className="text-right cursor-pointer min-w-0"
+              title={`${forecast.primaryDriver} • Confiança ${forecast.confidenceScorePct}%`}
+            >
+              <div className="inline-flex items-center gap-1 font-black text-cyan-300">
+                <Cpu className="w-3 h-3 shrink-0" />
+                <span>Prev {forecast.predictedShortLabel}</span>
+              </div>
+              <div className="text-[9px] text-slate-400 font-mono">
+                Janela {forecast.windowShortLabel} • {forecast.confidenceScorePct}%
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Rastreabilidade rápida no card detalhado: Tempo na fila + WIP na entrada */}

@@ -14,12 +14,15 @@ import {
   isValidProductionStage,
   validateProductionTransition,
   buildStatusUpdateForProductionStage,
+  resolveOrderProductionStage,
 } from "@/lib/production/productionStages";
 import { loadProductionWorkshopConfig } from "@/lib/production/productionConfig";
 import {
   applyStageTransitionTelemetry,
+  applyWorkTimerAction,
   computeCurrentWorkshopWipSnapshot,
 } from "@/lib/production/productionTelemetryServer";
+import { sanitizeCardAssignees } from "@/lib/production/productionTeam";
 import {
   isOrderEligibleForProduction,
   mergeProductionExecutionPatch,
@@ -140,14 +143,89 @@ export async function PATCH(
       }
     }
 
+    const extraExecPatch: Record<string, any> =
+      body?.executionOrderPatch && typeof body.executionOrderPatch === "object"
+        ? { ...body.executionOrderPatch }
+        : {};
+    const extraTrelloPatch: Record<string, any> | undefined =
+      body?.trelloCard && typeof body.trelloCard === "object" ? { ...body.trelloCard } : undefined;
+
+    if (Array.isArray(body?.assignedMembers)) {
+      const cleanedMembers = sanitizeCardAssignees(body.assignedMembers);
+      extraExecPatch.assignedMembers = cleanedMembers;
+      extraExecPatch.technicianName = cleanedMembers.map((m) => m.name).join(", ");
+    }
+
+    if (body?.timerAction && typeof body.timerAction === "object") {
+      const act = String(body.timerAction.action || "").trim() as
+        | "start"
+        | "pause"
+        | "finish"
+        | "set_start"
+        | "reset";
+      if (["start", "pause", "finish", "set_start", "reset"].includes(act)) {
+        const currentStageKey =
+          nextStage ||
+          resolveOrderProductionStage(baseOrder, activeColumns) ||
+          "pre_production";
+        const currentCol = (activeColumns || []).find((c) => c.key === currentStageKey);
+        const currentTimer = telemetryAddr?.executionOrder?.workTimer;
+        const memberIdFromReq =
+          body.timerAction.memberId !== undefined
+            ? String(body.timerAction.memberId || "").trim() || null
+            : undefined;
+        const memberNameFromReq =
+          body.timerAction.memberName !== undefined
+            ? String(body.timerAction.memberName || "").trim() || null
+            : body?.operatorName
+            ? operatorName
+            : undefined;
+
+        const nextTimer = applyWorkTimerAction(currentTimer, {
+          action: act,
+          stageKey: currentStageKey,
+          stageTitle: currentCol?.title || currentStageKey,
+          memberId: memberIdFromReq,
+          memberName: memberNameFromReq,
+          customStartedAt: body.timerAction.customStartedAt,
+          note: body.timerAction.note,
+        });
+        extraExecPatch.workTimer = nextTimer;
+
+        // Auto-vincula membro ao card se iniciou timer com um memberId cadastrado e ainda não estava atribuído
+        if (act === "start" && memberIdFromReq && memberNameFromReq) {
+          const existingList = sanitizeCardAssignees(
+            extraExecPatch.assignedMembers ??
+              telemetryAddr?.executionOrder?.assignedMembers ??
+              []
+          );
+          if (!existingList.some((m) => m.memberId === memberIdFromReq)) {
+            const tmMatch = (workshopConfig?.teamMembers || []).find(
+              (tm) => tm.id === memberIdFromReq
+            );
+            const mergedList = [
+              ...existingList,
+              {
+                memberId: memberIdFromReq,
+                name: memberNameFromReq,
+                ...(tmMatch?.shortName ? { shortName: tmMatch.shortName } : {}),
+                ...(tmMatch?.role ? { role: tmMatch.role } : {}),
+                ...(tmMatch?.accentHex ? { accentHex: tmMatch.accentHex } : {}),
+                assignedAt: new Date().toISOString(),
+              },
+            ];
+            extraExecPatch.assignedMembers = mergedList;
+            extraExecPatch.technicianName = mergedList.map((m) => m.name).join(", ");
+          }
+        }
+      }
+    }
+
     const mergedAddr = mergeProductionExecutionPatch(telemetryAddr, {
       productionStage: nextStage,
-      trelloCard:
-        body?.trelloCard && typeof body.trelloCard === "object" ? body.trelloCard : undefined,
+      trelloCard: extraTrelloPatch,
       executionOrderPatch:
-        body?.executionOrderPatch && typeof body.executionOrderPatch === "object"
-          ? body.executionOrderPatch
-          : undefined,
+        Object.keys(extraExecPatch).length > 0 ? extraExecPatch : undefined,
       operatorName,
     });
 

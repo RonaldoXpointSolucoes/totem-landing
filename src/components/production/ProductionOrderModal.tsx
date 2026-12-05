@@ -1,13 +1,15 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   Camera,
+  Check,
   CheckCircle2,
   CheckSquare,
   Clock,
+  Cpu,
   FileText,
   Gauge,
   History,
@@ -15,11 +17,17 @@ import {
   MessageSquare,
   Monitor,
   Package,
+  Pause,
+  Play,
   Printer,
+  RotateCcw,
   Send,
+  Square,
   Trash2,
   Truck,
   User,
+  UserPlus,
+  Users,
   Wrench,
   X,
   XCircle,
@@ -37,7 +45,14 @@ import {
   DelayRootCause,
   formatDurationCompact,
   formatDurationVerbose,
+  formatStopwatchHms,
+  resolveWorkTimerStats,
 } from "@/lib/production/productionAnalytics";
+import { OrderForecastResult } from "@/lib/production/productionForecasting";
+import {
+  ProductionCardAssignee,
+  ProductionTeamMember,
+} from "@/lib/production/productionTeam";
 import {
   extractProductionCardSummary,
   handleCabinetImageError,
@@ -48,6 +63,8 @@ import { resolveKitEquipmentSummary, buildOrderDeliveryChecklist } from "@/modul
 export interface ProductionOrderModalProps {
   order: SanitizedProductionOrder;
   columns?: ProductionStageColumnDef[];
+  teamMembers?: ProductionTeamMember[];
+  forecast?: OrderForecastResult;
   operatorDefaultName: string;
   onClose: () => void;
   onOpenPrintOp: (order: SanitizedProductionOrder) => void;
@@ -59,25 +76,84 @@ export interface ProductionOrderModalProps {
       executionOrderPatch?: Record<string, any>;
     }
   ) => Promise<void>;
+  onTimerAction?: (
+    orderId: string,
+    action: "start" | "pause" | "finish" | "set_start" | "reset",
+    opts?: {
+      memberId?: string | null;
+      memberName?: string | null;
+      customStartedAt?: string | null;
+      note?: string;
+    }
+  ) => Promise<void>;
+  onUpdateAssignees?: (
+    orderId: string,
+    assignees: ProductionCardAssignee[]
+  ) => Promise<void>;
+  onOpenTeamManager?: () => void;
   onZoomPhoto: (photoUrl: string, title: string) => void;
+}
+
+function toDatetimeLocalValue(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
 }
 
 export function ProductionOrderModal({
   order,
   columns,
+  teamMembers = [],
+  forecast,
   operatorDefaultName,
   onClose,
   onOpenPrintOp,
   onMoveStage,
   onSaveMetadata,
+  onTimerAction,
+  onUpdateAssignees,
+  onOpenTeamManager,
   onZoomPhoto,
 }: ProductionOrderModalProps) {
   const stageColumns = columns && columns.length > 0 ? columns : PRODUCTION_STAGE_COLUMNS;
-  const trace = analyzeOrderTraceability(order, stageColumns);
+  const rawTimerStats = resolveWorkTimerStats(order);
+  const [liveNowMs, setLiveNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!rawTimerStats.isRunning) return;
+    setLiveNowMs(Date.now());
+    const interval = setInterval(() => setLiveNowMs(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [rawTimerStats.isRunning, rawTimerStats.runningSinceIso]);
+
+  const timerStats = rawTimerStats.isRunning
+    ? resolveWorkTimerStats(order, liveNowMs)
+    : rawTimerStats;
+  const trace = analyzeOrderTraceability(
+    order,
+    stageColumns,
+    rawTimerStats.isRunning ? liveNowMs : undefined
+  );
   const summary = extractProductionCardSummary(order);
   const addr = order.delivery_address || {};
   const exec = addr.executionOrder || {};
   const trelloMeta = exec.trelloCard || {};
+
+  const activeTeamMembers = teamMembers.filter((m) => m.active !== false);
+  const cardAssignees = trace.assignedMembers;
+  const [timerOperatorId, setTimerOperatorId] = useState<string>(
+    timerStats.timer.activeMemberId || cardAssignees[0]?.memberId || ""
+  );
+  const [customStartInput, setCustomStartInput] = useState<string>(
+    toDatetimeLocalValue(timerStats.startedAtIso)
+  );
+  useEffect(() => {
+    setCustomStartInput(toDatetimeLocalValue(timerStats.startedAtIso));
+  }, [timerStats.startedAtIso]);
 
   const initialChecklist: Array<{ id: string; text: string; done: boolean }> =
     Array.isArray(trelloMeta.checklist) && trelloMeta.checklist.length > 0
@@ -409,6 +485,281 @@ export function ProductionOrderModal({
               <p className="text-sm font-extrabold text-white">{summary.customerNotes}</p>
             </div>
           )}
+
+          {/* Cronômetro de Trabalho, Data de Início, Equipe no Cartão & Previsão Preditiva */}
+          <div className="p-4 rounded-2xl bg-slate-950 border border-cyan-500/35 space-y-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Esquerda: Cronômetro & Data de Início */}
+              <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-black uppercase text-[11px] text-emerald-300 flex items-center gap-1.5">
+                    <Clock className="w-4 h-4" />
+                    <span>Cronômetro & Data de Início</span>
+                  </span>
+                  <span
+                    className={`font-mono font-black text-lg px-2.5 py-0.5 rounded-xl border ${
+                      timerStats.isRunning
+                        ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/60 animate-pulse"
+                        : "bg-slate-950 text-white border-slate-700"
+                    }`}
+                  >
+                    {formatStopwatchHms(timerStats.activeElapsedMs)}
+                  </span>
+                </div>
+
+                {onTimerAction && !trace.isCompleted && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeTeamMembers.length > 0 && (
+                      <select
+                        value={timerOperatorId}
+                        onChange={(e) => setTimerOperatorId(e.target.value)}
+                        className="flex-1 min-w-[140px] min-h-[38px] px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold text-xs cursor-pointer"
+                      >
+                        <option value="">Operador ativo ({operatorDefaultName})</option>
+                        {activeTeamMembers.map((tm) => (
+                          <option key={tm.id} value={tm.id}>
+                            {tm.name} ({tm.role})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {timerStats.isRunning ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onTimerAction(order.$id, "pause", {});
+                          }}
+                          className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs inline-flex items-center gap-1.5 cursor-pointer shadow"
+                        >
+                          <Pause className="w-3.5 h-3.5" />
+                          <span>Pausar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onTimerAction(order.$id, "finish", {});
+                          }}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Square className="w-3.5 h-3.5" />
+                          <span>Concluir</span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const picked = activeTeamMembers.find((m) => m.id === timerOperatorId);
+                          await onTimerAction(order.$id, "start", {
+                            memberId: picked?.id || null,
+                            memberName: picked?.name || operatorDefaultName || "Marcenaria CNC",
+                          });
+                        }}
+                        className="min-h-[38px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs inline-flex items-center gap-1.5 cursor-pointer shadow"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>{timerStats.activeElapsedMs > 0 ? "Retomar" : "Iniciar Produção"}</span>
+                      </button>
+                    )}
+
+                    {timerStats.activeElapsedMs > 0 && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onTimerAction(order.$id, "reset", {});
+                        }}
+                        className="min-h-[38px] p-2 rounded-xl bg-slate-950 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-slate-800 cursor-pointer"
+                        title="Zerar cronômetro"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-end gap-2 pt-1">
+                  <div className="flex-1 min-w-[175px]">
+                    <label className="block text-[9px] font-black uppercase text-slate-400 mb-1">
+                      Data / Hora Real de Início
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={customStartInput}
+                      onChange={(e) => setCustomStartInput(e.target.value)}
+                      className="w-full min-h-[36px] px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono text-[11px]"
+                    />
+                  </div>
+                  {onTimerAction && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!customStartInput) return;
+                        await onTimerAction(order.$id, "set_start", {
+                          customStartedAt: new Date(customStartInput).toISOString(),
+                        });
+                      }}
+                      className="min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 font-black text-[11px] cursor-pointer"
+                    >
+                      Aplicar Início
+                    </button>
+                  )}
+                </div>
+
+                {timerStats.sessions.length > 0 && (
+                  <div className="pt-2 border-t border-slate-800 space-y-1 max-h-24 overflow-y-auto">
+                    <div className="text-[9px] font-black uppercase text-slate-400">
+                      Sessões Apontadas ({timerStats.sessions.length})
+                    </div>
+                    {[...timerStats.sessions].reverse().map((s) => (
+                      <div
+                        key={s.id}
+                        className="flex items-center justify-between gap-2 text-[10px] text-slate-300 font-mono"
+                      >
+                        <span className="truncate">
+                          {s.stageTitle} {s.memberName ? `• ${s.memberName}` : ""}
+                        </span>
+                        <span className="font-black text-emerald-300 shrink-0">
+                          {formatDurationCompact(s.durationMs)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Direita: Membros Alocados + Previsão Preditiva */}
+              <div className="space-y-3">
+                <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black uppercase text-[11px] text-cyan-300 flex items-center gap-1.5">
+                      <Users className="w-4 h-4" />
+                      <span>Membros Alocados ({cardAssignees.length})</span>
+                    </span>
+                    {onOpenTeamManager && (
+                      <button
+                        type="button"
+                        onClick={onOpenTeamManager}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-200 border border-cyan-500/40 text-[10px] font-black inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <UserPlus className="w-3 h-3" />
+                        <span>Cadastrar Time</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {activeTeamMembers.length === 0 ? (
+                    <p className="text-[11px] text-slate-400">
+                      Cadastre os membros do time para vincular operadores a este pedido em 1 clique.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeTeamMembers.map((tm) => {
+                        const isAssigned = cardAssignees.some((a) => a.memberId === tm.id);
+                        return (
+                          <button
+                            key={tm.id}
+                            type="button"
+                            onClick={async () => {
+                              if (!onUpdateAssignees) return;
+                              const nextAssignees = isAssigned
+                                ? cardAssignees.filter((a) => a.memberId !== tm.id)
+                                : [
+                                    ...cardAssignees,
+                                    {
+                                      memberId: tm.id,
+                                      name: tm.name,
+                                      shortName: tm.shortName,
+                                      role: tm.role,
+                                      accentHex: tm.accentHex,
+                                      assignedAt: new Date().toISOString(),
+                                    },
+                                  ];
+                              setAssignedOperator(
+                                nextAssignees.map((m) => m.name).join(", ")
+                              );
+                              await onUpdateAssignees(order.$id, nextAssignees);
+                            }}
+                            className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                              isAssigned
+                                ? "bg-cyan-600/25 text-white border-cyan-400 shadow"
+                                : "bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-600"
+                            }`}
+                          >
+                            <span
+                              className="w-4 h-4 rounded-full text-[9px] font-black text-slate-950 flex items-center justify-center shrink-0"
+                              style={{ backgroundColor: tm.accentHex }}
+                            >
+                              {tm.shortName}
+                            </span>
+                            <span>{tm.name}</span>
+                            {isAssigned && <Check className="w-3 h-3 text-cyan-300" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {forecast && forecast.riskLevel !== "concluido" && (
+                  <div className="p-3.5 rounded-2xl bg-gradient-to-br from-indigo-950/60 to-slate-900 border border-indigo-500/40 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-black uppercase text-[11px] text-indigo-300 flex items-center gap-1.5">
+                        <Cpu className="w-4 h-4" />
+                        <span>Previsão Preditiva (Monte Carlo)</span>
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-black border ${
+                          forecast.riskLevel === "atrasado_critico"
+                            ? "bg-rose-500/20 text-rose-200 border-rose-500/50"
+                            : forecast.riskLevel === "risco_atraso" || forecast.riskLevel === "atencao"
+                            ? "bg-amber-500/20 text-amber-200 border-amber-500/50"
+                            : "bg-emerald-500/20 text-emerald-200 border-emerald-500/50"
+                        }`}
+                      >
+                        {forecast.riskLabel}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <div className="text-[9px] font-bold uppercase text-slate-400">
+                          Entrega Estimada (P50)
+                        </div>
+                        <div className="text-sm font-black text-white">
+                          {forecast.predictedShortLabel}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] font-bold uppercase text-slate-400">
+                          Janela P20–P80
+                        </div>
+                        <div className="text-xs font-mono font-black text-cyan-300">
+                          {forecast.windowShortLabel}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] font-bold uppercase text-slate-400">
+                          Confiança / Fila
+                        </div>
+                        <div className="text-xs font-mono font-black text-emerald-300">
+                          {forecast.confidenceScorePct}% • #{forecast.queuePositionInStage}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-[10px] text-slate-300 pt-0.5">
+                      <strong className="text-cyan-300">
+                        {forecast.queueWaitHours}h espera + {forecast.remainingWorkHours}h execução
+                      </strong>{" "}
+                      ({forecast.complexityWeight}x complexidade) — {forecast.primaryDriver}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
 
           {/* Rastreabilidade MES, Tempo em Cada Fila & Causa de Atraso */}
           <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3.5">
