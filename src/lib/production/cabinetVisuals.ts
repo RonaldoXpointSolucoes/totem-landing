@@ -15,10 +15,12 @@ export interface ProductionItemVisualSummary {
   color: ColorSwatchSpec;
   kitModeLabel: string;
   monitorLabel: string;
+  monitorShortLabel: string;
   monitorRemoved: boolean;
   monitorCustom: boolean;
   cutoutSummary: string;
   printerLabel: string;
+  printerShortLabel: string;
   printerRemoved: boolean;
   printerCustom: boolean;
   readerOrPinpadLabel: string;
@@ -117,7 +119,8 @@ function resolveShortCabinetType(cabinetName?: string | null): string {
 }
 
 /**
- * Retorna a imagem WebP local homologada conforme modelo do gabinete e cor escolhida.
+ * Retorna a imagem WebP local homologada conforme os 9 pares reais:
+ * Modelo (Parede, Balcão, Piso) × Cor (Branco, Preto, Black & White).
  */
 export function resolveLocalCabinetFallbackImageUrl(
   cabinetName?: string | null,
@@ -128,22 +131,57 @@ export function resolveLocalCabinetFallbackImageUrl(
   const isBlack = swatch.primaryHex === "#18181b" && !swatch.isDual;
 
   if (nameLower.includes("balc") || nameLower.includes("mesa")) {
+    if (swatch.isDual) return "/images/totems/countertop/balcao-black-white-1.webp";
     return isBlack
-      ? "/images/totems/countertop/countertop-black-13.webp"
-      : "/images/totems/countertop/countertop-white-1.webp";
+      ? "/images/totems/countertop/balcao-preto-10.webp"
+      : "/images/totems/countertop/balcao-branco-4.webp";
   }
 
   if (nameLower.includes("parede")) {
-    if (swatch.isDual) return "/images/totems/wall/wall-black-white-39.webp";
+    if (swatch.isDual) return "/images/totems/wall/wall-black-white-42.webp";
     return isBlack
-      ? "/images/totems/wall/wall-black-18.webp"
+      ? "/images/totems/wall/parede-preto-1.webp"
       : "/images/totems/wall/wall-white-1.webp";
   }
 
   if (swatch.isDual) return "/images/totems/led/led-black-white-8.webp";
   return isBlack
     ? "/images/totems/floor/floor-black-31.webp"
-    : "/images/totems/floor/floor-white-1.webp";
+    : "/images/totems/floor/base-branco-20.webp";
+}
+
+function urlMatchesTargetColor(url: unknown, swatch: ColorSwatchSpec): boolean {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  // Prefere ativos locais homologados (/images/totems/...) evitando URLs externas legadas
+  if (!trimmed.startsWith("/")) return false;
+  const low = trimmed.toLowerCase();
+  if (low.endsWith(".svg")) return false;
+
+  const hasDualToken =
+    low.includes("black-white") ||
+    low.includes("black_white") ||
+    low.includes("bicolor") ||
+    (low.includes("preto") && low.includes("branco"));
+  const hasBlackToken = low.includes("preto") || low.includes("black");
+  const hasWhiteToken = low.includes("branco") || low.includes("white");
+
+  if (swatch.isDual) return hasDualToken;
+  const isBlack = swatch.primaryHex === "#18181b";
+  if (isBlack) return hasBlackToken && !hasDualToken && !hasWhiteToken;
+  if (swatch.primaryHex === "#f8fafc") return hasWhiteToken && !hasDualToken && !hasBlackToken;
+  return false;
+}
+
+function urlMatchesTargetCabinet(url: string, cabinetNameLower: string): boolean {
+  const low = url.toLowerCase();
+  if (cabinetNameLower.includes("balc") || cabinetNameLower.includes("mesa")) {
+    return low.includes("balc") || low.includes("countertop");
+  }
+  if (cabinetNameLower.includes("parede")) {
+    return low.includes("parede") || low.includes("wall");
+  }
+  return low.includes("piso") || low.includes("base") || low.includes("floor") || low.includes("led");
 }
 
 /**
@@ -161,27 +199,25 @@ export function handleCabinetImageError(
 }
 
 /**
- * Resolve a foto real do gabinete considerando ficha salva, catálogo dinâmico e imagens locais WebP homologadas.
+ * Resolve a foto real do gabinete respeitando obrigatoriamente o par Modelo × Cor
+ * (Parede, Balcão, Piso × Branco, Preto, Black & White).
  */
 export function resolveCabinetImageUrl(
   item: any,
   sheet?: any,
   catalogModels?: any[]
 ): string {
-  const sheetImages = sheet?.dimensionsMm?.images;
-  if (Array.isArray(sheetImages) && sheetImages.length > 0) {
-    const valid = sheetImages.find(
-      (u: unknown) =>
-        typeof u === "string" &&
-        (u.startsWith("http") || u.startsWith("/")) &&
-        !u.toLowerCase().endsWith(".svg")
-    );
-    if (valid) return valid;
-  }
-
   const nameLower = String(item?.cabinet_name || "").toLowerCase();
   const swatch = extractColorSwatch(item?.color_name);
-  const isBlack = swatch.primaryHex === "#18181b" && !swatch.isDual;
+
+  const sheetImages = sheet?.dimensionsMm?.images;
+  if (Array.isArray(sheetImages) && sheetImages.length > 0) {
+    const exactSheet = sheetImages.find(
+      (u: unknown) =>
+        urlMatchesTargetColor(u, swatch) && urlMatchesTargetCabinet(String(u), nameLower)
+    );
+    if (exactSheet) return exactSheet;
+  }
 
   if (Array.isArray(catalogModels) && catalogModels.length > 0) {
     const matched = catalogModels.find((m: any) => {
@@ -201,28 +237,115 @@ export function resolveCabinetImageUrl(
             : matched.dimensions;
         const imgs = Array.isArray(dims?.images) ? dims.images : matched.images;
         if (Array.isArray(imgs) && imgs.length > 0) {
-          const colorHit = imgs.find((u: string) => {
-            const uLow = String(u || "").toLowerCase();
-            if (swatch.isDual) return uLow.includes("black-white") || uLow.includes("bicolor");
-            return isBlack ? uLow.includes("preto") || uLow.includes("black") : uLow.includes("branco") || uLow.includes("white");
-          });
-          if (colorHit && !colorHit.endsWith(".svg")) return colorHit;
-          const firstNonSvg = imgs.find((u: string) => typeof u === "string" && !u.endsWith(".svg"));
-          if (firstNonSvg) return firstNonSvg;
+          const colorHit = imgs.find(
+            (u: unknown) =>
+              urlMatchesTargetColor(u, swatch) && urlMatchesTargetCabinet(String(u), nameLower)
+          );
+          if (colorHit) return String(colorHit);
         }
       } catch {
-        // Segue para fallback estático
+        // Segue para fallback estático homologado por cor e modelo
       }
-      if (matched.main_image && !String(matched.main_image).endsWith(".svg")) {
+      if (
+        matched.main_image &&
+        urlMatchesTargetColor(matched.main_image, swatch) &&
+        urlMatchesTargetCabinet(String(matched.main_image), nameLower)
+      ) {
         return matched.main_image;
       }
-      if (matched.mainImage && !String(matched.mainImage).endsWith(".svg")) {
+      if (
+        matched.mainImage &&
+        urlMatchesTargetColor(matched.mainImage, swatch) &&
+        urlMatchesTargetCabinet(String(matched.mainImage), nameLower)
+      ) {
         return matched.mainImage;
       }
     }
   }
 
   return resolveLocalCabinetFallbackImageUrl(item?.cabinet_name, item?.color_name);
+}
+
+function compactMonitorShort(monitorLabel: string, rawMonitor?: string | null): string {
+  const source = cleanDisplayLabel(monitorLabel || rawMonitor || "");
+  if (!source) return "";
+  const low = source.toLowerCase();
+  if (low.includes("não enviar monitor") || low === "nenhum / sem tela") {
+    return "S/ Tela";
+  }
+
+  const cutMatch = source.match(/Corte\s+p\/\s+([^)]+)/i);
+  let target = cutMatch?.[1]?.trim() || source;
+
+  target = target
+    .replace(/^SEM TELA NO KIT\s*/i, "")
+    .replace(/^Kit de Montagem\s*[—-]\s*/i, "")
+    .replace(/^Totem Completo(?:\s+de\s+Balc[ãa]o)?\s*/i, "")
+    .replace(/^Hardware Completo\s*[—-]?\s*/i, "")
+    .replace(/^Monitor\s+/i, "")
+    .replace(/Computador All-in-One\s*/gi, "")
+    .replace(/\bAll-in-One\b\s*/gi, "")
+    .replace(/\bAIO\b\s*/gi, "")
+    .replace(/\((?:[^)]*)\)/g, "")
+    .replace(/\bTela\s+(?=[A-Z][a-zA-Z0-9-]*)/g, "")
+    .replace(/Touch\s+Core\s+i[357].*$/i, "")
+    .replace(/D-AI25T/gi, "")
+    .replace(/\s*[•—-]\s*Tela diferente/gi, " (Tela dif.)")
+    .replace(/Gabinete Diferente\s*[—-]?\s*A confirmar(?:\s*tela)?/i, "Tela a conf.")
+    .replace(/\bTouch\s+Incluso\b/gi, "")
+    .replace(/\bIncluso\b/gi, "")
+    .replace(/\bMOLDURA TOUCH\s+([\d.,"]+)\s+MOLDURA TOUCH.*/i, "Moldura $1")
+    .replace(/TV\s+Samsung\s+32["']?\s*\+\s*Moldura\s+Xintai.*/i, 'TV 32" + Xintai')
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  if (!target || target === '21,5"' || target === '21.5"') {
+    const inch = source.match(/(\d{2}(?:[.,]\d)?["']?)/)?.[1];
+    return inch ? `Tela ${inch}` : "Tela Kit";
+  }
+  if (/^A confirmar\b/i.test(target)) return "Tela a conf.";
+  return target.length > 24 ? `${target.slice(0, 22).trim()}…` : target;
+}
+
+function compactPrinterShort(printerLabel: string, rawPrinter?: string | null): string {
+  const source = cleanDisplayLabel(printerLabel || rawPrinter || "");
+  if (!source) return "";
+  const low = source.toLowerCase();
+  if (
+    low === "não informado" ||
+    low === "nao informado" ||
+    low === "nenhum" ||
+    low === "a confirmar (só gabinete)"
+  ) {
+    return "";
+  }
+  if (
+    low.includes("não inclusa") ||
+    low.includes("nao inclusa") ||
+    low.includes("sem impressora") ||
+    low.includes("sem espaço")
+  ) {
+    return "S/ Impr.";
+  }
+
+  const supMatch = source.match(/(?:Sup\.|Suporte)\s+p\/\s+([^)]+)/i);
+  const prefix = supMatch ? "Sup. " : "";
+  let target = supMatch?.[1]?.trim() || source;
+
+  target = target
+    .replace(/^SEM IMPR\.\s+NO KIT\s*/i, "")
+    .replace(/^IMPRESSORA PDV\s*-\s*/i, "")
+    .replace(/^Impressora\s+(?=[A-Z])/i, (m) => (target.toLowerCase().includes("laranja") || target.toLowerCase().includes("diferente") ? "Impr. " : ""))
+    .replace(/\((?:Inclus[oa]|Suporte|P\/)[^)]*\)/gi, "")
+    .replace(/\b80mm\b/gi, "")
+    .replace(/\s+-\s+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  // Padroniza capitalização Epson TM-T20 / T20X
+  target = target.replace(/^EPSON\s+/i, "Epson ");
+  const out = `${prefix}${target}`.trim();
+  return out.length > 22 ? `${out.slice(0, 20).trim()}…` : out;
 }
 
 function compactMonitorName(rawMonitor?: string | null, cutoutMonitorName?: string): string {
@@ -420,10 +543,12 @@ export function extractProductionCardSummary(
       color: extractColorSwatch(it?.color_name),
       kitModeLabel,
       monitorLabel,
+      monitorShortLabel: compactMonitorShort(monitorLabel, it?.monitor_name),
       monitorRemoved,
       monitorCustom,
       cutoutSummary: cutoutText,
       printerLabel,
+      printerShortLabel: compactPrinterShort(printerLabel, it?.printer_name),
       printerRemoved,
       printerCustom,
       readerOrPinpadLabel,

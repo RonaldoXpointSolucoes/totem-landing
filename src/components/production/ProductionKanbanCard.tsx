@@ -208,7 +208,7 @@ export function ProductionKanbanCard({
                 `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
               );
             }}
-            className="relative w-14 h-14 rounded-xl bg-white border border-slate-700 hover:border-cyan-400 overflow-hidden flex items-center justify-center p-1 shrink-0 shadow-xs transition-all cursor-zoom-in"
+            className="relative w-16 h-16 rounded-xl bg-white border border-slate-700 hover:border-cyan-400 overflow-hidden flex items-center justify-center p-1 shrink-0 shadow-xs transition-all cursor-zoom-in"
             title="Toque para ampliar a foto"
           >
             <img
@@ -223,14 +223,19 @@ export function ProductionKanbanCard({
               }
               className="w-full h-full object-contain"
             />
-            {summary.totalUnits > 1 && (
-              <span className="absolute top-0.5 left-0.5 px-1 py-0.2 rounded bg-rose-600 text-white font-black text-[9px] shadow">
-                {summary.totalUnits}x
-              </span>
-            )}
+            <span
+              className={`absolute top-0.5 left-0.5 rounded-lg text-white font-black leading-none shadow-md border ${
+                summary.totalUnits > 1
+                  ? "px-2 py-1 text-[13px] bg-emerald-500 border-emerald-200 ring-2 ring-emerald-300/75"
+                  : "px-1.5 py-0.5 text-[11px] bg-emerald-600 border-emerald-300/60"
+              }`}
+              title={`Quantidade: ${summary.totalUnits} unidade(s)`}
+            >
+              {summary.totalUnits}x
+            </span>
           </button>
 
-          {/* Conteúdo resumido idêntico ao padrão enxuto */}
+          {/* Conteúdo resumido com modelo limpo e periféricos discretos */}
           <div
             onClick={() => onOpenModal(order)}
             className="min-w-0 flex-1 space-y-0.5 cursor-pointer"
@@ -240,8 +245,8 @@ export function ProductionKanbanCard({
             </h4>
 
             <p className="font-extrabold text-xs text-cyan-300 leading-tight truncate">
-              {firstItem ? `${firstItem.quantity}x ${firstItem.cabinetName}` : "Gabinete CNC"}
-              {summary.itemsSummary.length > 1 ? ` +${summary.itemsSummary.length - 1}` : ""}
+              {firstItem ? firstItem.cabinetName : "Gabinete CNC"}
+              {summary.itemsSummary.length > 1 ? ` (+${summary.itemsSummary.length - 1})` : ""}
             </p>
 
             <div className="flex items-center gap-1.5 flex-wrap text-[10px] pt-0.5">
@@ -254,6 +259,26 @@ export function ProductionKanbanCard({
                 </span>
               )}
             </div>
+
+            {firstItem && (firstItem.monitorShortLabel || firstItem.printerShortLabel) && (
+              <div className="flex items-center gap-1.5 pt-0.5 text-[10px] font-semibold text-slate-400 min-w-0">
+                {firstItem.monitorShortLabel && (
+                  <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                    <Monitor className="w-2.5 h-2.5 text-cyan-400/80 shrink-0" />
+                    <span className="truncate">{firstItem.monitorShortLabel}</span>
+                  </span>
+                )}
+                {firstItem.monitorShortLabel && firstItem.printerShortLabel && (
+                  <span className="text-slate-600 shrink-0">•</span>
+                )}
+                {firstItem.printerShortLabel && (
+                  <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                    <Printer className="w-2.5 h-2.5 text-emerald-400/80 shrink-0" />
+                    <span className="truncate">{firstItem.printerShortLabel}</span>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {onToggleCompactCard && (
@@ -410,7 +435,7 @@ export function ProductionKanbanCard({
                 tvMacro ? "text-[13px]" : "text-xs"
               }`}
             >
-              {firstItem ? `${firstItem.quantity}x ${firstItem.cabinetName}` : "Gabinete CNC"}
+              {firstItem ? firstItem.cabinetName : "Gabinete CNC"}
             </p>
 
             <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
