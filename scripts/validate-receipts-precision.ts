@@ -39,6 +39,7 @@ async function runValidation() {
       itemCount: 1,
       hasOversizedItem: false,
       declaredValueCents: Math.round(c.valorDeclaradoReais * 100),
+      forceContractFallback: true,
     });
 
     const matchedQuote = quotes.find((q) => q.id === c.serviceId);

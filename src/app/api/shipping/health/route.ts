@@ -8,14 +8,22 @@ export async function GET() {
   try {
     const cfg = await hydrateCorreiosContractConfig();
 
-    // 1. Executa autodiagnóstico em tempo real dos 8 comprovantes reais
-    const auditResult = await runGroundTruthSelfAudit(calculateCorreiosQuotes);
+    // 1. Executa autodiagnóstico matemático determinístico da matriz contratual dos 9 comprovantes reais
+    const auditResult = await runGroundTruthSelfAudit((params) =>
+      calculateCorreiosQuotes({ ...params, forceContractFallback: true })
+    );
 
-    // 2. Verifica se credenciais online e de contrato estão configuradas
+    // 2. Verifica se credenciais online e de contrato estão configuradas e homologadas
     const hasOnlineCredentials = Boolean(
       (cfg.cwsUser || process.env.CORREIOS_USUARIO || process.env.CORREIOS_CNPJ) &&
       (cfg.cwsPassword || process.env.CORREIOS_SENHA_API || process.env.CORREIOS_TOKEN)
     );
+    const isCwsVerified = Boolean(hasOnlineCredentials && cfg.cwsIsVerified);
+    const cwsMode = isCwsVerified
+      ? "live_api_active"
+      : hasOnlineCredentials
+      ? "credentials_unverified_fallback"
+      : "contract_ground_truth_fallback";
 
     const contractConfigured = Boolean(
       cfg.contractNumber || process.env.CORREIOS_CONTRATO || CORREIOS_CONTRACT_METADATA.contractNumber
@@ -46,9 +54,9 @@ export async function GET() {
         },
         onlineCwsIntegration: {
           configured: hasOnlineCredentials,
-          verified: Boolean(cfg.cwsIsVerified),
+          verified: isCwsVerified,
           canonicalIdCorreios: cfg.cwsCanonicalIdCorreios || null,
-          mode: hasOnlineCredentials ? "live_api_active" : "contract_ground_truth_fallback",
+          mode: cwsMode,
         },
         receiptsAuditDetails: auditResult.cases,
         timestamp: new Date().toISOString(),

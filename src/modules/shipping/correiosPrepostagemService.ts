@@ -16,6 +16,87 @@ const CWS_BASE_URL = "https://api.correios.com.br";
 const SETTINGS_FILE = path.join(process.cwd(), "src", "data", "correios_contract_settings.json");
 const ENV_FILE = path.join(process.cwd(), ".env");
 
+/**
+ * Monta a URL oficial de consulta paginada da API de Pré-Postagem v2 dos Correios
+ * garantindo o parâmetro `status` padrão ("PREPOSTADO") para evitar HTTP 400.
+ */
+function buildPrepostagemListEndpoint(options?: {
+  page?: number;
+  size?: number;
+  status?: string;
+  idCorreios?: string;
+  tipoObjeto?: string;
+}): string {
+  const size = Math.min(50, Math.max(1, options?.size ?? 25));
+  const queryParams = new URLSearchParams({
+    page: String(Math.max(0, options?.page ?? 0)),
+    size: String(size),
+    status: (options?.status || "PREPOSTADO").trim().toUpperCase(),
+  });
+  if (options?.idCorreios) {
+    queryParams.set("idCorreios", options.idCorreios);
+  }
+  if (options?.tipoObjeto) {
+    queryParams.set("tipoObjeto", options.tipoObjeto);
+  }
+  return `${CWS_BASE_URL}/prepostagem/v2/prepostagens?${queryParams.toString()}`;
+}
+
+/**
+ * Executa consulta GET em /prepostagem/v2/prepostagens com fallback automático de filtro
+ * (idCorreios + tipoObjeto) caso o gateway retorne HTTP 400.
+ */
+async function fetchCorreiosPrepostagemListRaw(params: {
+  token: string;
+  canonicalIdCorreios?: string;
+  page?: number;
+  size?: number;
+  status?: string;
+  timeoutMs?: number;
+}): Promise<{ ok: boolean; status: number; body: any; url: string; error?: string }> {
+  const primaryUrl = buildPrepostagemListEndpoint({
+    page: params.page ?? 0,
+    size: params.size ?? 25,
+    status: params.status || "PREPOSTADO",
+  });
+
+  const probeOnce = async (targetUrl: string) => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), params.timeoutMs ?? 8000);
+    const res = await fetch(targetUrl, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${params.token}`,
+        Accept: "application/json",
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    const body = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, body, url: targetUrl };
+  };
+
+  try {
+    const first = await probeOnce(primaryUrl);
+    if (first.status === 400 && params.canonicalIdCorreios) {
+      const retryUrl = buildPrepostagemListEndpoint({
+        page: params.page ?? 0,
+        size: params.size ?? 25,
+        status: params.status || "PREPOSTADO",
+        idCorreios: params.canonicalIdCorreios,
+        tipoObjeto: "TODOS",
+      });
+      const retry = await probeOnce(retryUrl);
+      if (retry.ok || retry.status === 404) {
+        return retry;
+      }
+    }
+    return first;
+  } catch (err: any) {
+    return { ok: false, status: 0, body: {}, url: primaryUrl, error: err?.message || "Timeout" };
+  }
+}
+
 export interface CorreiosPickupAddress {
   id: string;
   label: string; // Ex: "Matriz X-Point (Parque Assunção)" ou "Fábrica CNC / Expedição"
@@ -1098,29 +1179,18 @@ export async function validateAndPersistCorreiosCwsConnection(params?: {
   // Etapa 3: Teste REAL de comunicação com os serviços dos Correios (Pré-Postagem v2 + Preço Nacional v1)
   const step3Start = Date.now();
   const originCep = hydrated.senderAddress?.cep?.replace(/\D/g, "") || "06754160";
-  const prepostagemUrl = `${CWS_BASE_URL}/prepostagem/v2/prepostagens?page=0&size=1`;
+  const prepostagemUrl = buildPrepostagemListEndpoint({ page: 0, size: 1, status: "PREPOSTADO" });
   const precoUrl = `${CWS_BASE_URL}/preco/v1/nacional`;
 
   const [prepostProbe, precoProbe] = await Promise.all([
-    (async () => {
-      try {
-        const c = new AbortController();
-        const t = setTimeout(() => c.abort(), 7000);
-        const r = await fetch(prepostagemUrl, {
-          method: "GET",
-          headers: {
-            Authorization: `Bearer ${authRes.token}`,
-            Accept: "application/json",
-          },
-          signal: c.signal,
-        });
-        clearTimeout(t);
-        const j = await r.json().catch(() => ({}));
-        return { ok: r.ok, status: r.status, body: j };
-      } catch (e: any) {
-        return { ok: false, status: 0, error: e?.message || "Timeout" };
-      }
-    })(),
+    fetchCorreiosPrepostagemListRaw({
+      token: authRes.token,
+      canonicalIdCorreios: authRes.canonicalIdCorreios,
+      page: 0,
+      size: 1,
+      status: "PREPOSTADO",
+      timeoutMs: 7000,
+    }),
     (async () => {
       try {
         const c = new AbortController();
@@ -1168,20 +1238,32 @@ export async function validateAndPersistCorreiosCwsConnection(params?: {
 
   const commDuration = Date.now() - step3Start;
   const prepostAuthorized =
-    prepostProbe.ok || (prepostProbe.status >= 200 && prepostProbe.status < 300);
+    prepostProbe.ok ||
+    (prepostProbe.status >= 200 && prepostProbe.status < 300) ||
+    prepostProbe.status === 404;
   const precoAuthorized = precoProbe.ok || (precoProbe.status >= 200 && precoProbe.status < 300);
 
-  if (!prepostAuthorized && (prepostProbe.status === 401 || prepostProbe.status === 403 || prepostProbe.status === 0)) {
-    const errMsg = `Token autenticado, porém a comunicação com Pré-Postagem (/prepostagem/v2/prepostagens) retornou ${
-      prepostProbe.status ? `HTTP ${prepostProbe.status}` : prepostProbe.error || "Erro de rede"
-    }. Habilite o grupo de API "Pré-Postagem (36)" em cws.correios.com.br.`;
+  if (!prepostAuthorized) {
+    const apiErrDetail =
+      (prepostProbe as any)?.body?.msgs?.[0] ||
+      (prepostProbe as any)?.body?.mensagem ||
+      (prepostProbe as any)?.body?.message ||
+      "";
+    const errMsg =
+      prepostProbe.status === 401 || prepostProbe.status === 403 || prepostProbe.status === 0
+        ? `Token autenticado, porém a comunicação com Pré-Postagem (/prepostagem/v2/prepostagens) retornou ${
+            prepostProbe.status ? `HTTP ${prepostProbe.status}` : (prepostProbe as any).error || "Erro de rede"
+          }. Habilite o grupo de API "Pré-Postagem (36)" em cws.correios.com.br.`
+        : `Token autenticado, porém a consulta à Pré-Postagem v2 retornou HTTP ${prepostProbe.status}${
+            apiErrDetail ? `: ${apiErrDetail}` : ""
+          }.`;
     checks.push({
       step: 3,
       key: "live_communication",
       title: "3. Teste de Comunicação Ao Vivo (Pré-Postagem & Frete)",
       status: "error",
       durationMs: commDuration,
-      endpoint: prepostagemUrl,
+      endpoint: (prepostProbe as any).url || prepostagemUrl,
       httpStatus: prepostProbe.status || undefined,
       detail: errMsg,
     });
@@ -1207,7 +1289,7 @@ export async function validateAndPersistCorreiosCwsConnection(params?: {
     title: "3. Teste de Comunicação Ao Vivo (Pré-Postagem & Frete)",
     status: "ok",
     durationMs: commDuration,
-    endpoint: prepostagemUrl,
+    endpoint: (prepostProbe as any).url || prepostagemUrl,
     httpStatus: prepostProbe.status || 200,
     detail: `Pré-Postagem CWS v2 OK (HTTP ${prepostProbe.status || 200}) • Cotação Nacional Preço v1: ${
       precoAuthorized ? `OK (HTTP ${precoProbe.status})` : `HTTP ${precoProbe.status || "n/d"}`
@@ -2375,14 +2457,11 @@ export async function listCorreiosPanelPrepostagens(options?: {
 }> {
   const cfg = await hydrateCorreiosContractConfig();
   const size = Math.min(50, Math.max(1, options?.size ?? 25));
-  const queryParams = new URLSearchParams({
-    page: "0",
-    size: String(size),
+  const endpoint = buildPrepostagemListEndpoint({
+    page: 0,
+    size,
+    status: options?.status || "PREPOSTADO",
   });
-  if (options?.status) {
-    queryParams.set("status", options.status);
-  }
-  const endpoint = `${CWS_BASE_URL}/prepostagem/v2/prepostagens?${queryParams.toString()}`;
 
   const authRes = await authenticateCorreiosCws();
   if (!authRes.ok || !authRes.token) {
@@ -2398,74 +2477,87 @@ export async function listCorreiosPanelPrepostagens(options?: {
     };
   }
 
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000);
-    const res = await fetch(endpoint, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${authRes.token}`,
-        Accept: "application/json",
-      },
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
+  const probeRes = await fetchCorreiosPrepostagemListRaw({
+    token: authRes.token,
+    canonicalIdCorreios: authRes.canonicalIdCorreios,
+    page: 0,
+    size,
+    status: options?.status || "PREPOSTADO",
+    timeoutMs: 10000,
+  });
 
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const msg =
-        json?.msgs?.[0] || json?.mensagem || json?.message || `HTTP ${res.status} ao consultar /v2/prepostagens`;
-      return {
-        ok: false,
-        items: [],
-        totalElements: 0,
-        endpoint,
-        httpStatus: res.status,
-        authIdCorreios: authRes.canonicalIdCorreios,
-        contractNumber: cfg.contractNumber,
-        postcardNumber: cfg.postcardNumber,
-        error: msg,
-      };
-    }
-
-    const rawItens = Array.isArray(json?.itens)
-      ? json.itens
-      : Array.isArray(json?.content)
-      ? json.content
-      : [];
-
-    const items: CorreiosPanelPrepostagemSummary[] = rawItens.map((it: any) => ({
-      id: String(it?.id || ""),
-      codigoObjeto: String(it?.codigoObjeto || ""),
-      status: String(it?.status || it?.situacao || "PREPOSTADO"),
-      codigoServico: String(it?.codigoServico || ""),
-      destinatarioNome: String(it?.destinatario?.nome || ""),
-      destinatarioCep: String(it?.destinatario?.endereco?.cep || ""),
-      dataPrePostagem: String(it?.dataHoraPrePostagem || it?.dataCadastro || it?.dataPrePostagem || ""),
-    }));
-
-    return {
-      ok: true,
-      items,
-      totalElements: Number(json?.page?.totalElements ?? json?.totalElements ?? items.length),
-      endpoint,
-      httpStatus: res.status,
-      authIdCorreios: authRes.canonicalIdCorreios,
-      contractNumber: cfg.contractNumber,
-      postcardNumber: cfg.postcardNumber,
-    };
-  } catch (err: any) {
+  if (probeRes.status === 0) {
     return {
       ok: false,
       items: [],
       totalElements: 0,
-      endpoint,
+      endpoint: probeRes.url || endpoint,
       authIdCorreios: authRes.canonicalIdCorreios,
       contractNumber: cfg.contractNumber,
       postcardNumber: cfg.postcardNumber,
-      error: `Erro de conexão ao consultar pré-postagens no painel Correios: ${err?.message || "Timeout"}`,
+      error: `Erro de conexão ao consultar pré-postagens no painel Correios: ${probeRes.error || "Timeout"}`,
     };
   }
+
+  if (probeRes.status === 404) {
+    return {
+      ok: true,
+      items: [],
+      totalElements: 0,
+      endpoint: probeRes.url || endpoint,
+      httpStatus: 404,
+      authIdCorreios: authRes.canonicalIdCorreios,
+      contractNumber: cfg.contractNumber,
+      postcardNumber: cfg.postcardNumber,
+    };
+  }
+
+  const json = probeRes.body || {};
+  if (!probeRes.ok) {
+    const msg =
+      json?.msgs?.[0] ||
+      json?.mensagem ||
+      json?.message ||
+      `HTTP ${probeRes.status} ao consultar /v2/prepostagens`;
+    return {
+      ok: false,
+      items: [],
+      totalElements: 0,
+      endpoint: probeRes.url || endpoint,
+      httpStatus: probeRes.status,
+      authIdCorreios: authRes.canonicalIdCorreios,
+      contractNumber: cfg.contractNumber,
+      postcardNumber: cfg.postcardNumber,
+      error: msg,
+    };
+  }
+
+  const rawItens = Array.isArray(json?.itens)
+    ? json.itens
+    : Array.isArray(json?.content)
+    ? json.content
+    : [];
+
+  const items: CorreiosPanelPrepostagemSummary[] = rawItens.map((it: any) => ({
+    id: String(it?.id || ""),
+    codigoObjeto: String(it?.codigoObjeto || ""),
+    status: String(it?.status || it?.situacao || "PREPOSTADO"),
+    codigoServico: String(it?.codigoServico || ""),
+    destinatarioNome: String(it?.destinatario?.nome || ""),
+    destinatarioCep: String(it?.destinatario?.endereco?.cep || ""),
+    dataPrePostagem: String(it?.dataHoraPrePostagem || it?.dataCadastro || it?.dataPrePostagem || ""),
+  }));
+
+  return {
+    ok: true,
+    items,
+    totalElements: Number(json?.page?.totalElements ?? json?.totalElements ?? items.length),
+    endpoint: probeRes.url || endpoint,
+    httpStatus: probeRes.status,
+    authIdCorreios: authRes.canonicalIdCorreios,
+    contractNumber: cfg.contractNumber,
+    postcardNumber: cfg.postcardNumber,
+  };
 }
 
 export { calculateCorreiosInsuranceCents };

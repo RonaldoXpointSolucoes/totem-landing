@@ -211,6 +211,17 @@ async function fetchLiveCorreiosDeadlines(params: {
   }
 }
 
+function formatCwsServiceUnavailableReason(serviceLabel: string, txErro?: string): string {
+  const raw = String(txErro || "").trim();
+  if (!raw) {
+    return `${serviceLabel} indisponível para este trecho/configuração nos Correios.`;
+  }
+  if (raw.toUpperCase().includes("ERP-013")) {
+    return `O valor declarado deste item ultrapassa o teto de seguro do ${serviceLabel} nos Correios (R$ 4.668,29). Utilize SEDEX, Transportadora Especial ou Retirada na Fábrica.`;
+  }
+  return `Indisponível no ${serviceLabel} dos Correios: ${raw}`;
+}
+
 /**
  * Tenta cotar preço e prazo reais na API Oficial Online dos Correios (Cws REST).
  * Envia o peso físico real em `psObjeto` (gramas) junto com dimensões reais (C/L/A) e contrato/DR
@@ -380,44 +391,85 @@ export async function fetchLiveCorreiosQuotes(
       const sedexPrice = parsePriceCents(sedexRes);
       const pacPrice = parsePriceCents(pacRes);
 
-      const quotes: ShippingQuote[] = [];
+      if (sedexPrice > 0 || pacPrice > 0) {
+        const buildServiceQuote = (opts: {
+          id: "correios_sedex" | "correios_pac";
+          name: string;
+          label: string;
+          resObj: any;
+          priceCents: number;
+          deadlineDays?: number;
+          defaultPrazo: string;
+          minClamp: number;
+          minOffset: number;
+          maxClamp: number;
+          activeDesc: string;
+          inactiveDesc: string;
+          badge: string;
+        }): ShippingQuote => {
+          if (opts.resObj && opts.priceCents > 0) {
+            const prazo = opts.deadlineDays || parseInt(opts.resObj.prazoEntrega || opts.defaultPrazo, 10);
+            return {
+              id: opts.id,
+              name: opts.name,
+              carrier: "Correios",
+              priceCents: opts.priceCents,
+              unitPriceCents: opts.priceCents,
+              packageCount: 1,
+              deliveryDaysMin: Math.max(opts.minClamp, prazo - opts.minOffset),
+              deliveryDaysMax: Math.max(opts.maxClamp, prazo),
+              description: opts.activeDesc,
+              isAvailable: true,
+              badge: opts.badge,
+            };
+          }
+          return {
+            id: opts.id,
+            name: opts.name,
+            carrier: "Correios",
+            priceCents: 0,
+            unitPriceCents: 0,
+            packageCount: 1,
+            deliveryDaysMin: 0,
+            deliveryDaysMax: 0,
+            description: opts.inactiveDesc,
+            isAvailable: false,
+            unavailableReason: formatCwsServiceUnavailableReason(opts.label, opts.resObj?.txErro),
+          };
+        };
 
-      if (sedexRes && sedexPrice > 0) {
-        const prazo = deadlines.sedexDays || parseInt(sedexRes.prazoEntrega || "3", 10);
-        quotes.push({
-          id: "correios_sedex",
-          name: "SEDEX Contrato AG (Correios)",
-          carrier: "Correios",
-          priceCents: sedexPrice,
-          unitPriceCents: sedexPrice,
-          packageCount: 1,
-          deliveryDaysMin: Math.max(1, prazo - 1),
-          deliveryDaysMax: Math.max(1, prazo),
-          description: "Entrega expressa prioritária oficial online CWS com seguro de carga incluso",
-          isAvailable: true,
-          badge: "Mais Rápido",
-        });
-      }
-
-      if (pacRes && pacPrice > 0) {
-        const prazo = deadlines.pacDays || parseInt(pacRes.prazoEntrega || "7", 10);
-        quotes.push({
-          id: "correios_pac",
-          name: "PAC Contrato AG (Correios)",
-          carrier: "Correios",
-          priceCents: pacPrice,
-          unitPriceCents: pacPrice,
-          packageCount: 1,
-          deliveryDaysMin: Math.max(3, prazo - 2),
-          deliveryDaysMax: Math.max(4, prazo),
-          description: "Entrega econômica oficial online CWS com seguro de carga incluso",
-          isAvailable: true,
-          badge: "Econômico",
-        });
-      }
-
-      if (quotes.length > 0) {
-        return quotes;
+        return [
+          buildServiceQuote({
+            id: "correios_sedex",
+            name: "SEDEX Contrato AG (Correios)",
+            label: "SEDEX",
+            resObj: sedexRes,
+            priceCents: sedexPrice,
+            deadlineDays: deadlines.sedexDays,
+            defaultPrazo: "3",
+            minClamp: 1,
+            minOffset: 1,
+            maxClamp: 1,
+            activeDesc: "Entrega expressa prioritária oficial online CWS com seguro de carga incluso",
+            inactiveDesc: "Entrega expressa dos Correios com seguro total",
+            badge: "Mais Rápido",
+          }),
+          buildServiceQuote({
+            id: "correios_pac",
+            name: "PAC Contrato AG (Correios)",
+            label: "PAC",
+            resObj: pacRes,
+            priceCents: pacPrice,
+            deadlineDays: deadlines.pacDays,
+            defaultPrazo: "7",
+            minClamp: 3,
+            minOffset: 2,
+            maxClamp: 4,
+            activeDesc: "Entrega econômica oficial online CWS com seguro de carga incluso",
+            inactiveDesc: "Entrega econômica dos Correios com seguro",
+            badge: "Econômico",
+          }),
+        ];
       }
     } catch (err: any) {
       clearTimeout(timeoutId);

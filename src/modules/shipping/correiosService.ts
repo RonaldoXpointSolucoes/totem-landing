@@ -13,6 +13,8 @@ export interface CorreiosPackageInput {
   hasOversizedItem: boolean;
   declaredValueCents?: number;
   packageDimensionsCm?: [number, number, number];
+  /** Quando true, audita diretamente a matriz contratual antifalha sem chamar a API CWS online. */
+  forceContractFallback?: boolean;
 }
 
 /**
@@ -343,20 +345,22 @@ export async function calculateCorreiosQuotes(
     );
   }
 
-  // 1. TENTATIVA ONLINE: API Cws REST Oficial dos Correios
-  try {
-    const liveQuotes = await fetchLiveCorreiosQuotes(input);
-    if (liveQuotes && liveQuotes.length > 0) {
-      return liveQuotes.map((q) =>
-        assertAndStampQuote(q, {
-          source: "correios_live_cws_api",
-          sourceLabel: "API Oficial Correios CWS (Conexão Online em Tempo Real)",
-          destinationCep: cepClean,
-        })
-      );
+  // 1. TENTATIVA ONLINE: API Cws REST Oficial dos Correios (ignora se em modo de auditoria da matriz)
+  if (!input.forceContractFallback) {
+    try {
+      const liveQuotes = await fetchLiveCorreiosQuotes(input);
+      if (liveQuotes && liveQuotes.length > 0) {
+        return liveQuotes.map((q) =>
+          assertAndStampQuote(q, {
+            source: "correios_live_cws_api",
+            sourceLabel: "API Oficial Correios CWS (Conexão Online em Tempo Real)",
+            destinationCep: cepClean,
+          })
+        );
+      }
+    } catch (err: any) {
+      console.warn("[ANTIFALHA] Consulta online falhou, acionando contingência segura:", err.message);
     }
-  } catch (err: any) {
-    console.warn("[ANTIFALHA] Consulta online falhou, acionando contingência segura:", err.message);
   }
 
   // 2. MATRIZ DE CONTINGÊNCIA RECALIBRADA COM MARGEM DE SEGURANÇA (Contrato AG 9912722993)

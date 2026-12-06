@@ -1,7 +1,8 @@
-import { CABINET_MODELS } from "@/modules/catalog/catalogData";
+import { CABINET_MODELS, HOMOLOGATED_MONITORS } from "@/modules/catalog/catalogData";
+import { resolveMonitorCabinetImpact } from "@/modules/catalog/monitorCabinetImpact";
 import { APPWRITE_CONFIG } from "@/lib/appwrite/config";
 import { getAppwriteCatalog } from "@/lib/appwrite/server";
-import { CabinetModel } from "@/types/catalog";
+import { CabinetModel, MonitorOption } from "@/types/catalog";
 import {
   ShippingCalculationRequest,
   ShippingCalculationResponse,
@@ -30,20 +31,25 @@ function formatCentsToBRL(cents: number): string {
   });
 }
 
-async function loadShippingCabinetCatalog(
-  override?: CabinetModel[]
-): Promise<CabinetModel[]> {
-  if (Array.isArray(override) && override.length > 0) {
-    return override;
-  }
-
+async function loadShippingCatalogs(override?: CabinetModel[]): Promise<{
+  cabinetModels: CabinetModel[];
+  monitors: MonitorOption[];
+}> {
   const apiKey = (process.env.APPWRITE_API_KEY || APPWRITE_CONFIG.apiKey || "").trim();
   if (apiKey && !apiKey.includes("placeholder") && !apiKey.includes("your_")) {
     try {
       const liveCatalog = await getAppwriteCatalog();
-      if (Array.isArray(liveCatalog?.cabinetModels) && liveCatalog.cabinetModels.length > 0) {
-        return liveCatalog.cabinetModels as CabinetModel[];
-      }
+      const cabinetModels =
+        Array.isArray(override) && override.length > 0
+          ? override
+          : Array.isArray(liveCatalog?.cabinetModels) && liveCatalog.cabinetModels.length > 0
+          ? (liveCatalog.cabinetModels as CabinetModel[])
+          : CABINET_MODELS;
+      const monitors =
+        Array.isArray(liveCatalog?.monitors) && liveCatalog.monitors.length > 0
+          ? (liveCatalog.monitors as MonitorOption[])
+          : HOMOLOGATED_MONITORS;
+      return { cabinetModels, monitors };
     } catch (err: any) {
       console.warn(
         "[SHIPPING] Aviso ao ler catálogo do Appwrite, usando catálogo padrão local:",
@@ -52,7 +58,10 @@ async function loadShippingCabinetCatalog(
     }
   }
 
-  return CABINET_MODELS;
+  return {
+    cabinetModels: Array.isArray(override) && override.length > 0 ? override : CABINET_MODELS,
+    monitors: HOMOLOGATED_MONITORS,
+  };
 }
 
 export async function calculateShippingQuotes(
@@ -88,7 +97,8 @@ export async function calculateShippingQuotes(
     };
   }
 
-  const activeCatalogModels = await loadShippingCabinetCatalog(catalogCabinetsOverride);
+  const { cabinetModels: activeCatalogModels, monitors: activeMonitors } =
+    await loadShippingCatalogs(catalogCabinetsOverride);
 
   let totalGrossWeightKg = 0;
   let totalVolumeM3 = 0;
@@ -105,10 +115,14 @@ export async function calculateShippingQuotes(
   let carrierMinDays = 3;
   let carrierMaxDays = 6;
 
-  let correiosAllUnitsAvailable = true;
-  let correiosUnavailableReason = "";
-  let correiosSource: ShippingProvenanceSource = "correios_contract_ground_truth";
-  let correiosSourceLabel = `Contingência Segura • Matriz Contratual ECT ${CORREIOS_CONTRACT_METADATA.contractNumber}`;
+  let sedexAllUnitsAvailable = true;
+  let pacAllUnitsAvailable = true;
+  let sedexUnavailableReason = "";
+  let pacUnavailableReason = "";
+  let sedexSource: ShippingProvenanceSource = "correios_contract_ground_truth";
+  let pacSource: ShippingProvenanceSource = "correios_contract_ground_truth";
+  let sedexSourceLabel = `Contingência Segura • Matriz Contratual ECT ${CORREIOS_CONTRACT_METADATA.contractNumber}`;
+  let pacSourceLabel = `Contingência Segura • Matriz Contratual ECT ${CORREIOS_CONTRACT_METADATA.contractNumber}`;
 
   let carrierSourceLabel = "Tabela Rodoviária Fracionada Especial";
 
@@ -132,13 +146,24 @@ export async function calculateShippingQuotes(
 
     totalItemCount += qty;
 
+    const lookupMonitorId = item.cutoutMonitorId || item.monitorId;
+    const matchedMonitor = lookupMonitorId
+      ? activeMonitors.find(
+          (m) => m.id === lookupMonitorId || (m as any).slug === lookupMonitorId
+        ) || null
+      : null;
+    const monitorRes = matchedMonitor ? resolveMonitorCabinetImpact(matchedMonitor) : null;
+
     const pkgSpec = resolveItemPackageSpec({
       model,
       hasKit: Boolean(item.hasKit),
-      hasMonitor: Boolean(item.hasMonitor || item.monitorId),
+      hasMonitor: item.hasKit
+        ? Boolean(item.hasMonitor)
+        : Boolean(item.hasMonitor || (monitorRes && monitorRes.equipmentMonitorPriceCents > 0)),
       hasPrinter: Boolean(item.hasPrinter || item.printerId),
       hasReader: Boolean(item.hasReader || item.readerId),
       includeAssemblyService: Boolean(item.includeAssemblyService),
+      monitorImpact: monitorRes?.impact || null,
     });
 
     const unitGrossWeightKg = pkgSpec.grossWeightKg;
@@ -169,23 +194,37 @@ export async function calculateShippingQuotes(
     const unitSedex = unitCorreiosQuotes.find((q) => q.id === "correios_sedex");
     const unitPac = unitCorreiosQuotes.find((q) => q.id === "correios_pac");
 
-    if (!unitSedex || !unitSedex.isAvailable || !unitPac || !unitPac.isAvailable) {
-      correiosAllUnitsAvailable = false;
-      correiosUnavailableReason =
-        unitSedex?.unavailableReason ||
-        unitPac?.unavailableReason ||
-        "Um ou mais itens excedem os limites operacionais dos Correios. Utilize Transportadora ou Retirada.";
+    if (!unitSedex || !unitSedex.isAvailable) {
+      sedexAllUnitsAvailable = false;
+      if (!sedexUnavailableReason) {
+        sedexUnavailableReason =
+          unitSedex?.unavailableReason ||
+          "Um ou mais itens excedem os limites operacionais do SEDEX nos Correios.";
+      }
     } else {
       totalSedexPriceCents += unitSedex.priceCents * qty;
-      totalPacPriceCents += unitPac.priceCents * qty;
       sedexMinDays = Math.max(sedexMinDays, unitSedex.deliveryDaysMin);
       sedexMaxDays = Math.max(sedexMaxDays, unitSedex.deliveryDaysMax);
+      if (unitSedex.provenance?.source === "correios_live_cws_api") {
+        sedexSource = "correios_live_cws_api";
+        sedexSourceLabel = unitSedex.provenance.sourceLabel;
+      }
+    }
+
+    if (!unitPac || !unitPac.isAvailable) {
+      pacAllUnitsAvailable = false;
+      if (!pacUnavailableReason) {
+        pacUnavailableReason =
+          unitPac?.unavailableReason ||
+          "Um ou mais itens excedem os limites operacionais do PAC nos Correios.";
+      }
+    } else {
+      totalPacPriceCents += unitPac.priceCents * qty;
       pacMinDays = Math.max(pacMinDays, unitPac.deliveryDaysMin);
       pacMaxDays = Math.max(pacMaxDays, unitPac.deliveryDaysMax);
-
-      if (unitSedex.provenance?.source === "correios_live_cws_api") {
-        correiosSource = "correios_live_cws_api";
-        correiosSourceLabel = unitSedex.provenance.sourceLabel;
+      if (unitPac.provenance?.source === "correios_live_cws_api") {
+        pacSource = "correios_live_cws_api";
+        pacSourceLabel = unitPac.provenance.sourceLabel;
       }
     }
 
@@ -229,85 +268,98 @@ export async function calculateShippingQuotes(
   const avgSedexUnitCents = Math.round(totalSedexPriceCents / totalItemCount);
   const avgPacUnitCents = Math.round(totalPacPriceCents / totalItemCount);
   const avgCarrierUnitCents = Math.round(totalCarrierPriceCents / totalItemCount);
-  const isLiveCwsActive = correiosAllUnitsAvailable && correiosSource === "correios_live_cws_api";
+  const isLiveCwsActive =
+    (sedexAllUnitsAvailable && sedexSource === "correios_live_cws_api") ||
+    (pacAllUnitsAvailable && pacSource === "correios_live_cws_api");
 
-  const rawCorreiosQuotes: ShippingQuote[] = correiosAllUnitsAvailable
-    ? [
-        {
-          id: "correios_sedex",
-          name: "SEDEX Contrato AG (Correios)",
+  const stampCorreiosServiceQuote = (opts: {
+    id: "correios_sedex" | "correios_pac";
+    name: string;
+    available: boolean;
+    totalPriceCents: number;
+    unitPriceCents: number;
+    minDays: number;
+    maxDays: number;
+    source: ShippingProvenanceSource;
+    sourceLabel: string;
+    unavailableReason: string;
+    activeKindLabel: string;
+    inactiveDesc: string;
+    badge: string;
+  }): ShippingQuote => {
+    const isLive = opts.available && opts.source === "correios_live_cws_api";
+    const raw: ShippingQuote = opts.available
+      ? {
+          id: opts.id,
+          name: opts.name,
           carrier: "Correios",
-          priceCents: totalSedexPriceCents,
-          unitPriceCents: avgSedexUnitCents,
+          priceCents: opts.totalPriceCents,
+          unitPriceCents: opts.unitPriceCents,
           packageCount: totalItemCount,
-          deliveryDaysMin: sedexMinDays,
-          deliveryDaysMax: sedexMaxDays,
+          deliveryDaysMin: opts.minDays,
+          deliveryDaysMax: opts.maxDays,
           description:
             totalItemCount > 1
-              ? `Frete calculado para ${totalItemCount} volumes individuais (${formatCentsToBRL(avgSedexUnitCents)} por unidade) • Seguro incluso (Contrato 9912722993)`
-              : isLiveCwsActive
-              ? `Entrega expressa oficial online CWS com seguro de carga incluso (Contrato 9912722993)`
-              : `Entrega expressa com seguro de carga incluso (Contrato 9912722993 • Contingência Segura)`,
+              ? `Frete calculado para ${totalItemCount} volumes individuais (${formatCentsToBRL(opts.unitPriceCents)} por unidade) • Seguro incluso (Contrato 9912722993)`
+              : isLive
+              ? `${opts.activeKindLabel} oficial online CWS com seguro de carga incluso (Contrato 9912722993)`
+              : `${opts.activeKindLabel} com seguro de carga incluso (Contrato 9912722993 • Contingência Segura)`,
           isAvailable: true,
-          badge: "Mais Rápido",
-        },
-        {
-          id: "correios_pac",
-          name: "PAC Contrato AG (Correios)",
-          carrier: "Correios",
-          priceCents: totalPacPriceCents,
-          unitPriceCents: avgPacUnitCents,
-          packageCount: totalItemCount,
-          deliveryDaysMin: pacMinDays,
-          deliveryDaysMax: pacMaxDays,
-          description:
-            totalItemCount > 1
-              ? `Frete calculado para ${totalItemCount} volumes individuais (${formatCentsToBRL(avgPacUnitCents)} por unidade) • Seguro incluso (Contrato 9912722993)`
-              : isLiveCwsActive
-              ? `Entrega econômica oficial online CWS com seguro de carga incluso (Contrato 9912722993)`
-              : `Entrega econômica com seguro de carga incluso (Contrato 9912722993 • Contingência Segura)`,
-          isAvailable: true,
-          badge: "Econômico",
-        },
-      ]
-    : [
-        {
-          id: "correios_sedex",
-          name: "SEDEX Contrato AG (Correios)",
+          badge: opts.badge,
+        }
+      : {
+          id: opts.id,
+          name: opts.name,
           carrier: "Correios",
           priceCents: 0,
           unitPriceCents: 0,
           packageCount: totalItemCount,
           deliveryDaysMin: 0,
           deliveryDaysMax: 0,
-          description: "Entrega expressa dos Correios com seguro total",
+          description: opts.inactiveDesc,
           isAvailable: false,
-          unavailableReason: correiosUnavailableReason,
-        },
-        {
-          id: "correios_pac",
-          name: "PAC Contrato AG (Correios)",
-          carrier: "Correios",
-          priceCents: 0,
-          unitPriceCents: 0,
-          packageCount: totalItemCount,
-          deliveryDaysMin: 0,
-          deliveryDaysMax: 0,
-          description: "Entrega econômica dos Correios com seguro",
-          isAvailable: false,
-          unavailableReason: correiosUnavailableReason,
-        },
-      ];
+          unavailableReason: opts.unavailableReason,
+        };
 
-  const correiosQuotes = rawCorreiosQuotes.map((q) =>
-    assertAndStampQuote(q, {
-      source: correiosAllUnitsAvailable ? correiosSource : "correios_contract_ground_truth",
-      sourceLabel: correiosAllUnitsAvailable
-        ? correiosSourceLabel
-        : "Limites Operacionais Correios ECT",
+    return assertAndStampQuote(raw, {
+      source: opts.available ? opts.source : "correios_contract_ground_truth",
+      sourceLabel: opts.available ? opts.sourceLabel : "Limites Operacionais Correios ECT",
       destinationCep: cepClean,
-    })
-  );
+    });
+  };
+
+  const correiosQuotes: ShippingQuote[] = [
+    stampCorreiosServiceQuote({
+      id: "correios_sedex",
+      name: "SEDEX Contrato AG (Correios)",
+      available: sedexAllUnitsAvailable,
+      totalPriceCents: totalSedexPriceCents,
+      unitPriceCents: avgSedexUnitCents,
+      minDays: sedexMinDays,
+      maxDays: sedexMaxDays,
+      source: sedexSource,
+      sourceLabel: sedexSourceLabel,
+      unavailableReason: sedexUnavailableReason,
+      activeKindLabel: "Entrega expressa",
+      inactiveDesc: "Entrega expressa dos Correios com seguro total",
+      badge: "Mais Rápido",
+    }),
+    stampCorreiosServiceQuote({
+      id: "correios_pac",
+      name: "PAC Contrato AG (Correios)",
+      available: pacAllUnitsAvailable,
+      totalPriceCents: totalPacPriceCents,
+      unitPriceCents: avgPacUnitCents,
+      minDays: pacMinDays,
+      maxDays: pacMaxDays,
+      source: pacSource,
+      sourceLabel: pacSourceLabel,
+      unavailableReason: pacUnavailableReason,
+      activeKindLabel: "Entrega econômica",
+      inactiveDesc: "Entrega econômica dos Correios com seguro",
+      badge: "Econômico",
+    }),
+  ];
 
   const rawCarrierQuote: ShippingQuote = {
     id: "transportadora_express",
