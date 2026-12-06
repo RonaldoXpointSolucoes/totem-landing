@@ -50,6 +50,7 @@ export interface ShippingItemInput {
   hasReader?: boolean;
   includeAssemblyService?: boolean;
   monitorId?: string | null;
+  cutoutMonitorId?: string | null;
   printerId?: string | null;
   readerId?: string | null;
 }

@@ -1,6 +1,7 @@
 import { CabinetModel, ColorOption, MonitorOption, PrinterOption, BarcodeReaderOption } from "@/types/catalog";
 import { TotemConfiguration } from "@/types/order";
-import { isItemKit, getEffectiveKitItems, calculateKitTotalCents } from "@/modules/catalog/kitDefaults";
+import { isItemKit, getEffectiveKitItems, calculateKitTotalCents, doesKitIncludeMonitor } from "@/modules/catalog/kitDefaults";
+import { resolveMonitorCabinetImpact } from "@/modules/catalog/monitorCabinetImpact";
 
 export interface CustomizationAdjustment {
   approved: boolean;
@@ -192,6 +193,7 @@ export interface PriceBreakdown {
   pixBasePriceCents: number;
   cardBasePriceCents: number;
   colorAdjustmentCents: number;
+  cabinetStructureAdjustmentCents: number;
   equipmentAdjustmentCents: number;
   customizationAdjustmentCents: number;
   assemblyServiceAdjustmentCents: number;
@@ -210,7 +212,9 @@ export interface PriceBreakdown {
  * - O gabinete possui preço-base configurável no Cartão e no PIX.
  * - Por padrão, a experiência visual do configurador expõe o preço com desconto no PIX.
  * - Cores podem possuir acréscimo (Branco = 0, Preto = +X, Black White = +Y).
- * - Equipamentos homologados avulsos NÃO alteram o preço padrão do gabinete (+ R$ 0,00 de furação).
+ * - Monitores homologados padrão (até 24") mantêm o chassi padrão (+ R$ 0,00 de furação).
+ * - Monitores de grande porte que ampliam/reforçam o chassi (ex: 27" e 32") somam o adicional
+ *   estrutural do gabinete (`cabinetStructureAdjustmentCents`), mesmo quando o cliente usa tela própria.
  * - O Kit de Montagem soma o valor dinâmico dos seus sub-itens de hardware ativos.
  * - Personalizações fora do catálogo homologado entram com acréscimo apenas se previamente aprovadas pelo admin.
  */
@@ -226,18 +230,27 @@ export function calculateTotemPrice(input: PriceCalculationInput): PriceBreakdow
   const maxInstallments = input.cabinet.maxInstallments || 10;
   const colorAdjustmentCents = Math.max(0, input.color.priceAdjustmentCents || 0);
 
-  // Se for o Kit de Montagem, soma o valor total dos sub-itens de hardware selecionados.
-  // Na rota "Quero APENAS o Gabinete" (!isItemKit), monitor/impressora/leitor selecionados são
-  // exclusivamente para recorte CNC e berço físico no chassi (+ R$ 0,00 — nunca cobrados aqui).
   let equipmentAdjustmentCents = 0;
+  let cabinetStructureAdjustmentCents = 0;
+
   const isKitSelected = Boolean(input.monitor && isItemKit(input.monitor));
   if (isKitSelected && input.monitor) {
+    const effectiveItems = getEffectiveKitItems(input.monitor);
     if (input.kitAdjustmentCents !== undefined) {
       equipmentAdjustmentCents = Math.max(0, input.kitAdjustmentCents);
     } else {
-      const effectiveItems = getEffectiveKitItems(input.monitor);
       equipmentAdjustmentCents = calculateKitTotalCents(effectiveItems);
     }
+
+    // Se removeu o monitor do Kit e escolheu um monitor próprio que exige gabinete ampliado (ex: 27"/32"), aplica adicional estrutural
+    if (!doesKitIncludeMonitor(effectiveItems) && input.monitor.cutoutMonitor) {
+      const cutoutRes = resolveMonitorCabinetImpact(input.monitor.cutoutMonitor);
+      cabinetStructureAdjustmentCents += cutoutRes.cabinetStructureAdjustmentCents;
+    }
+  } else if (input.monitor) {
+    const monRes = resolveMonitorCabinetImpact(input.monitor);
+    cabinetStructureAdjustmentCents = monRes.cabinetStructureAdjustmentCents;
+    equipmentAdjustmentCents = monRes.equipmentMonitorPriceCents;
   }
 
   // Personalizações especiais avaliadas pelo admin
@@ -253,11 +266,12 @@ export function calculateTotemPrice(input: PriceCalculationInput): PriceBreakdow
   const pixTotalPriceCents =
     pixBasePriceCents +
     colorAdjustmentCents +
+    cabinetStructureAdjustmentCents +
     equipmentAdjustmentCents +
     customizationAdjustmentCents +
     assemblyServiceAdjustmentCents;
 
-  // Valor total a ser cobrado no Cartão com proteção integral (Gross-Up ÷ 0,95 sobre todo o item: Gabinete + Cor + Kit + Montagem)
+  // Valor total a ser cobrado no Cartão com proteção integral (Gross-Up ÷ 0,95 sobre todo o item: Gabinete + Cor + Estrutura + Kit + Montagem)
   // e simulação fiel do parcelamento em 10x aplicado pelo Mercado Pago (+20,65% sobre o valor cobrado no link)
   const cardBreakdown = simulateMercadoPagoCardBreakdown(pixTotalPriceCents);
   const cardTotalPriceCents = cardBreakdown.safeCardChargeCents;
@@ -267,6 +281,7 @@ export function calculateTotemPrice(input: PriceCalculationInput): PriceBreakdow
     pixBasePriceCents,
     cardBasePriceCents,
     colorAdjustmentCents,
+    cabinetStructureAdjustmentCents,
     equipmentAdjustmentCents,
     customizationAdjustmentCents,
     assemblyServiceAdjustmentCents,

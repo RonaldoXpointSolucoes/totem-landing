@@ -104,15 +104,33 @@ export interface CustomMonitorDimensions {
   productUrl?: string;
 }
 
+export interface MonitorCabinetImpact {
+  modifiesCabinetStructure: boolean;
+  feeMode: "none" | "enlarged_cabinet" | "physical_monitor";
+  deltaHeightMm: number;
+  deltaWidthMm: number;
+  deltaDepthMm: number;
+  deltaWeightKg: number;
+  packageDeltaHeightCm: number;
+  packageDeltaWidthCm: number;
+  packageDeltaDepthCm: number;
+  structuralNotes?: string;
+}
+
 export interface MonitorOption extends EquipmentOption {
   sizeInches?: number;
   vesaPattern?: string;
   isCustom?: boolean;
   customDimensions?: CustomMonitorDimensions;
   /**
+   * Quando o monitor selecionado exige aumento estrutural e reforço do gabinete (ex: 27" ou 32"),
+   * registra o acréscimo em dimensões físicas, caixa de expedição e peso sem envio físico de tela.
+   */
+  cabinetImpact?: MonitorCabinetImpact;
+  /**
    * Quando o item selecionado é o Kit de Montagem (`isKit: true`), mas o cliente
    * desabilitou o monitor do Kit, este campo armazena qual monitor o cliente
-   * vai utilizar no gabinete para a furação CNC (+ R$ 0,00).
+   * vai utilizar no gabinete para a furação CNC.
    */
   cutoutMonitor?: MonitorOption | null;
 }

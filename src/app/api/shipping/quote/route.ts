@@ -38,6 +38,7 @@ export async function POST(req: Request) {
       hasReader: Boolean(item.hasReader),
       includeAssemblyService: Boolean(item.includeAssemblyService),
       monitorId: item.monitorId || null,
+      cutoutMonitorId: item.cutoutMonitorId || null,
       printerId: item.printerId || null,
       readerId: item.readerId || null,
     }));

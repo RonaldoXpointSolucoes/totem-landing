@@ -39,6 +39,13 @@ import {
   getEffectiveKitItems,
   calculateKitTotalCents,
 } from "@/modules/catalog/kitDefaults";
+import {
+  DEFAULT_MONITOR_CABINET_IMPACT,
+  MONITOR_IMPACT_PRESETS,
+  normalizeMonitorCabinetImpact,
+  parseMonitorNotesEnvelope,
+  serializeMonitorNotesEnvelope,
+} from "@/modules/catalog/monitorCabinetImpact";
 import { formatBRL } from "@/modules/pricing/pricingEngine";
 import { SmartPricingAssistant } from "./SmartPricingAssistant";
 
@@ -160,8 +167,20 @@ export function CatalogItemModal({
         initialItem.sizeInches ||
         (initialItem.size ? parseFloat(initialItem.size) : 21.5);
 
-      let initialNotes = initialItem.notes || "";
-      let initialDescription = initialItem.description || "";
+      const loadedMonitorPrice =
+        initialItem.price_adjustment_cents ?? initialItem.priceAdjustmentCents ?? 0;
+      const monEnvelope = parseMonitorNotesEnvelope(initialItem.notes, {
+        priceAdjustmentCents: loadedMonitorPrice,
+      });
+
+      let initialNotes =
+        collectionType === "monitors"
+          ? monEnvelope.plainDescription
+          : initialItem.notes || "";
+      let initialDescription =
+        collectionType === "monitors"
+          ? initialItem.description || monEnvelope.plainDescription
+          : initialItem.description || "";
       if (typeof initialNotes === "string" && (initialNotes.includes("kitItems") || initialNotes.trim().startsWith("{"))) {
         initialNotes = "";
       }
@@ -183,7 +202,7 @@ export function CatalogItemModal({
         card_fee_cents: parsedDimensions.cardFeeCents || parsedDimensions.card_fee_cents || 20000,
         anchor_price_cents: parsedDimensions.anchorPriceCents || 0,
         max_installments: parsedDimensions.maxInstallments || 10,
-        price_adjustment_cents: initialItem.price_adjustment_cents ?? initialItem.priceAdjustmentCents ?? 0,
+        price_adjustment_cents: loadedMonitorPrice,
         active: initialItem.active ?? true,
         sort_order: initialItem.sort_order ?? 1,
         main_image: primaryImage,
@@ -197,6 +216,17 @@ export function CatalogItemModal({
         vesa_pattern: initialItem.vesa_pattern || "100x100",
         paper_width_mm: initialItem.paper_width_mm || 80,
         is_2d: initialItem.is_2d ?? true,
+        // Impacto estrutural de monitores grandes (ex: 27" / 32")
+        monModifiesStructure: monEnvelope.cabinetImpact.modifiesCabinetStructure,
+        monFeeMode: monEnvelope.cabinetImpact.feeMode,
+        monDeltaHeightMm: monEnvelope.cabinetImpact.deltaHeightMm,
+        monDeltaWidthMm: monEnvelope.cabinetImpact.deltaWidthMm,
+        monDeltaDepthMm: monEnvelope.cabinetImpact.deltaDepthMm,
+        monDeltaWeightKg: monEnvelope.cabinetImpact.deltaWeightKg,
+        monPkgDeltaHeightCm: monEnvelope.cabinetImpact.packageDeltaHeightCm,
+        monPkgDeltaWidthCm: monEnvelope.cabinetImpact.packageDeltaWidthCm,
+        monPkgDeltaDepthCm: monEnvelope.cabinetImpact.packageDeltaDepthCm,
+        monStructuralNotes: monEnvelope.cabinetImpact.structuralNotes || "",
         // Dimensões de engenharia
         heightMm: parsedDimensions.heightMm || 1650,
         widthMm: parsedDimensions.widthMm || 480,
@@ -262,6 +292,16 @@ export function CatalogItemModal({
         vesa_pattern: "100x100",
         paper_width_mm: 80,
         is_2d: true,
+        monModifiesStructure: DEFAULT_MONITOR_CABINET_IMPACT.modifiesCabinetStructure,
+        monFeeMode: DEFAULT_MONITOR_CABINET_IMPACT.feeMode,
+        monDeltaHeightMm: 0,
+        monDeltaWidthMm: 0,
+        monDeltaDepthMm: 0,
+        monDeltaWeightKg: 0,
+        monPkgDeltaHeightCm: 0,
+        monPkgDeltaWidthCm: 0,
+        monPkgDeltaDepthCm: 0,
+        monStructuralNotes: "",
         heightMm: 1650,
         widthMm: 480,
         depthMm: 380,
@@ -530,8 +570,10 @@ export function CatalogItemModal({
         const sizeInches = Number(formData.sizeInches) || Number(formData.size) || 21.5;
         const displayName = formData.display_name || formData.name || `${brand} ${model} ${sizeInches}"`;
 
-        let notesValue = formData.description || formData.notes || "";
+        const plainDesc = String(formData.description || formData.notes || "").trim();
         let effectiveMonitorPriceCents = Number(formData.price_adjustment_cents) || 0;
+        let existingKitPayload: { isKit?: boolean; kitItems?: any[]; kitTotalCents?: number } | null = null;
+
         if (isKitEnabled || kitSubItems.length > 0) {
           const kitTotal = kitSubItems
             .filter((it) => it.selected !== false && !it.paused)
@@ -541,16 +583,41 @@ export function CatalogItemModal({
             paused: Boolean(rest.paused),
             selected: rest.paused ? false : rest.selected !== false,
           }));
-          notesValue = JSON.stringify({
+          existingKitPayload = {
             isKit: true,
             kitItems: cleanKitItems,
             kitTotalCents: kitTotal,
-            updatedAt: new Date().toISOString(),
-          });
+          };
           if (isKitEnabled) {
             effectiveMonitorPriceCents = kitTotal;
           }
         }
+
+        const cabinetImpact = isKitEnabled
+          ? null
+          : normalizeMonitorCabinetImpact(
+              {
+                modifiesCabinetStructure: Boolean(formData.monModifiesStructure),
+                feeMode:
+                  formData.monFeeMode ||
+                  (effectiveMonitorPriceCents > 0 ? "enlarged_cabinet" : "none"),
+                deltaHeightMm: Number(formData.monDeltaHeightMm) || 0,
+                deltaWidthMm: Number(formData.monDeltaWidthMm) || 0,
+                deltaDepthMm: Number(formData.monDeltaDepthMm) || 0,
+                deltaWeightKg: Number(formData.monDeltaWeightKg) || 0,
+                packageDeltaHeightCm: Number(formData.monPkgDeltaHeightCm) || 0,
+                packageDeltaWidthCm: Number(formData.monPkgDeltaWidthCm) || 0,
+                packageDeltaDepthCm: Number(formData.monPkgDeltaDepthCm) || 0,
+                structuralNotes: String(formData.monStructuralNotes || "").trim(),
+              },
+              effectiveMonitorPriceCents
+            );
+
+        const notesValue = serializeMonitorNotesEnvelope({
+          plainDescription: plainDesc,
+          cabinetImpact,
+          existingKitPayload,
+        });
 
         payload = {
           brand,
@@ -1074,116 +1141,477 @@ export function CatalogItemModal({
                     )}
                   </div>
 
-                  {/* Operação de Cobrança do Monitor Homologado */}
+                  {/* Operação de Cobrança e Impacto Estrutural no Gabinete */}
                   {!isKitEnabled && (
-                    <div className="p-3.5 bg-slate-900/90 rounded-xl border border-emerald-500/30 space-y-3">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <DollarSign className="w-4 h-4 text-emerald-400 shrink-0" />
-                          <div>
-                            <span className="text-xs font-extrabold text-white block">
-                              Operação de Cobrança deste Equipamento
-                            </span>
-                            <span className="text-[10px] text-slate-400">
-                              Defina se é apenas o recorte/furação gratuita ou se o monitor será cobrado no pedido
-                            </span>
+                    <div className="space-y-3">
+                      <div className="p-3.5 bg-slate-900/90 rounded-xl border border-emerald-500/30 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <DollarSign className="w-4 h-4 text-emerald-400 shrink-0" />
+                            <div>
+                              <span className="text-xs font-extrabold text-white block">
+                                Operação de Cobrança e Enquadramento do Gabinete
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                Defina se é furação padrão grátis, adicional estrutural p/ tela grande (27&quot;/32&quot;) ou monitor incluso
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFormData({
+                                  ...formData,
+                                  price_adjustment_cents: 0,
+                                  monFeeMode: "none",
+                                  monModifiesStructure: false,
+                                  monDeltaHeightMm: 0,
+                                  monDeltaWidthMm: 0,
+                                  monDeltaDepthMm: 0,
+                                  monDeltaWeightKg: 0,
+                                  monPkgDeltaHeightCm: 0,
+                                  monPkgDeltaWidthCm: 0,
+                                  monPkgDeltaDepthCm: 0,
+                                  monStructuralNotes: "",
+                                })
+                              }
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                                (formData.price_adjustment_cents || 0) === 0 &&
+                                !formData.monModifiesStructure
+                                  ? "bg-emerald-600 text-white shadow"
+                                  : "text-slate-400 hover:text-white"
+                              }`}
+                            >
+                              Apenas Furação (+ R$ 0)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const sz = Number(formData.sizeInches) || 27;
+                                const presetId = sz >= 30 ? "screen_32" : "screen_27";
+                                const preset = MONITOR_IMPACT_PRESETS.find((p) => p.id === presetId)!;
+                                const keepPrice =
+                                  (formData.price_adjustment_cents || 0) > 0
+                                    ? formData.price_adjustment_cents
+                                    : preset.recommendedFeeCents;
+                                setFormData({
+                                  ...formData,
+                                  price_adjustment_cents: keepPrice,
+                                  monFeeMode: "enlarged_cabinet",
+                                  monModifiesStructure: true,
+                                  monDeltaHeightMm:
+                                    Number(formData.monDeltaHeightMm) || preset.impact.deltaHeightMm,
+                                  monDeltaWidthMm:
+                                    Number(formData.monDeltaWidthMm) || preset.impact.deltaWidthMm,
+                                  monDeltaDepthMm:
+                                    Number(formData.monDeltaDepthMm) || preset.impact.deltaDepthMm,
+                                  monDeltaWeightKg:
+                                    Number(formData.monDeltaWeightKg) || preset.impact.deltaWeightKg,
+                                  monPkgDeltaHeightCm:
+                                    Number(formData.monPkgDeltaHeightCm) ||
+                                    preset.impact.packageDeltaHeightCm,
+                                  monPkgDeltaWidthCm:
+                                    Number(formData.monPkgDeltaWidthCm) ||
+                                    preset.impact.packageDeltaWidthCm,
+                                  monPkgDeltaDepthCm:
+                                    Number(formData.monPkgDeltaDepthCm) ||
+                                    preset.impact.packageDeltaDepthCm,
+                                  monStructuralNotes:
+                                    formData.monStructuralNotes || preset.impact.structuralNotes,
+                                });
+                              }}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                                formData.monFeeMode === "enlarged_cabinet" ||
+                                (Boolean(formData.monModifiesStructure) &&
+                                  formData.monFeeMode !== "physical_monitor")
+                                  ? "bg-amber-500 text-slate-950 shadow font-extrabold"
+                                  : "text-slate-400 hover:text-white"
+                              }`}
+                            >
+                              Gabinete Ampliado (+ R$)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFormData({
+                                  ...formData,
+                                  monFeeMode: "physical_monitor",
+                                  price_adjustment_cents:
+                                    (formData.price_adjustment_cents || 0) > 0
+                                      ? formData.price_adjustment_cents
+                                      : 89000,
+                                })
+                              }
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                                formData.monFeeMode === "physical_monitor"
+                                  ? "bg-indigo-500 text-white shadow font-extrabold"
+                                  : "text-slate-400 hover:text-white"
+                              }`}
+                            >
+                              Monitor Físico Incluso (+ R$)
+                            </button>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setFormData({ ...formData, price_adjustment_cents: 0 })
-                            }
-                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all ${
-                              (formData.price_adjustment_cents || 0) === 0
-                                ? "bg-emerald-600 text-white shadow"
-                                : "text-slate-400 hover:text-white"
-                            }`}
-                          >
-                            Apenas Furação (+ R$ 0)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!formData.price_adjustment_cents || formData.price_adjustment_cents <= 0) {
-                                setFormData({ ...formData, price_adjustment_cents: 89000 });
-                              }
-                            }}
-                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all ${
-                              (formData.price_adjustment_cents || 0) > 0
-                                ? "bg-amber-500 text-slate-950 shadow font-extrabold"
-                                : "text-slate-400 hover:text-white"
-                            }`}
-                          >
-                            Item a ser Cobrado (+ R$)
-                          </button>
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center pt-1">
+                          <div className="sm:col-span-5">
+                            <label className="block text-[10px] font-bold text-slate-300 uppercase tracking-wider mb-1">
+                              {formData.monFeeMode === "physical_monitor"
+                                ? "Valor do Monitor Incluso (R$)"
+                                : "Adicional no Gabinete / Chassi (R$)"}
+                            </label>
+                            <div className="relative">
+                              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-400">
+                                R$
+                              </span>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={
+                                  formData.price_adjustment_cents
+                                    ? formData.price_adjustment_cents / 100
+                                    : ""
+                                }
+                                onChange={(e) => {
+                                  const nextCents = Math.max(
+                                    0,
+                                    Math.round(parseFloat(e.target.value || "0") * 100)
+                                  );
+                                  setFormData({
+                                    ...formData,
+                                    price_adjustment_cents: nextCents,
+                                    monFeeMode:
+                                      nextCents > 0
+                                        ? formData.monFeeMode === "physical_monitor"
+                                          ? "physical_monitor"
+                                          : "enlarged_cabinet"
+                                        : formData.monModifiesStructure
+                                        ? "enlarged_cabinet"
+                                        : "none",
+                                  });
+                                }}
+                                placeholder="0,00 (Opcional)"
+                                className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-emerald-500/40 rounded-xl text-emerald-400 font-extrabold text-sm placeholder:text-slate-500 placeholder:font-normal focus:border-emerald-400 focus:outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="sm:col-span-7">
+                            <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                              Sugestões Rápidas de Adicional:
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {[
+                                { label: "Grátis (R$ 0)", cents: 0 },
+                                { label: "+ R$ 300 (27\")", cents: 30000 },
+                                { label: "+ R$ 450", cents: 45000 },
+                                { label: "+ R$ 550 (32\")", cents: 55000 },
+                                { label: "R$ 890", cents: 89000 },
+                                { label: "R$ 1.490", cents: 149000 },
+                              ].map((preset) => (
+                                <button
+                                  key={preset.cents}
+                                  type="button"
+                                  onClick={() =>
+                                    setFormData({
+                                      ...formData,
+                                      price_adjustment_cents: preset.cents,
+                                      monFeeMode:
+                                        preset.cents === 0
+                                          ? "none"
+                                          : formData.monFeeMode === "physical_monitor"
+                                          ? "physical_monitor"
+                                          : "enlarged_cabinet",
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-all cursor-pointer ${
+                                    (formData.price_adjustment_cents || 0) === preset.cents
+                                      ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50"
+                                      : "bg-slate-950 text-slate-400 hover:text-white border-slate-800"
+                                  }`}
+                                >
+                                  {preset.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center pt-1">
-                        <div className="sm:col-span-5">
-                          <label className="block text-[10px] font-bold text-slate-300 uppercase tracking-wider mb-1">
-                            Valor a Cobrar pelo Monitor (R$) — Opcional
-                          </label>
-                          <div className="relative">
-                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-400">
-                              R$
+                      {/* Painel Dimensional & Peso do Gabinete + Embalagem de Frete */}
+                      <div className="p-3.5 bg-slate-900/90 rounded-xl border border-amber-500/35 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-extrabold text-amber-200 flex items-center gap-1.5">
+                              <Package className="w-4 h-4 text-amber-400 shrink-0" />
+                              <span>Impacto Dimensional e de Peso no Gabinete & Frete</span>
                             </span>
+                            <span className="text-[10px] text-slate-400 block">
+                              Telas até 24&quot; mantêm +0mm/+0kg. Para telas maiores (ex: 27&quot; e 32&quot;), defina quanto o gabinete aumenta.
+                            </span>
+                          </div>
+
+                          <label className="inline-flex items-center gap-2 cursor-pointer">
                             <input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              value={formData.price_adjustment_cents ? formData.price_adjustment_cents / 100 : ""}
+                              type="checkbox"
+                              checked={Boolean(formData.monModifiesStructure)}
                               onChange={(e) =>
                                 setFormData({
                                   ...formData,
-                                  price_adjustment_cents: Math.max(
-                                    0,
-                                    Math.round(parseFloat(e.target.value || "0") * 100)
-                                  ),
+                                  monModifiesStructure: e.target.checked,
                                 })
                               }
-                              placeholder="0,00 (Opcional)"
-                              className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-emerald-500/40 rounded-xl text-emerald-400 font-extrabold text-sm placeholder:text-slate-500 placeholder:font-normal focus:border-emerald-400 focus:outline-none"
+                              className="sr-only peer"
                             />
-                          </div>
+                            <div className="w-10 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-500 relative"></div>
+                            <span className="text-[11px] font-bold text-white">
+                              {formData.monModifiesStructure ? "Altera Medidas/Peso" : "Medida Padrão"}
+                            </span>
+                          </label>
                         </div>
 
-                        <div className="sm:col-span-7">
-                          <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                            Sugestões Rápidas de Valor:
+                        {/* Presets Rápidos de Engenharia */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-bold text-slate-400 mr-1">
+                            Modelos Prontos:
                           </span>
-                          <div className="flex flex-wrap gap-1.5">
-                            {[
-                              { label: "Grátis (R$ 0)", cents: 0 },
-                              { label: "R$ 650", cents: 65000 },
-                              { label: "R$ 890", cents: 89000 },
-                              { label: "R$ 1.190", cents: 119000 },
-                              { label: "R$ 1.490", cents: 149000 },
-                              { label: "R$ 1.890", cents: 189000 },
-                            ].map((preset) => (
-                              <button
-                                key={preset.cents}
-                                type="button"
-                                onClick={() =>
-                                  setFormData({
-                                    ...formData,
-                                    price_adjustment_cents: preset.cents,
-                                  })
-                                }
-                                className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-all ${
-                                  (formData.price_adjustment_cents || 0) === preset.cents
-                                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50"
-                                    : "bg-slate-950 text-slate-400 hover:text-white border-slate-800"
-                                }`}
-                              >
-                                {preset.label}
-                              </button>
-                            ))}
-                          </div>
+                          {MONITOR_IMPACT_PRESETS.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() =>
+                                setFormData({
+                                  ...formData,
+                                  price_adjustment_cents: p.recommendedFeeCents,
+                                  monModifiesStructure: p.impact.modifiesCabinetStructure,
+                                  monFeeMode: p.impact.feeMode,
+                                  monDeltaHeightMm: p.impact.deltaHeightMm,
+                                  monDeltaWidthMm: p.impact.deltaWidthMm,
+                                  monDeltaDepthMm: p.impact.deltaDepthMm,
+                                  monDeltaWeightKg: p.impact.deltaWeightKg,
+                                  monPkgDeltaHeightCm: p.impact.packageDeltaHeightCm,
+                                  monPkgDeltaWidthCm: p.impact.packageDeltaWidthCm,
+                                  monPkgDeltaDepthCm: p.impact.packageDeltaDepthCm,
+                                  monStructuralNotes: p.impact.structuralNotes || "",
+                                })
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-amber-500/30 text-[10px] font-bold text-amber-200 cursor-pointer transition-all"
+                              title={p.description}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
                         </div>
+
+                        {formData.monModifiesStructure && (
+                          <div className="space-y-3 pt-1 border-t border-slate-800">
+                            {/* Acréscimos no Gabinete Montado CNC */}
+                            <div>
+                              <span className="block text-[10px] font-black uppercase text-cyan-300 mb-1.5">
+                                1. Acréscimo Físico no Gabinete Montado (Ficha Técnica CNC & Vitrine)
+                              </span>
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                                <div>
+                                  <label className="block text-[10px] text-slate-400 font-bold mb-1">
+                                    + Altura (mm)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="5"
+                                    value={formData.monDeltaHeightMm ?? 0}
+                                    onChange={(e) => {
+                                      const v = Math.max(0, Number(e.target.value) || 0);
+                                      setFormData({
+                                        ...formData,
+                                        monDeltaHeightMm: v,
+                                        monPkgDeltaHeightCm: Math.round(v / 10),
+                                      });
+                                    }}
+                                    className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-white font-mono text-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] text-slate-400 font-bold mb-1">
+                                    + Largura (mm)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="5"
+                                    value={formData.monDeltaWidthMm ?? 0}
+                                    onChange={(e) => {
+                                      const v = Math.max(0, Number(e.target.value) || 0);
+                                      setFormData({
+                                        ...formData,
+                                        monDeltaWidthMm: v,
+                                        monPkgDeltaWidthCm: Math.round(v / 10),
+                                      });
+                                    }}
+                                    className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-white font-mono text-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] text-slate-400 font-bold mb-1">
+                                    + Profund. (mm)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="5"
+                                    value={formData.monDeltaDepthMm ?? 0}
+                                    onChange={(e) => {
+                                      const v = Math.max(0, Number(e.target.value) || 0);
+                                      setFormData({
+                                        ...formData,
+                                        monDeltaDepthMm: v,
+                                        monPkgDeltaDepthCm: Math.round(v / 10),
+                                      });
+                                    }}
+                                    className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-white font-mono text-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] text-slate-400 font-bold mb-1">
+                                    + Peso Real (kg)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.5"
+                                    value={formData.monDeltaWeightKg ?? 0}
+                                    onChange={(e) =>
+                                      setFormData({
+                                        ...formData,
+                                        monDeltaWeightKg: Math.max(0, Number(e.target.value) || 0),
+                                      })
+                                    }
+                                    className="w-full px-3 py-1.5 bg-slate-950 border border-amber-500/40 rounded-xl text-amber-300 font-mono font-bold text-xs"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Acréscimos na Caixa de Expedição (Frete) */}
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                              <div className="sm:col-span-6">
+                                <span className="block text-[10px] font-black uppercase text-emerald-300 mb-1.5">
+                                  2. Acréscimo na Caixa p/ Frete (cm)
+                                </span>
+                                <div className="grid grid-cols-3 gap-2">
+                                  <div>
+                                    <label className="block text-[9px] text-slate-400 font-bold mb-0.5">
+                                      + Alt (cm)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="1"
+                                      value={formData.monPkgDeltaHeightCm ?? 0}
+                                      onChange={(e) =>
+                                        setFormData({
+                                          ...formData,
+                                          monPkgDeltaHeightCm: Math.max(0, Number(e.target.value) || 0),
+                                        })
+                                      }
+                                      className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-white font-mono text-xs"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[9px] text-slate-400 font-bold mb-0.5">
+                                      + Larg (cm)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="1"
+                                      value={formData.monPkgDeltaWidthCm ?? 0}
+                                      onChange={(e) =>
+                                        setFormData({
+                                          ...formData,
+                                          monPkgDeltaWidthCm: Math.max(0, Number(e.target.value) || 0),
+                                        })
+                                      }
+                                      className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-white font-mono text-xs"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[9px] text-slate-400 font-bold mb-0.5">
+                                      + Prof (cm)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="1"
+                                      value={formData.monPkgDeltaDepthCm ?? 0}
+                                      onChange={(e) =>
+                                        setFormData({
+                                          ...formData,
+                                          monPkgDeltaDepthCm: Math.max(0, Number(e.target.value) || 0),
+                                        })
+                                      }
+                                      className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-white font-mono text-xs"
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="sm:col-span-6">
+                                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                                  Nota Técnica de Enquadramento (Vitrine & O.P.)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={formData.monStructuralNotes || ""}
+                                  onChange={(e) =>
+                                    setFormData({
+                                      ...formData,
+                                      monStructuralNotes: e.target.value,
+                                    })
+                                  }
+                                  placeholder='Ex: Chassi ampliado e reforçado para tela 27"'
+                                  className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-white text-xs"
+                                />
+                              </div>
+                            </div>
+
+                            {/* Prévia ao vivo de impacto na caixa Parede (90x48x25cm / 16kg) */}
+                            {(() => {
+                              const prevH = 90 + (Number(formData.monPkgDeltaHeightCm) || 0);
+                              const prevW = 48 + (Number(formData.monPkgDeltaWidthCm) || 0);
+                              const prevD = 25 + (Number(formData.monPkgDeltaDepthCm) || 0);
+                              const prevKg = Number((16 + (Number(formData.monDeltaWeightKg) || 0)).toFixed(1));
+                              const sumCm = prevH + prevW + prevD;
+                              const maxCm = Math.max(prevH, prevW, prevD);
+                              const exceedsCorreios = maxCm > 100 || sumCm > 200 || prevKg > 30;
+                              return (
+                                <div className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                                  <span className="text-slate-300">
+                                    <strong>Simulação Caixa Parede:</strong>{" "}
+                                    <span className="font-mono text-cyan-300">
+                                      {prevH}×{prevW}×{prevD} cm • {prevKg} kg
+                                    </span>{" "}
+                                    (Soma: {sumCm} cm)
+                                  </span>
+                                  <span
+                                    className={`font-black px-2 py-0.5 rounded-md ${
+                                      exceedsCorreios
+                                        ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                                        : "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                                    }`}
+                                  >
+                                    {exceedsCorreios
+                                      ? "⚠️ Excede limite Correios → Vai via Transportadora"
+                                      : "✓ Compatível c/ Correios + Transportadora"}
+                                  </span>
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}

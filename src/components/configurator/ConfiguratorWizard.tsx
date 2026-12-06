@@ -33,6 +33,10 @@ import {
   buildUpsellKitMonitor,
   EquipmentUpsellPreset,
 } from "@/modules/catalog/kitDefaults";
+import {
+  formatMonitorStructuralDeltaLabel,
+  resolveMonitorCabinetImpact,
+} from "@/modules/catalog/monitorCabinetImpact";
 import { TotemConfiguration } from "@/types/order";
 import { useCart } from "@/modules/cart/CartContext";
 import { StepModel } from "./StepModel";
@@ -1610,6 +1614,25 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                         </span>
                       </div>
                     )}
+                    {pricing.cabinetStructureAdjustmentCents > 0 && (() => {
+                      const monRes = resolveMonitorCabinetImpact(selectedMonitor);
+                      const delta = formatMonitorStructuralDeltaLabel(monRes.impact);
+                      return (
+                        <div className="flex justify-between items-start gap-2">
+                          <span className="shrink-0 font-medium text-amber-700 dark:text-amber-300">
+                            Gabinete Ampliado:
+                          </span>
+                          <span className="font-bold text-amber-700 dark:text-amber-300 text-right leading-tight">
+                            + {formatBRL(pricing.cabinetStructureAdjustmentCents)}
+                            {delta && (
+                              <span className="block text-[9px] font-medium text-slate-500 dark:text-slate-400">
+                                {delta}
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </>
                 ) : step === 3 && step3View === "cabinet-monitor" ? (
                   <div className="flex justify-between items-center gap-2">

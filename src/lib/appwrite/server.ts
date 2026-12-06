@@ -1,6 +1,7 @@
 import { Client, Databases, ID, Query } from "node-appwrite";
 import { APPWRITE_CONFIG } from "./config";
 import { CustomerInfo, DeliveryAddress, OrderStatus } from "@/types/order";
+import { parseMonitorNotesEnvelope } from "@/modules/catalog/monitorCabinetImpact";
 
 let serverDatabases: Databases | null = null;
 
@@ -305,26 +306,24 @@ export async function fetchCatalogFromAppwrite() {
       let kitItems = undefined;
       let priceAdjustmentCents = typeof doc.price_adjustment_cents === "number" ? doc.price_adjustment_cents : (parseInt(doc.price_adjustment_cents, 10) || 0);
 
+      const envelope = parseMonitorNotesEnvelope(doc.notes, { priceAdjustmentCents });
+      const parsedJson = envelope.parsedJson;
+
       const name = (doc.display_name || doc.model || "").toLowerCase();
       if (doc.$id === "6ac6dbf90032d4f8586e" || name.includes("kit")) {
         isKit = true;
       }
 
-      if (doc.notes && typeof doc.notes === "string" && doc.notes.includes("kitItems")) {
-        try {
-          const parsed = JSON.parse(doc.notes);
-          if (Array.isArray(parsed.kitItems)) {
-            kitItems = parsed.kitItems.map((i: any) => ({
-              ...i,
-              paused: Boolean(i?.paused),
-              selected: Boolean(i?.paused) ? false : i?.selected !== false,
-            }));
-            isKit = true;
-            priceAdjustmentCents = kitItems
-              .filter((i: any) => i.selected !== false && !i.paused)
-              .reduce((acc: number, i: any) => acc + (i.priceCents || 0), 0);
-          }
-        } catch (e) {}
+      if (parsedJson && Array.isArray(parsedJson.kitItems)) {
+        kitItems = parsedJson.kitItems.map((i: any) => ({
+          ...i,
+          paused: Boolean(i?.paused),
+          selected: Boolean(i?.paused) ? false : i?.selected !== false,
+        }));
+        isKit = true;
+        priceAdjustmentCents = kitItems
+          .filter((i: any) => i.selected !== false && !i.paused)
+          .reduce((acc: number, i: any) => acc + (i.priceCents || 0), 0);
       }
 
       const sortOrderNum = typeof doc.sort_order === "number" ? doc.sort_order : (parseInt(doc.sort_order, 10) || 999);
@@ -337,13 +336,14 @@ export async function fetchCatalogFromAppwrite() {
         sizeInches: doc.size ? parseFloat(doc.size) : undefined,
         vesaPattern: doc.vesa_pattern,
         technicalCode: doc.technical_code,
-        notes: doc.notes,
+        notes: isKit ? doc.notes : envelope.plainDescription || undefined,
         active: doc.active,
         image: toFastWebp(doc.image || ""),
         sortOrder: sortOrderNum,
         isKit,
         kitItems,
         priceAdjustmentCents,
+        cabinetImpact: !isKit ? envelope.cabinetImpact : undefined,
       };
     }).sort((a: any, b: any) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999)),
     printers: printersRes.documents.map((doc: any) => ({

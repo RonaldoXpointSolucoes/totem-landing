@@ -3,6 +3,10 @@
 import React, { useState } from "react";
 import { formatBRL } from "@/modules/pricing/pricingEngine";
 import {
+  formatMonitorStructuralDeltaLabel,
+  parseMonitorNotesEnvelope,
+} from "@/modules/catalog/monitorCabinetImpact";
+import {
   Layers,
   Plus,
   Search,
@@ -1052,20 +1056,32 @@ export function CatalogManager({
                           </span>
                         </div>
                         {(() => {
-                          let displayNotes = m.notes || "Furação VESA homologada sem custo adicional.";
-                          let kitInfo = null;
-                          if (typeof m.notes === "string" && m.notes.includes("kitItems")) {
-                            try {
-                              const parsed = JSON.parse(m.notes);
-                              if (Array.isArray(parsed.kitItems)) {
-                                displayNotes = `Kit com ${parsed.kitItems.length} componentes inclusos (Display, Impressora, Leitor, Cabos).`;
-                                kitInfo = parsed;
-                              }
-                            } catch (e) {}
+                          const env = parseMonitorNotesEnvelope(m.notes, {
+                            priceAdjustmentCents: Number(m.price_adjustment_cents) || 0,
+                          });
+                          let displayNotes =
+                            env.plainDescription || "Furação VESA homologada sem custo adicional.";
+                          let kitInfo: any = null;
+                          if (env.parsedJson && Array.isArray(env.parsedJson.kitItems)) {
+                            displayNotes = `Kit com ${env.parsedJson.kitItems.length} componentes inclusos (Display, Impressora, Leitor, Cabos).`;
+                            kitInfo = env.parsedJson;
                           }
+                          const deltaBadge = formatMonitorStructuralDeltaLabel(env.cabinetImpact);
                           return (
                             <div className="space-y-1.5">
                               <p className="text-slate-400 text-xs leading-relaxed">{displayNotes}</p>
+                              {env.cabinetImpact.modifiesCabinetStructure && deltaBadge && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/35">
+                                    📐 Gabinete Ampliado: {deltaBadge}
+                                  </span>
+                                  {env.cabinetImpact.structuralNotes && (
+                                    <span className="text-[10px] text-slate-400 italic">
+                                      {env.cabinetImpact.structuralNotes}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                               {kitInfo && Array.isArray(kitInfo.kitItems) && kitInfo.kitItems.length > 0 && (
                                 <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                                   {kitInfo.kitItems.slice(0, 4).map((ki: any, kIdx: number) => (

@@ -8,6 +8,10 @@ import {
   simulateMercadoPagoCardBreakdown,
 } from "@/modules/pricing/pricingEngine";
 import { resolveKitEquipmentSummary, resolveEquipmentUpsellSummary, buildUpsellKitMonitor } from "@/modules/catalog/kitDefaults";
+import {
+  formatMonitorStructuralDeltaLabel,
+  resolveMonitorCabinetImpact,
+} from "@/modules/catalog/monitorCabinetImpact";
 import { buildShippingQuoteItemPayload } from "@/modules/shipping/shippingPayload";
 import { HOMOLOGATED_MONITORS } from "@/modules/catalog/catalogData";
 import { MonitorOption } from "@/types/catalog";
@@ -1027,6 +1031,11 @@ export const CartView: React.FC<CartViewProps> = ({
                                 ? `Gabinete + Kit Completo (${kitEq.selectedCount}/${kitEq.totalCount} itens)`
                                 : `Gabinete + Kit Personalizado (${kitEq.selectedCount}/${kitEq.totalCount} itens)`}
                             </span>
+                          ) : itemPricing.cabinetStructureAdjustmentCents > 0 ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[10px] font-extrabold uppercase tracking-wider">
+                              Só Gabinete CNC • Chassi Ampliado (+{" "}
+                              {formatBRL(itemPricing.cabinetStructureAdjustmentCents)})
+                            </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 text-[10px] font-extrabold uppercase tracking-wider">
                               Só Gabinete CNC • Furação Grátis
@@ -1051,9 +1060,14 @@ export const CartView: React.FC<CartViewProps> = ({
                               {formatBRL(itemPricing.pixBasePriceCents + itemPricing.colorAdjustmentCents)}
                             </strong>
                           </span>
+                          {itemPricing.cabinetStructureAdjustmentCents > 0 && (
+                            <span className="px-2 py-0.5 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 font-bold">
+                              + Chassi Ampliado: {formatBRL(itemPricing.cabinetStructureAdjustmentCents)}
+                            </span>
+                          )}
                           {itemPricing.equipmentAdjustmentCents > 0 && (
                             <span className="px-2 py-0.5 rounded-lg bg-blue-500/10 text-[#0071e3] dark:text-cyan-300 font-bold">
-                              + Kit ({kitEq.selectedCount} itens):{" "}
+                              + {kitEq.isKit ? `Kit (${kitEq.selectedCount} itens)` : "Monitor"}:{" "}
                               {formatBRL(itemPricing.equipmentAdjustmentCents)}
                             </span>
                           )}
@@ -1109,22 +1123,47 @@ export const CartView: React.FC<CartViewProps> = ({
                               ? "Seu Monitor (Furação no Gabinete)"
                               : "Monitor (Furação no Gabinete)"}
                           </span>
-                          <span
-                            className={cn(
-                              "text-[9px] font-extrabold px-1.5 py-0.5 rounded uppercase",
-                              kitEq.isKit && kitEq.hasMonitorInKit
-                                ? "bg-blue-500/15 text-[#0071e3] dark:text-cyan-300"
-                                : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                            )}
-                          >
-                            {kitEq.isKit && kitEq.hasMonitorInKit
-                              ? "Vai no Kit"
-                              : "Furação Grátis (+ R$ 0)"}
-                          </span>
+                          {(() => {
+                            const monRes = resolveMonitorCabinetImpact(configuration.monitor);
+                            const monExtraCents =
+                              monRes.cabinetStructureAdjustmentCents +
+                              monRes.equipmentMonitorPriceCents;
+                            if (kitEq.isKit && kitEq.hasMonitorInKit) {
+                              return (
+                                <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded uppercase bg-blue-500/15 text-[#0071e3] dark:text-cyan-300">
+                                  Vai no Kit
+                                </span>
+                              );
+                            }
+                            if (monExtraCents > 0) {
+                              return (
+                                <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded uppercase bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                                  {monRes.equipmentMonitorPriceCents > 0
+                                    ? `Monitor + ${formatBRL(monExtraCents)}`
+                                    : `Chassi Ampliado + ${formatBRL(monExtraCents)}`}
+                                </span>
+                              );
+                            }
+                            return (
+                              <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded uppercase bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                                Furação Grátis (+ R$ 0)
+                              </span>
+                            );
+                          })()}
                         </div>
                         <p className="text-xs sm:text-sm font-extrabold text-[#1d1d1f] dark:text-white leading-snug break-words">
                           {resolvedMonitorTitle}
                         </p>
+                        {(() => {
+                          const monRes = resolveMonitorCabinetImpact(configuration.monitor);
+                          const deltaTxt = formatMonitorStructuralDeltaLabel(monRes.impact);
+                          if (!monRes.hasStructuralChanges || !deltaTxt) return null;
+                          return (
+                            <p className="text-[10px] text-amber-700 dark:text-amber-300 font-bold">
+                              📐 Chassi & Embalagem Ajustados ({deltaTxt}) • Não inclui tela física
+                            </p>
+                          );
+                        })()}
                         {kitEq.isKit && !kitEq.hasMonitorInKit && (
                           <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
                             Monitor removido do Kit • Gabinete será usinado na medida exata para esta tela.

@@ -1357,7 +1357,12 @@ export function buildDefaultVolumesFromOrder(order: any): {
     unitValueReais: number;
   }[] = [];
 
-  for (const item of rawItems) {
+  const sheets: any[] = Array.isArray(order?.manufacturing_sheets)
+    ? order.manufacturing_sheets
+    : [];
+
+  for (let itemIdx = 0; itemIdx < rawItems.length; itemIdx++) {
+    const item = rawItems[itemIdx];
     const qty = Math.max(1, Number(item.quantity) || 1);
     const cabName = String(item.cabinet_name || "Gabinete Autoatendimento Totem Pro");
     const colorName = item.color_name ? ` (${item.color_name})` : "";
@@ -1379,6 +1384,14 @@ export function buildDefaultVolumesFromOrder(order: any): {
       findCabinetModelInList(CABINET_MODELS, item.cabinet_model_id || cabName) ||
       CABINET_MODELS[isFloor ? 2 : isWall ? 0 : 1];
 
+    const sheetDims = sheets[itemIdx]?.dimensionsMm || sheets[0]?.dimensionsMm || null;
+    const baseDims = matchedModel.dimensions;
+    const deltaH = sheetDims?.heightMm && baseDims?.heightMm ? Math.max(0, Number(sheetDims.heightMm) - Number(baseDims.heightMm)) : 0;
+    const deltaW = sheetDims?.widthMm && baseDims?.widthMm ? Math.max(0, Number(sheetDims.widthMm) - Number(baseDims.widthMm)) : 0;
+    const deltaD = sheetDims?.depthMm && baseDims?.depthMm ? Math.max(0, Number(sheetDims.depthMm) - Number(baseDims.depthMm)) : 0;
+    const baseWeight = Number(matchedModel.weightKg || baseDims?.weightKg || 16);
+    const deltaWeight = sheetDims?.weightKg ? Math.max(0, Number(sheetDims.weightKg) - baseWeight) : 0;
+
     const pkgSpec = resolveItemPackageSpec({
       model: matchedModel,
       hasKit: isKit,
@@ -1386,6 +1399,20 @@ export function buildDefaultVolumesFromOrder(order: any): {
       hasPrinter: isKit ? kitEq.hasPrinterInKit : false,
       hasReader: isKit ? kitEq.hasReader : false,
       includeAssemblyService: Boolean(item.assembly_service && isKit),
+      monitorImpact:
+        deltaH > 0 || deltaW > 0 || deltaD > 0 || deltaWeight > 0
+          ? {
+              modifiesCabinetStructure: true,
+              feeMode: "enlarged_cabinet",
+              deltaHeightMm: deltaH,
+              deltaWidthMm: deltaW,
+              deltaDepthMm: deltaD,
+              deltaWeightKg: deltaWeight,
+              packageDeltaHeightCm: Math.round(deltaH / 10),
+              packageDeltaWidthCm: Math.round(deltaW / 10),
+              packageDeltaDepthCm: Math.round(deltaD / 10),
+            }
+          : null,
     });
 
     const sortedDims = [pkgSpec.heightCm, pkgSpec.widthCm, pkgSpec.depthCm].sort((a, b) => b - a);

@@ -20,6 +20,10 @@ import {
   doesKitIncludeMonitor,
 } from "@/modules/catalog/kitDefaults";
 import { formatBRL } from "@/modules/pricing/pricingEngine";
+import {
+  formatMonitorStructuralDeltaLabel,
+  resolveMonitorCabinetImpact,
+} from "@/modules/catalog/monitorCabinetImpact";
 import { CustomMonitorModal } from "./CustomMonitorModal";
 
 interface StepMonitorProps {
@@ -101,7 +105,6 @@ export const StepMonitor: React.FC<StepMonitorProps> = ({
       cutoutMonitor: {
         ...mon,
         isKit: false,
-        priceAdjustmentCents: 0,
       },
     };
     onSelectMonitor(updatedKitWithCutout);
@@ -224,6 +227,11 @@ export const StepMonitor: React.FC<StepMonitorProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         {standardMonitors.map((mon) => {
           const isSelected = effectiveHighlightedMonitor?.id === mon.id;
+          const monRes = resolveMonitorCabinetImpact(mon);
+          const extraCents =
+            monRes.cabinetStructureAdjustmentCents + monRes.equipmentMonitorPriceCents;
+          const deltaLabel = formatMonitorStructuralDeltaLabel(monRes.impact);
+
           return (
             <Card
               key={mon.id}
@@ -261,15 +269,42 @@ export const StepMonitor: React.FC<StepMonitorProps> = ({
                         {mon.sizeInches}&quot;
                       </span>
                     )}
+                    {monRes.hasStructuralChanges && (
+                      <span className="text-[9px] font-extrabold text-amber-700 dark:text-amber-300 bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.2 rounded">
+                        Chassi Maior
+                      </span>
+                    )}
                   </div>
                   <h3 className="text-xs font-bold text-[#1d1d1f] dark:text-white truncate">
                     {mon.displayName}
                   </h3>
-                  <p className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold truncate">
-                    {isCutoutForKitFlow
-                      ? "Furação CNC p/ seu Monitor (+ R$ 0,00)"
-                      : "Só Gabinete • Furação grátis (+ R$ 0,00)"}
-                  </p>
+                  {extraCents > 0 ? (
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] text-amber-700 dark:text-amber-300 font-extrabold truncate">
+                        {monRes.equipmentMonitorPriceCents > 0
+                          ? `Monitor Incluso • + ${formatBRL(extraCents)}`
+                          : `Gabinete Ampliado (S/ Monitor) • + ${formatBRL(extraCents)}`}
+                      </p>
+                      {deltaLabel && (
+                        <p className="text-[9px] text-slate-500 dark:text-slate-400 font-medium truncate">
+                          📐 {deltaLabel}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold truncate">
+                        {isCutoutForKitFlow
+                          ? "Furação CNC p/ seu Monitor (+ R$ 0,00)"
+                          : "Só Gabinete • Furação grátis (+ R$ 0,00)"}
+                      </p>
+                      {deltaLabel && (
+                        <p className="text-[9px] text-slate-500 dark:text-slate-400 font-medium truncate">
+                          📐 {deltaLabel}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 

@@ -6,6 +6,11 @@ import { formatBRL, PriceBreakdown, simulateMercadoPagoCardBreakdown } from "@/m
 import { Card, Button, Badge } from "@/components/ui";
 import { Edit3, ShoppingCart, ShieldCheck, Boxes, Check, PackageCheck, AlertCircle, Tag, Loader2, Zap, CreditCard, Wrench, Package, Sparkles, XCircle, Monitor, Printer, PlusCircle } from "lucide-react";
 import { isItemKit, getEffectiveKitItems, calculateKitTotalCents, resolveEquipmentUpsellSummary, EquipmentUpsellPreset } from "@/modules/catalog/kitDefaults";
+import {
+  computeEffectiveCabinetSpecs,
+  formatMonitorStructuralDeltaLabel,
+  resolveMonitorCabinetImpact,
+} from "@/modules/catalog/monitorCabinetImpact";
 import { useCart } from "@/modules/cart/CartContext";
 
 interface StepReviewProps {
@@ -485,11 +490,24 @@ export const StepReview: React.FC<StepReviewProps> = ({
                     : "Não incluso no Kit"
                   : monitor?.displayName || "—"}
               </strong>
-              {!isKit && (
-                <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
-                  (Furação Grátis)
-                </span>
-              )}
+              {!isKit && (() => {
+                const monRes = resolveMonitorCabinetImpact(monitor);
+                const extraCents =
+                  monRes.cabinetStructureAdjustmentCents + monRes.equipmentMonitorPriceCents;
+                if (extraCents > 0) {
+                  return (
+                    <span className="text-[10px] font-extrabold text-amber-700 dark:text-amber-300 shrink-0">
+                      ({monRes.equipmentMonitorPriceCents > 0 ? "Monitor" : "Chassi Ampliado"} +{" "}
+                      {formatBRL(extraCents)})
+                    </span>
+                  );
+                }
+                return (
+                  <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                    (Furação Grátis)
+                  </span>
+                );
+              })()}
               <button
                 onClick={() =>
                   isKit && !monitorSubItem?.selected && onEditCutoutMonitor
@@ -591,6 +609,37 @@ export const StepReview: React.FC<StepReviewProps> = ({
               <span>Garantido de Fábrica</span>
             </div>
           </div>
+
+          {(() => {
+            const effCab = computeEffectiveCabinetSpecs(model, monitor);
+            const deltaText = formatMonitorStructuralDeltaLabel(effCab.impact);
+            if (!effCab.hasStructuralDelta && pricing.cabinetStructureAdjustmentCents <= 0) {
+              return null;
+            }
+            return (
+              <div className="py-1.5 flex items-center justify-between gap-2 border-b border-black/5 dark:border-slate-800/60 sm:col-span-2 bg-amber-500/5 px-2 rounded-lg">
+                <span className="text-amber-700 dark:text-amber-300 font-bold">
+                  Gabinete Ampliado p/ Tela Grande:
+                </span>
+                <div className="text-right font-semibold text-amber-800 dark:text-amber-200 text-[11px]">
+                  <span>
+                    {Math.round(effCab.heightMm / 10)}×{Math.round(effCab.widthMm / 10)}×
+                    {Math.round(effCab.depthMm / 10)}cm • {effCab.weightKg}kg
+                  </span>
+                  {deltaText && (
+                    <span className="ml-1.5 text-[10px] text-slate-600 dark:text-slate-400">
+                      ({deltaText})
+                    </span>
+                  )}
+                  {pricing.cabinetStructureAdjustmentCents > 0 && (
+                    <strong className="ml-1.5 text-amber-700 dark:text-amber-300">
+                      + {formatBRL(pricing.cabinetStructureAdjustmentCents)}
+                    </strong>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Opção de Montagem (Apenas se Kit) */}
           {isKit && (

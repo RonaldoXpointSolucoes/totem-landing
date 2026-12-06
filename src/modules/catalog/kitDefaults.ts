@@ -1203,7 +1203,7 @@ export function buildUpsellKitMonitor(
     cutoutMonitor: includesMon
       ? null
       : cutoutMonitor && !isItemKit(cutoutMonitor)
-      ? { ...cutoutMonitor, isKit: false, priceAdjustmentCents: 0 }
+      ? { ...cutoutMonitor, isKit: false }
       : null,
     notes: JSON.stringify({ isKit: true, kitItems: nextItems }),
   };

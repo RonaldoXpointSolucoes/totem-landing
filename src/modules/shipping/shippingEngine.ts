@@ -1,7 +1,7 @@
 import { CABINET_MODELS, HOMOLOGATED_MONITORS } from "@/modules/catalog/catalogData";
-import { resolveMonitorCabinetImpact } from "@/modules/catalog/monitorCabinetImpact";
 import { APPWRITE_CONFIG } from "@/lib/appwrite/config";
 import { getAppwriteCatalog } from "@/lib/appwrite/server";
+import { resolveMonitorCabinetImpact } from "@/modules/catalog/monitorCabinetImpact";
 import { CabinetModel, MonitorOption } from "@/types/catalog";
 import {
   ShippingCalculationRequest,
@@ -31,25 +31,22 @@ function formatCentsToBRL(cents: number): string {
   });
 }
 
-async function loadShippingCatalogs(override?: CabinetModel[]): Promise<{
-  cabinetModels: CabinetModel[];
-  monitors: MonitorOption[];
-}> {
+async function loadShippingCatalogs(
+  override?: CabinetModel[]
+): Promise<{ cabinetModels: CabinetModel[]; monitors: MonitorOption[] }> {
   const apiKey = (process.env.APPWRITE_API_KEY || APPWRITE_CONFIG.apiKey || "").trim();
+  let liveCabinets: CabinetModel[] = CABINET_MODELS;
+  let liveMonitors: MonitorOption[] = HOMOLOGATED_MONITORS;
+
   if (apiKey && !apiKey.includes("placeholder") && !apiKey.includes("your_")) {
     try {
       const liveCatalog = await getAppwriteCatalog();
-      const cabinetModels =
-        Array.isArray(override) && override.length > 0
-          ? override
-          : Array.isArray(liveCatalog?.cabinetModels) && liveCatalog.cabinetModels.length > 0
-          ? (liveCatalog.cabinetModels as CabinetModel[])
-          : CABINET_MODELS;
-      const monitors =
-        Array.isArray(liveCatalog?.monitors) && liveCatalog.monitors.length > 0
-          ? (liveCatalog.monitors as MonitorOption[])
-          : HOMOLOGATED_MONITORS;
-      return { cabinetModels, monitors };
+      if (Array.isArray(liveCatalog?.cabinetModels) && liveCatalog.cabinetModels.length > 0) {
+        liveCabinets = liveCatalog.cabinetModels as CabinetModel[];
+      }
+      if (Array.isArray(liveCatalog?.monitors) && liveCatalog.monitors.length > 0) {
+        liveMonitors = liveCatalog.monitors as MonitorOption[];
+      }
     } catch (err: any) {
       console.warn(
         "[SHIPPING] Aviso ao ler catálogo do Appwrite, usando catálogo padrão local:",
@@ -59,8 +56,9 @@ async function loadShippingCatalogs(override?: CabinetModel[]): Promise<{
   }
 
   return {
-    cabinetModels: Array.isArray(override) && override.length > 0 ? override : CABINET_MODELS,
-    monitors: HOMOLOGATED_MONITORS,
+    cabinetModels:
+      Array.isArray(override) && override.length > 0 ? override : liveCabinets,
+    monitors: liveMonitors,
   };
 }
 
@@ -97,7 +95,7 @@ export async function calculateShippingQuotes(
     };
   }
 
-  const { cabinetModels: activeCatalogModels, monitors: activeMonitors } =
+  const { cabinetModels: activeCatalogModels, monitors: activeCatalogMonitors } =
     await loadShippingCatalogs(catalogCabinetsOverride);
 
   let totalGrossWeightKg = 0;
@@ -146,24 +144,41 @@ export async function calculateShippingQuotes(
 
     totalItemCount += qty;
 
-    const lookupMonitorId = item.cutoutMonitorId || item.monitorId;
-    const matchedMonitor = lookupMonitorId
-      ? activeMonitors.find(
-          (m) => m.id === lookupMonitorId || (m as any).slug === lookupMonitorId
-        ) || null
+    const cutoutMonId = item.cutoutMonitorId || item.monitorId || null;
+    const resolvedMonitor = cutoutMonId
+      ? activeCatalogMonitors.find(
+          (m) =>
+            m.id.toLowerCase() === String(cutoutMonId).toLowerCase() ||
+            (m.technicalCode &&
+              m.technicalCode.toLowerCase() === String(cutoutMonId).toLowerCase())
+        )
+      : undefined;
+    const monitorImpactRes = resolvedMonitor
+      ? resolveMonitorCabinetImpact(resolvedMonitor)
       : null;
-    const monitorRes = matchedMonitor ? resolveMonitorCabinetImpact(matchedMonitor) : null;
+
+    const hasPhysicalMonitor =
+      typeof item.hasMonitor === "boolean"
+        ? item.hasMonitor
+        : Boolean(
+            resolvedMonitor &&
+              (monitorImpactRes?.equipmentMonitorPriceCents ||
+                resolvedMonitor.isKit ||
+                (resolvedMonitor.displayName || "").toLowerCase().includes("kit"))
+          );
 
     const pkgSpec = resolveItemPackageSpec({
       model,
       hasKit: Boolean(item.hasKit),
-      hasMonitor: item.hasKit
-        ? Boolean(item.hasMonitor)
-        : Boolean(item.hasMonitor || (monitorRes && monitorRes.equipmentMonitorPriceCents > 0)),
-      hasPrinter: Boolean(item.hasPrinter || item.printerId),
-      hasReader: Boolean(item.hasReader || item.readerId),
+      hasMonitor: hasPhysicalMonitor,
+      hasPrinter:
+        typeof item.hasPrinter === "boolean" ? item.hasPrinter : Boolean(item.printerId),
+      hasReader:
+        typeof item.hasReader === "boolean" ? item.hasReader : Boolean(item.readerId),
       includeAssemblyService: Boolean(item.includeAssemblyService),
-      monitorImpact: monitorRes?.impact || null,
+      monitorImpact: monitorImpactRes?.hasStructuralChanges
+        ? monitorImpactRes.impact
+        : undefined,
     });
 
     const unitGrossWeightKg = pkgSpec.grossWeightKg;

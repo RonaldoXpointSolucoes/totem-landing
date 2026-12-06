@@ -1,4 +1,4 @@
-import { CabinetModel, PackageDimensions } from "@/types/catalog";
+import { CabinetModel, MonitorCabinetImpact, PackageDimensions } from "@/types/catalog";
 import { CABINET_MODELS } from "@/modules/catalog/catalogData";
 
 export const OFFICIAL_ORIGIN_CEP = "06754160";
@@ -11,6 +11,7 @@ export interface ItemPackageResolutionInput {
   hasPrinter?: boolean;
   hasReader?: boolean;
   includeAssemblyService?: boolean;
+  monitorImpact?: MonitorCabinetImpact | null;
 }
 
 export interface ResolvedItemPackage {
@@ -115,7 +116,15 @@ function extractBasePackage(model: CabinetModel): PackageDimensions {
 export function resolveItemPackageSpec(
   input: ItemPackageResolutionInput
 ): ResolvedItemPackage {
-  const { model, hasKit, hasMonitor, hasPrinter, hasReader, includeAssemblyService } = input;
+  const {
+    model,
+    hasKit,
+    hasMonitor,
+    hasPrinter,
+    hasReader,
+    includeAssemblyService,
+    monitorImpact,
+  } = input;
   const basePkg = extractBasePackage(model);
 
   const idOrSlug = `${model.id || ""} ${model.slug || ""} ${model.name || ""}`.toLowerCase();
@@ -160,6 +169,33 @@ export function resolveItemPackageSpec(
     const extraKg = (hasPrinter ? 1.5 : 0) + (hasReader ? 0.5 : 0);
     if (extraKg > 0) {
       grossWeightKg = Math.min(29, Number((grossWeightKg + extraKg).toFixed(2)));
+    }
+  }
+
+  // Aplica ampliação dimensional e acréscimo real de peso quando o monitor selecionado altera o chassi (ex: 27" / 32")
+  if (monitorImpact) {
+    const pkgAddH = Math.max(
+      0,
+      Number(monitorImpact.packageDeltaHeightCm) ||
+        Math.round((Number(monitorImpact.deltaHeightMm) || 0) / 10)
+    );
+    const pkgAddW = Math.max(
+      0,
+      Number(monitorImpact.packageDeltaWidthCm) ||
+        Math.round((Number(monitorImpact.deltaWidthMm) || 0) / 10)
+    );
+    const pkgAddD = Math.max(
+      0,
+      Number(monitorImpact.packageDeltaDepthCm) ||
+        Math.round((Number(monitorImpact.deltaDepthMm) || 0) / 10)
+    );
+    const weightAddKg = Math.max(0, Number(monitorImpact.deltaWeightKg) || 0);
+
+    if (pkgAddH > 0) heightCm = Number((heightCm + pkgAddH).toFixed(1));
+    if (pkgAddW > 0) widthCm = Number((widthCm + pkgAddW).toFixed(1));
+    if (pkgAddD > 0) depthCm = Number((depthCm + pkgAddD).toFixed(1));
+    if (weightAddKg > 0) {
+      grossWeightKg = Number((grossWeightKg + weightAddKg).toFixed(2));
     }
   }
 

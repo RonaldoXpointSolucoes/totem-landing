@@ -8,6 +8,7 @@ import {
   getEffectiveKitItems,
   buildOrderDeliveryChecklist,
 } from "@/modules/catalog/kitDefaults";
+import { computeEffectiveCabinetSpecs } from "@/modules/catalog/monitorCabinetImpact";
 import { calculateSelectiveCouponDiscount, CouponDiscountCalculation } from "@/modules/pricing/couponEngine";
 import { findUserByCoupon, updateWhitelistUser } from "@/lib/auth/whitelistStore";
 import { recordVoucherUsage } from "@/lib/vouchers/voucherStore";
@@ -321,10 +322,21 @@ export async function POST(req: Request) {
         includeAssemblyService,
       });
 
+      const effectiveCabSpecs = computeEffectiveCabinetSpecs(model, monitor);
+
       const manufacturingSpec: ManufacturingSpec = {
         itemIndex: i + 1,
         cabinetModelName: model.name,
-        dimensionsMm: model.dimensions || { heightMm: 1650, widthMm: 480, depthMm: 380 },
+        dimensionsMm: {
+          ...(model.dimensions || {}),
+          heightMm: effectiveCabSpecs.heightMm,
+          widthMm: effectiveCabSpecs.widthMm,
+          depthMm: effectiveCabSpecs.depthMm,
+          weightKg: effectiveCabSpecs.weightKg,
+          ...(effectiveCabSpecs.impact.structuralNotes
+            ? { structuralNotes: effectiveCabSpecs.impact.structuralNotes }
+            : {}),
+        },
         colorName: color.name,
         finishType: "Pintura Eletrostática a Pó Microtexturizada (Cura 200°C)",
         screenSpecs,
