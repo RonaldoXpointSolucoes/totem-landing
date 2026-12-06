@@ -29,14 +29,18 @@ interface SharedAssemblyLoaderProps {
 }
 
 function persistSharedPrefillSession(prefill?: HydratedSharedCartPayload["prefill"] | null) {
-  if (typeof window === "undefined" || !prefill) return;
+  if (typeof window === "undefined") return;
   try {
+    // Ao abrir um link compartilhado (/montagem/...), nunca herdar frete ou Retirada na Fábrica pré-selecionados.
+    sessionStorage.removeItem("totem_shipping_option_id");
+    sessionStorage.removeItem("totem_shipping_explicit_choice");
+    if (!prefill) {
+      sessionStorage.removeItem("totem_shared_prefill_v1");
+      return;
+    }
     sessionStorage.setItem("totem_shared_prefill_v1", JSON.stringify(prefill));
     if (prefill.cep) {
       sessionStorage.setItem("totem_shipping_cep", String(prefill.cep).replace(/\D/g, ""));
-    }
-    if (prefill.shippingOptionId) {
-      sessionStorage.setItem("totem_shipping_option_id", prefill.shippingOptionId);
     }
   } catch {}
 }

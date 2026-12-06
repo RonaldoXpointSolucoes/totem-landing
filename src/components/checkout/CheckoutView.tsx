@@ -18,6 +18,11 @@ import {
 import { MercadoPagoTransparentCardForm } from "@/components/checkout/MercadoPagoTransparentCardForm";
 import { resolveKitEquipmentSummary } from "@/modules/catalog/kitDefaults";
 import { buildShippingQuoteItemPayload } from "@/modules/shipping/shippingPayload";
+import {
+  formatQuotePriceDisplay,
+  orderQuotesForDisplay,
+  resolveShippingSelectionAfterQuoteFetch,
+} from "@/modules/shipping/shippingSelection";
 import { CustomerInfo, DeliveryAddress, OrderDetails, ManufacturingSpec } from "@/types/order";
 import { ShippingQuote, ShippingOptionId } from "@/types/shipping";
 import { Card, Button, Input, Badge } from "@/components/ui";
@@ -417,23 +422,19 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
             setShippingRetryAttempt(0);
 
             setSelectedShippingId((prev) => {
-              const savedOpt =
-                typeof window !== "undefined"
-                  ? (sessionStorage.getItem("totem_shipping_option_id") as ShippingOptionId | null)
-                  : null;
-              const preferred = prev || savedOpt;
-              const currentValid = data.quotes.find((q: ShippingQuote) => q.id === preferred && q.isAvailable);
-              if (currentValid) {
-                if (typeof window !== "undefined") {
-                  sessionStorage.setItem("totem_shipping_option_id", currentValid.id);
+              const nextId = resolveShippingSelectionAfterQuoteFetch({
+                currentSelectedId: prev,
+                quotes: data.quotes,
+              });
+              if (typeof window !== "undefined") {
+                if (nextId) {
+                  sessionStorage.setItem("totem_shipping_option_id", nextId);
+                } else {
+                  sessionStorage.removeItem("totem_shipping_option_id");
+                  sessionStorage.removeItem("totem_shipping_explicit_choice");
                 }
-                return currentValid.id;
               }
-              const firstAvailable = data.quotes.find((q: ShippingQuote) => q.isAvailable);
-              if (firstAvailable && typeof window !== "undefined") {
-                sessionStorage.setItem("totem_shipping_option_id", firstAvailable.id);
-              }
-              return firstAvailable ? firstAvailable.id : null;
+              return nextId;
             });
             return;
           }
@@ -674,6 +675,8 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
         sessionStorage.setItem("totem_shipping_cep", cleanCep);
       } else {
         sessionStorage.removeItem("totem_shipping_cep");
+        sessionStorage.removeItem("totem_shipping_option_id");
+        sessionStorage.removeItem("totem_shipping_explicit_choice");
       }
     }
     if (cleanCep.length === 8) {
@@ -806,11 +809,16 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
     async function loadCustomerSessionAndProfile() {
       const savedOptionId =
         typeof window !== "undefined" ? sessionStorage.getItem("totem_shipping_option_id") : null;
+      const hasExplicitChoice =
+        typeof window !== "undefined" ? sessionStorage.getItem("totem_shipping_explicit_choice") === "1" : false;
       const savedCep =
         typeof window !== "undefined" ? sessionStorage.getItem("totem_shipping_cep") : null;
 
-      if (savedOptionId) {
+      if (!urlSharedCode && savedOptionId && hasExplicitChoice) {
         setSelectedShippingId(savedOptionId as any);
+      } else if (typeof window !== "undefined" && (urlSharedCode || savedOptionId)) {
+        sessionStorage.removeItem("totem_shipping_option_id");
+        sessionStorage.removeItem("totem_shipping_explicit_choice");
       }
 
       try {
@@ -903,10 +911,6 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
 
       if (prefillData.paymentMethod === "pix" || prefillData.paymentMethod === "credit_card") {
         setPaymentMethod(prefillData.paymentMethod);
-      }
-      if (prefillData.shippingOptionId) {
-        setSelectedShippingId(prefillData.shippingOptionId as any);
-        sessionStorage.setItem("totem_shipping_option_id", prefillData.shippingOptionId);
       }
 
       const rawCep = String(addr?.cep || prefillData.cep || "").replace(/\D/g, "");
@@ -2626,9 +2630,19 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
                   </div>
                 )}
 
-                {shippingQuotes.map((quote) => {
+                {!selectedShippingQuote && (
+                  <div className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-700/60 text-xs font-bold text-amber-900 dark:text-amber-200">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span>
+                      Selecione abaixo como deseja receber ou retirar seu pedido para liberar o pagamento:
+                    </span>
+                  </div>
+                )}
+
+                {orderQuotesForDisplay(shippingQuotes).map((quote) => {
                   const isSelected = selectedShippingId === quote.id;
                   const isAvailable = quote.isAvailable;
+                  const priceDisplay = formatQuotePriceDisplay(quote);
 
                   return (
                     <div
@@ -2639,6 +2653,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
                           setErrorMsg(null);
                           if (typeof window !== "undefined") {
                             sessionStorage.setItem("totem_shipping_option_id", quote.id);
+                            sessionStorage.setItem("totem_shipping_explicit_choice", "1");
                           }
                         }
                       }}
@@ -2712,14 +2727,16 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
                         <div className="text-right shrink-0">
                           <span
                             className={`text-sm sm:text-base font-extrabold ${
-                              quote.priceCents === 0
+                              priceDisplay.isUnavailable
+                                ? "text-xs font-bold text-rose-600 dark:text-rose-400"
+                                : priceDisplay.isFree
                                 ? "text-emerald-600 dark:text-emerald-400"
                                 : isSelected
                                 ? "text-[#0071e3] dark:text-indigo-400"
                                 : "text-[#1d1d1f] dark:text-white"
                             }`}
                           >
-                            {quote.priceCents === 0 ? "Grátis" : formatBRL(quote.priceCents)}
+                            {priceDisplay.label}
                           </span>
                           {quote.packageCount && quote.packageCount > 1 && quote.unitPriceCents && quote.priceCents > 0 ? (
                             <span className="block text-[10px] text-[#0071e3] dark:text-indigo-300 font-bold">

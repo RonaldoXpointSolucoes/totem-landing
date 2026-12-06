@@ -13,6 +13,11 @@ import {
   resolveMonitorCabinetImpact,
 } from "@/modules/catalog/monitorCabinetImpact";
 import { buildShippingQuoteItemPayload } from "@/modules/shipping/shippingPayload";
+import {
+  formatQuotePriceDisplay,
+  orderQuotesForDisplay,
+  resolveShippingSelectionAfterQuoteFetch,
+} from "@/modules/shipping/shippingSelection";
 import { HOMOLOGATED_MONITORS } from "@/modules/catalog/catalogData";
 import { MonitorOption } from "@/types/catalog";
 import { Button, Card, Badge } from "@/components/ui";
@@ -197,36 +202,39 @@ export const CartView: React.FC<CartViewProps> = ({
             setShippingQuotes(data.quotes);
             setShippingError(null);
             setShippingRetryAttempt(0);
-            const available = data.quotes.filter((q: any) => q.isAvailable);
+            const orderedQuotes = orderQuotesForDisplay(data.quotes);
+            const available = orderedQuotes.filter((q) => q.isAvailable);
             if (available.length > 0) {
               const firstQuote = available[0];
               persistCartTelemetry({
                 hasSimulatedShipping: true,
                 cep: cleanCep,
                 shippingCents: Number(firstQuote.priceCents || 0),
-                shippingCarrier: String(firstQuote.carrierName || firstQuote.serviceName || ""),
-                shippingDeliveryDays: Number(firstQuote.deliveryDays || 0),
+                shippingCarrier: String(firstQuote.carrier || firstQuote.name || ""),
+                shippingDeliveryDays: Number(firstQuote.deliveryDaysMax || firstQuote.deliveryDaysMin || 0),
                 shippingError: null,
               });
               trackEvent(ANALYTICS_EVENTS.SHIPPING_SIMULATED, {
                 cep: cleanCep,
                 shippingCents: Number(firstQuote.priceCents || 0),
-                shippingCarrier: String(firstQuote.carrierName || firstQuote.serviceName || ""),
-                shippingDeliveryDays: Number(firstQuote.deliveryDays || 0),
+                shippingCarrier: String(firstQuote.carrier || firstQuote.name || ""),
+                shippingDeliveryDays: Number(firstQuote.deliveryDaysMax || firstQuote.deliveryDaysMin || 0),
                 totalCents: finalTotalPriceCents + Number(firstQuote.priceCents || 0),
               });
               setSelectedShippingId((prev) => {
-                const savedOpt =
-                  typeof window !== "undefined"
-                    ? sessionStorage.getItem("totem_shipping_option_id")
-                    : null;
-                const preferred = prev || savedOpt;
-                const stillValid = available.find((q: any) => q.id === preferred);
-                const chosen = stillValid ? stillValid.id : available[0].id;
+                const nextId = resolveShippingSelectionAfterQuoteFetch({
+                  currentSelectedId: prev,
+                  quotes: data.quotes,
+                });
                 if (typeof window !== "undefined") {
-                  sessionStorage.setItem("totem_shipping_option_id", chosen);
+                  if (nextId) {
+                    sessionStorage.setItem("totem_shipping_option_id", nextId);
+                  } else {
+                    sessionStorage.removeItem("totem_shipping_option_id");
+                    sessionStorage.removeItem("totem_shipping_explicit_choice");
+                  }
                 }
-                return chosen;
+                return nextId;
               });
             }
             setIsLoadingShipping(false);
@@ -348,6 +356,15 @@ export const CartView: React.FC<CartViewProps> = ({
       setShippingCep(`${raw.slice(0, 5)}-${raw.slice(5)}`);
     } else {
       setShippingCep(raw);
+    }
+    if (raw.length !== 8) {
+      setShippingQuotes([]);
+      setSelectedShippingId(null);
+      if (typeof window !== "undefined") {
+        sessionStorage.removeItem("totem_shipping_cep");
+        sessionStorage.removeItem("totem_shipping_option_id");
+        sessionStorage.removeItem("totem_shipping_explicit_choice");
+      }
     }
   };
 
@@ -884,6 +901,10 @@ export const CartView: React.FC<CartViewProps> = ({
       }
       if (selectedShippingId) {
         sessionStorage.setItem("totem_shipping_option_id", selectedShippingId);
+        sessionStorage.setItem("totem_shipping_explicit_choice", "1");
+      } else {
+        sessionStorage.removeItem("totem_shipping_option_id");
+        sessionStorage.removeItem("totem_shipping_explicit_choice");
       }
     }
     trackEvent(ANALYTICS_EVENTS.BEGIN_CHECKOUT, {
@@ -1633,14 +1654,15 @@ export const CartView: React.FC<CartViewProps> = ({
                 {/* Lista de Opções de Frete (Correios, Transportadora e Retirada) */}
                 {shippingQuotes.length > 0 && (
                   <div className="space-y-1.5 pt-1">
-                    {shippingQuotes
+                    {orderQuotesForDisplay(shippingQuotes)
                       .filter((q) => q.isAvailable)
                       .map((quote) => {
                         const isSelected = selectedShippingId === quote.id;
+                        const priceDisplay = formatQuotePriceDisplay(quote);
                         const daysText =
                           quote.deliveryDaysMin && quote.deliveryDaysMax
                             ? `${quote.deliveryDaysMin} a ${quote.deliveryDaysMax} dias úteis`
-                            : `${quote.deliveryDays || quote.deliveryDaysMax || 5} dias úteis`;
+                            : `${quote.deliveryDaysMax || 5} dias úteis`;
                         return (
                           <div
                             key={quote.id}
@@ -1648,6 +1670,7 @@ export const CartView: React.FC<CartViewProps> = ({
                               setSelectedShippingId(quote.id);
                               if (typeof window !== "undefined") {
                                 sessionStorage.setItem("totem_shipping_option_id", quote.id);
+                                sessionStorage.setItem("totem_shipping_explicit_choice", "1");
                               }
                             }}
                             className={cn(
@@ -1670,7 +1693,7 @@ export const CartView: React.FC<CartViewProps> = ({
                               </div>
                               <div className="min-w-0">
                                 <div className="font-bold text-[#1d1d1f] dark:text-white leading-tight truncate">
-                                  {quote.name || quote.serviceName || quote.carrier}
+                                  {quote.name || quote.carrier}
                                 </div>
                                 <div className="text-[10px] text-slate-500 dark:text-slate-400">
                                   Prazo: {daysText}
@@ -1681,7 +1704,7 @@ export const CartView: React.FC<CartViewProps> = ({
                               </div>
                             </div>
                             <span className="font-black text-[#0071e3] dark:text-cyan-400 shrink-0">
-                              {quote.priceCents === 0 ? "Grátis" : formatBRL(quote.priceCents)}
+                              {priceDisplay.label}
                             </span>
                           </div>
                         );
