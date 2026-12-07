@@ -1,9 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
+import { verifyAdminAuthFromCookies } from "@/lib/auth/session";
 import { googleAdsAnalyticsStore } from "@/lib/analytics/googleAdsStore";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
+  const isAuth = await verifyAdminAuthFromCookies();
+  if (!isAuth) {
+    return NextResponse.json(
+      { error: "Acesso administrativo não autorizado." },
+      { status: 401 }
+    );
+  }
+
   try {
     const { searchParams } = new URL(request.url);
     const dateFilter = searchParams.get("date") || "ALL";
@@ -43,6 +52,14 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const isAuth = await verifyAdminAuthFromCookies();
+  if (!isAuth) {
+    return NextResponse.json(
+      { error: "Acesso administrativo não autorizado." },
+      { status: 401 }
+    );
+  }
+
   try {
     const body = await request.json();
     const { action } = body;

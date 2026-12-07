@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { verifyAdminAuthFromCookies } from "@/lib/auth/session";
 import { siteConfig } from "@/config/site";
 import { pixelConfig } from "@/config/pixels";
 
@@ -7,7 +8,16 @@ import { pixelConfig } from "@/config/pixels";
  * Permite notificar os mecanismos de busca instantaneamente quando há novas atualizações.
  */
 export async function POST(request: Request) {
+  const isAuth = await verifyAdminAuthFromCookies();
+  if (!isAuth) {
+    return NextResponse.json(
+      { success: false, error: "Acesso administrativo não autorizado." },
+      { status: 401 }
+    );
+  }
+
   try {
+    const siteOrigin = new URL(siteConfig.url).origin;
     const host = new URL(siteConfig.url).host;
     const key = pixelConfig.indexNowKey;
     const keyLocation = `${siteConfig.url}/${key}.txt`;
@@ -24,7 +34,15 @@ export async function POST(request: Request) {
     try {
       const body = await request.json();
       if (Array.isArray(body?.urls) && body.urls.length > 0) {
-        customUrls = body.urls;
+        customUrls = body.urls
+          .filter((u: unknown): u is string => typeof u === "string")
+          .filter((u: string) => {
+            try {
+              return new URL(u).origin === siteOrigin;
+            } catch {
+              return false;
+            }
+          });
       }
     } catch {
       // Usa lista padrão

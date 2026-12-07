@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getServerDatabases } from "@/lib/appwrite/server";
 import { APPWRITE_CONFIG } from "@/lib/appwrite/config";
+import { encodeCustomizationToken, verifyAdminAuthFromCookies } from "@/lib/auth/session";
 import {
   CABINET_MODELS,
   COLOR_OPTIONS,
@@ -135,12 +136,14 @@ export async function POST(req: Request) {
       basePriceCents,
     });
 
+    const trackingToken = encodeCustomizationToken(orderDoc.$id);
+
     return NextResponse.json({
       ok: true,
       orderId: orderDoc.$id,
       orderNumber,
       status: "awaiting_custom_analysis",
-      trackingUrl: `/customizacao/${orderDoc.$id}`,
+      trackingUrl: `/customizacao/${orderDoc.$id}?t=${encodeURIComponent(trackingToken)}`,
       message: "Solicitação enviada com sucesso! Um engenheiro avaliará as dimensões para definição do orçamento.",
     });
   } catch (error: any) {
@@ -153,6 +156,14 @@ export async function POST(req: Request) {
 }
 
 export async function GET(req: Request) {
+  const isAuth = await verifyAdminAuthFromCookies();
+  if (!isAuth) {
+    return NextResponse.json(
+      { ok: false, error: "Acesso administrativo não autorizado." },
+      { status: 401 }
+    );
+  }
+
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");

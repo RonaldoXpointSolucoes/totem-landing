@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { KeyRound, Lock, ShieldCheck, ArrowLeft } from "lucide-react";
+import { GoogleLoginButton } from "@/components/auth/GoogleLoginButton";
 
 export function CorreiosStandaloneAuthGate() {
   const router = useRouter();
@@ -51,12 +52,34 @@ export function CorreiosStandaloneAuthGate() {
           </div>
         </div>
 
+        <div className="space-y-3">
+          <GoogleLoginButton
+            buttonText="Entrar com Conta Google"
+            returnTo="/admin/correios"
+            onSuccess={() => router.refresh()}
+            onError={(err) => setError(err)}
+          />
+
+          <div className="relative flex items-center justify-center my-1">
+            <div className="border-t border-slate-200 w-full" />
+            <span className="bg-white px-3 text-[11px] text-slate-400 font-semibold uppercase tracking-wider shrink-0">
+              ou com senha mestra
+            </span>
+            <div className="border-t border-slate-200 w-full" />
+          </div>
+        </div>
+
         <form onSubmit={handleLogin} className="space-y-3">
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label
+              htmlFor="correios-admin-password"
+              className="block text-xs font-bold text-slate-700 mb-1"
+            >
               Senha Administrativa
             </label>
             <input
+              id="correios-admin-password"
+              name="password"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}

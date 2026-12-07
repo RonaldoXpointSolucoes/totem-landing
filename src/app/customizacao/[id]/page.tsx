@@ -35,7 +35,14 @@ export default function CustomizationTrackingPage() {
   useEffect(() => {
     if (!id) return;
     setLoading(true);
-    fetch(`/api/customizations/${id}`)
+    const paramsQuery =
+      typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+    const token = (paramsQuery?.get("t") || paramsQuery?.get("token") || "").trim();
+    const apiUrl = token
+      ? `/api/customizations/${encodeURIComponent(id)}?t=${encodeURIComponent(token)}`
+      : `/api/customizations/${encodeURIComponent(id)}`;
+
+    fetch(apiUrl)
       .then((res) => res.json())
       .then((json) => {
         if (json.ok && json.data) {

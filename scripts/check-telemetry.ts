@@ -17,8 +17,17 @@ async function main() {
   let stats: any = null;
 
   if (isRemote) {
+    const diagKey = String(process.env.TELEMETRY_DIAGNOSTICS_KEY || "").trim();
+    if (!diagKey) {
+      console.error(
+        "❌ Defina TELEMETRY_DIAGNOSTICS_KEY no ambiente para consultar /api/telemetry/errors remoto."
+      );
+      return;
+    }
     try {
-      const res = await fetch("https://totem.xpointsolucoes.com.br/api/telemetry/errors?key=totem_telemetry_diag_live_2026&limit=50");
+      const res = await fetch("https://totem.xpointsolucoes.com.br/api/telemetry/errors?limit=50", {
+        headers: { "x-diagnostics-key": diagKey },
+      });
       const data = await res.json();
       if (!data.ok) {
         console.error("❌ Falha na resposta da API remota:", data);

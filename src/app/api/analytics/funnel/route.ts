@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { verifyAdminAuthFromCookies } from "@/lib/auth/session";
 import { analyticsServerStore, FunnelFilterOptions } from "@/lib/analytics/serverStore";
 import { getServerDatabases } from "@/lib/appwrite/server";
 import { APPWRITE_CONFIG } from "@/lib/appwrite/config";
@@ -63,6 +64,14 @@ async function fetchRealOrdersSummary() {
 }
 
 export async function GET(req: NextRequest) {
+  const isAuth = await verifyAdminAuthFromCookies();
+  if (!isAuth) {
+    return NextResponse.json(
+      { ok: false, error: "Acesso administrativo não autorizado." },
+      { status: 401 }
+    );
+  }
+
   try {
     const { searchParams } = new URL(req.url);
     const period = (searchParams.get("period") as FunnelFilterOptions["period"]) || "all";
@@ -104,6 +113,14 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const isAuth = await verifyAdminAuthFromCookies();
+  if (!isAuth) {
+    return NextResponse.json(
+      { ok: false, error: "Acesso administrativo não autorizado." },
+      { status: 401 }
+    );
+  }
+
   try {
     const body = await req.json();
     const { action } = body;

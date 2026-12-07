@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
+import { verifyAdminAuthFromCookies } from "@/lib/auth/session";
 import {
   getAllCatalogAdmin,
   updateCatalogItemAdmin,
@@ -8,13 +8,8 @@ import {
 } from "@/lib/appwrite/server";
 import { APPWRITE_CONFIG } from "@/lib/appwrite/config";
 
-const COOKIE_NAME = "totem_admin_token";
-const SESSION_SECRET = "xpt_totem_admin_session_auth_token_99";
-
 async function verifyAuth(): Promise<boolean> {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(COOKIE_NAME)?.value;
-  return token === SESSION_SECRET;
+  return verifyAdminAuthFromCookies();
 }
 
 function notifyChatBootCatalogSync(trigger: string) {

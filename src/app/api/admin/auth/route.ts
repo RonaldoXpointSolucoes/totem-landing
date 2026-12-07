@@ -1,34 +1,44 @@
+import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
+import {
+  clearAuthSession,
+  setAdminPasswordSession,
+  verifyAdminAuthFromCookies,
+} from "@/lib/auth/session";
 
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
-const COOKIE_NAME = "totem_admin_token";
-const SESSION_SECRET = "xpt_totem_admin_session_auth_token_99";
-
-function isValidPassword(password: string): boolean {
-  if (ADMIN_PASSWORD && password === ADMIN_PASSWORD) return true;
-  return password === "admin123" || password === "totem2026@admin";
+function isValidConfiguredAdminPassword(candidate: string): boolean {
+  const configured = String(process.env.ADMIN_PASSWORD || "").trim();
+  const provided = String(candidate || "");
+  if (!configured || !provided) return false;
+  const a = Buffer.from(provided, "utf-8");
+  const b = Buffer.from(configured, "utf-8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 export async function POST(req: Request) {
   try {
+    const configuredPassword = String(process.env.ADMIN_PASSWORD || "").trim();
+    if (!configuredPassword) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "Senha mestra não configurada no servidor. Entre com sua Conta Google autorizada ou configure ADMIN_PASSWORD.",
+        },
+        { status: 503 }
+      );
+    }
+
     const { password } = await req.json();
 
-    if (!password || !isValidPassword(password)) {
+    if (!password || !isValidConfiguredAdminPassword(password)) {
       return NextResponse.json(
         { ok: false, error: "Senha de acesso administrativo inválida." },
         { status: 401 }
       );
     }
 
-    const cookieStore = await cookies();
-    cookieStore.set(COOKIE_NAME, SESSION_SECRET, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 60 * 60 * 24 * 7, // 7 dias
-      path: "/",
-    });
+    await setAdminPasswordSession();
 
     return NextResponse.json({
       ok: true,
@@ -43,10 +53,8 @@ export async function POST(req: Request) {
 }
 
 export async function GET() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(COOKIE_NAME)?.value;
-
-  if (token === SESSION_SECRET) {
+  const isAdmin = await verifyAdminAuthFromCookies();
+  if (isAdmin) {
     return NextResponse.json({ ok: true, authenticated: true });
   }
 
@@ -54,7 +62,6 @@ export async function GET() {
 }
 
 export async function DELETE() {
-  const cookieStore = await cookies();
-  cookieStore.delete(COOKIE_NAME);
+  await clearAuthSession();
   return NextResponse.json({ ok: true, message: "Sessão encerrada com sucesso." });
 }

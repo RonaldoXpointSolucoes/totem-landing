@@ -1,43 +1,73 @@
 import { NextResponse } from "next/server";
 import { findUserByEmail, updateWhitelistUser } from "@/lib/auth/whitelistStore";
 import { setAuthSession } from "@/lib/auth/session";
+import { getGoogleOAuthCapabilities } from "@/lib/customers/googleOAuthServer";
 
-function decodeJwtPayload(token: string): { email?: string; name?: string; picture?: string } | null {
+interface VerifiedGoogleTokenInfo {
+  email: string;
+  name?: string;
+  avatarUrl?: string;
+}
+
+async function verifyGoogleIdToken(idToken: string): Promise<VerifiedGoogleTokenInfo | null> {
+  const token = String(idToken || "").trim();
+  const { directClientId } = getGoogleOAuthCapabilities();
+  if (!token || !directClientId) return null;
+
   try {
-    const parts = token.split(".");
-    if (parts.length < 2) return null;
-    const payloadJson = Buffer.from(parts[1], "base64url").toString("utf-8");
-    return JSON.parse(payloadJson);
-  } catch (err) {
+    const res = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(token)}`,
+      { cache: "no-store" }
+    );
+    if (!res.ok) return null;
+    const payload: any = await res.json().catch(() => null);
+    if (!payload) return null;
+
+    const audienceOk = payload.aud === directClientId;
+    const emailVerified = payload.email_verified === true || payload.email_verified === "true";
+    const expOk = typeof payload.exp === "string" || typeof payload.exp === "number"
+      ? Number(payload.exp) * 1000 > Date.now()
+      : true;
+    const email = String(payload.email || "").trim().toLowerCase();
+
+    if (!audienceOk || !emailVerified || !expOk || !email.includes("@")) {
+      return null;
+    }
+
+    return {
+      email,
+      name: String(payload.name || "").trim() || undefined,
+      avatarUrl: typeof payload.picture === "string" ? payload.picture : undefined,
+    };
+  } catch {
     return null;
   }
 }
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    let email: string | undefined = body.email;
-    let name: string | undefined = body.name;
-    let avatarUrl: string | undefined = body.avatarUrl;
+    const body = await req.json().catch(() => ({}));
 
-    // Se vier com o token JWT oficial do Google Identity (credential)
-    if (body.credential) {
-      const decoded = decodeJwtPayload(body.credential);
-      if (decoded && decoded.email) {
-        email = decoded.email;
-        name = decoded.name || name;
-        avatarUrl = decoded.picture || avatarUrl;
-      }
-    }
-
-    if (!email || !email.includes("@")) {
+    if (!body?.credential || typeof body.credential !== "string") {
       return NextResponse.json(
-        { ok: false, error: "E-mail do Google inválido ou não informado." },
+        {
+          ok: false,
+          error:
+            "Autenticação Google direta requer token criptográfico válido. Use o fluxo OAuth em 1 clique.",
+        },
         { status: 400 }
       );
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
+    const verified = await verifyGoogleIdToken(body.credential);
+    if (!verified) {
+      return NextResponse.json(
+        { ok: false, error: "Credencial Google inválida, expirada ou não verificada." },
+        { status: 401 }
+      );
+    }
+
+    const normalizedEmail = verified.email;
     const user = await findUserByEmail(normalizedEmail);
 
     if (!user) {
@@ -60,15 +90,16 @@ export async function POST(req: Request) {
       );
     }
 
-    // Atualiza nome ou avatar se disponíveis
-    if ((name && name !== user.name) || (avatarUrl && avatarUrl !== user.avatarUrl)) {
+    if (
+      (verified.name && verified.name !== user.name) ||
+      (verified.avatarUrl && verified.avatarUrl !== user.avatarUrl)
+    ) {
       await updateWhitelistUser(user.id, {
-        name: name || user.name,
-        avatarUrl: avatarUrl || user.avatarUrl,
+        name: verified.name || user.name,
+        avatarUrl: verified.avatarUrl || user.avatarUrl,
       });
     }
 
-    // Grava cookie de sessão HTTP-Only
     await setAuthSession(user);
 
     return NextResponse.json({
@@ -77,8 +108,8 @@ export async function POST(req: Request) {
       user: {
         id: user.id,
         email: user.email,
-        name: user.name,
-        avatarUrl: user.avatarUrl,
+        name: verified.name || user.name,
+        avatarUrl: verified.avatarUrl || user.avatarUrl,
         role: user.role,
         couponCode: user.couponCode,
         discountPercent: user.discountPercent,

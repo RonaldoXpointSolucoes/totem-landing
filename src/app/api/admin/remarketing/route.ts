@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import { getAuthSession, LEGACY_ADMIN_COOKIE, LEGACY_SECRET } from "@/lib/auth/session";
+import { getAuthorizedStaffSession } from "@/lib/auth/session";
 import {
   checkCommercialWhatsAppStatus,
   dispatchRemarketingMessage,
@@ -11,12 +10,8 @@ import {
 } from "@/lib/remarketing/remarketingEngine";
 
 async function verifyAdminAuth(): Promise<boolean> {
-  const session = await getAuthSession();
-  if (session && (session.role === "admin" || session.role === "seller")) return true;
-
-  const cookieStore = await cookies();
-  const token = cookieStore.get(LEGACY_ADMIN_COOKIE)?.value;
-  return token === LEGACY_SECRET;
+  const session = await getAuthorizedStaffSession(["admin", "seller"]);
+  return Boolean(session);
 }
 
 export async function GET(req: Request) {

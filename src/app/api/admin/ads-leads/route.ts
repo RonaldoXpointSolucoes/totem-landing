@@ -1,10 +1,16 @@
 import { NextResponse } from "next/server";
+import { verifyAdminAuthFromCookies } from "@/lib/auth/session";
 import { adsLeadsCartsStore } from "@/lib/analytics/adsLeadsCartsStore";
 import { googleAdsStore } from "@/lib/analytics/googleAdsStore";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  const isAuth = await verifyAdminAuthFromCookies();
+  if (!isAuth) {
+    return NextResponse.json({ error: "Acesso administrativo não autorizado." }, { status: 401 });
+  }
+
   try {
     const { searchParams } = new URL(request.url);
     const force = searchParams.get("refresh") === "true";
@@ -63,6 +69,11 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  const isAuth = await verifyAdminAuthFromCookies();
+  if (!isAuth) {
+    return NextResponse.json({ error: "Acesso administrativo não autorizado." }, { status: 401 });
+  }
+
   try {
     const body = await request.json();
     const { id, status, commercialNotes, customer, linkedOrderNumber } = body;
@@ -93,6 +104,11 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const isAuth = await verifyAdminAuthFromCookies();
+  if (!isAuth) {
+    return NextResponse.json({ error: "Acesso administrativo não autorizado." }, { status: 401 });
+  }
+
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAuthSession } from "@/lib/auth/session";
+import { ADMIN_MASTER_USER_ID, getAuthSession } from "@/lib/auth/session";
 import { findUserByEmail } from "@/lib/auth/whitelistStore";
 
 export async function GET() {
@@ -9,8 +9,24 @@ export async function GET() {
     return NextResponse.json({ ok: false, authenticated: false });
   }
 
+  if (session.userId === ADMIN_MASTER_USER_ID && session.role === "admin") {
+    return NextResponse.json({
+      ok: true,
+      authenticated: true,
+      user: {
+        id: session.userId,
+        email: session.email,
+        name: session.name,
+        role: "admin",
+      },
+    });
+  }
+
   // Busca dados mais recentes do usuário na Whitelist
   const liveUser = await findUserByEmail(session.email);
+  if (liveUser && liveUser.status !== "active") {
+    return NextResponse.json({ ok: false, authenticated: false });
+  }
 
   return NextResponse.json({
     ok: true,

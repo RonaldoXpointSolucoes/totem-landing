@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import { getAuthSession, LEGACY_ADMIN_COOKIE, LEGACY_SECRET } from "@/lib/auth/session";
+import { getAuthSession } from "@/lib/auth/session";
 import { getOrderWithDetails } from "@/lib/appwrite/server";
 import { checkoutStatusToken, translateMercadoPagoStatusDetail } from "@/lib/payments/mercadoPago";
 import { refreshMercadoPagoOrder, regenerateOrderPayment } from "@/lib/payments/mercadoPagoStore";
@@ -12,11 +11,6 @@ async function verifyAdminAuth(): Promise<{ ok: boolean; actor: string }> {
   const session = await getAuthSession();
   if (session && session.role === "admin") {
     return { ok: true, actor: `Admin (${session.name || session.email || "Painel"})` };
-  }
-  const cookieStore = await cookies();
-  const token = cookieStore.get(LEGACY_ADMIN_COOKIE)?.value;
-  if (token === LEGACY_SECRET) {
-    return { ok: true, actor: "Admin (Painel)" };
   }
   return { ok: false, actor: "" };
 }

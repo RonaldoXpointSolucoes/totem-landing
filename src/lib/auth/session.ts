@@ -4,8 +4,51 @@ import { WhitelistUser } from "./whitelistStore";
 
 export const AUTH_COOKIE_NAME = "totem_auth_session";
 export const LEGACY_ADMIN_COOKIE = "totem_admin_token";
-export const LEGACY_SECRET = "xpt_totem_admin_session_auth_token_99";
 export const PRODUCTION_COOKIE_NAME = "totem_production_token";
+export const ADMIN_MASTER_USER_ID = "admin-master";
+
+function getStaffSigningSecret(): string {
+  const configured = (
+    process.env.AUTH_SESSION_SECRET ||
+    process.env.CHECKOUT_STATUS_SECRET ||
+    process.env.APPWRITE_API_KEY ||
+    process.env.ADMIN_PASSWORD ||
+    ""
+  ).trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("AUTH_SESSION_SECRET não configurado no servidor.");
+  }
+  return "xpt_totem_dev_staff_session_secret_local_only";
+}
+
+function getCustomizationSigningSecret(): string {
+  const configured = (
+    process.env.CHECKOUT_STATUS_SECRET ||
+    process.env.AUTH_SESSION_SECRET ||
+    process.env.APPWRITE_API_KEY ||
+    process.env.ADMIN_PASSWORD ||
+    ""
+  ).trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("CHECKOUT_STATUS_SECRET não configurado no servidor.");
+  }
+  return "xpt_totem_dev_customization_secret_local_only";
+}
+
+function signTokenPayload(domain: string, bodyB64: string, secret: string): string {
+  return crypto
+    .createHmac("sha256", secret)
+    .update(`${domain}:${bodyB64}`)
+    .digest("base64url");
+}
+
+function constantTimeMatch(actual: string, expected: string): boolean {
+  const a = Buffer.from(actual, "utf-8");
+  const b = Buffer.from(expected, "utf-8");
+  return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+}
 
 export interface SessionPayload {
   userId: string;
@@ -93,34 +136,63 @@ export function decodeProductionToken(token: string): ProductionSessionPayload |
 }
 
 export function encodeSession(payload: SessionPayload): string {
-  const json = JSON.stringify(payload);
-  return Buffer.from(json).toString("base64url");
+  const bodyB64 = Buffer.from(JSON.stringify(payload), "utf-8").toString("base64url");
+  const sig = signTokenPayload("staff", bodyB64, getStaffSigningSecret());
+  return `${bodyB64}.${sig}`;
 }
 
 export function decodeSession(token: string): SessionPayload | null {
   try {
-    const json = Buffer.from(token, "base64url").toString("utf-8");
+    const parts = String(token || "").split(".");
+    if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+
+    const [bodyB64, sig] = parts;
+    const expectedSig = signTokenPayload("staff", bodyB64, getStaffSigningSecret());
+    if (!constantTimeMatch(sig, expectedSig)) return null;
+
+    const json = Buffer.from(bodyB64, "base64url").toString("utf-8");
     const parsed = JSON.parse(json);
-    if (parsed && parsed.email && parsed.role && parsed.expiresAt > Date.now()) {
+    if (
+      parsed &&
+      parsed.email &&
+      (parsed.role === "admin" || parsed.role === "seller") &&
+      typeof parsed.expiresAt === "number" &&
+      parsed.expiresAt > Date.now()
+    ) {
       return parsed;
     }
     return null;
-  } catch (err) {
+  } catch {
     return null;
   }
 }
 
-export async function setAuthSession(user: WhitelistUser): Promise<void> {
-  const cookieStore = await cookies();
-  const sessionPayload: SessionPayload = {
-    userId: user.id,
-    email: user.email,
-    name: user.name,
-    role: user.role,
-    couponCode: user.couponCode,
-    expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 7, // 7 dias
-  };
+export function encodeCustomizationToken(orderId: string): string {
+  const cleanId = String(orderId || "").trim();
+  if (!cleanId) throw new Error("ID do orçamento obrigatório.");
+  return crypto
+    .createHmac("sha256", getCustomizationSigningSecret())
+    .update(`customization:${cleanId}`)
+    .digest("hex");
+}
 
+export function verifyCustomizationToken(orderId: string, token: string): boolean {
+  try {
+    const cleanId = String(orderId || "").trim();
+    const cleanToken = String(token || "").trim();
+    if (!cleanId || !/^[a-f0-9]{64}$/i.test(cleanToken)) return false;
+    const expected = encodeCustomizationToken(cleanId);
+    return crypto.timingSafeEqual(
+      Buffer.from(cleanToken, "hex"),
+      Buffer.from(expected, "hex")
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function writeStaffSessionCookie(sessionPayload: SessionPayload): Promise<void> {
+  const cookieStore = await cookies();
   const token = encodeSession(sessionPayload);
 
   cookieStore.set(AUTH_COOKIE_NAME, token, {
@@ -130,17 +202,29 @@ export async function setAuthSession(user: WhitelistUser): Promise<void> {
     maxAge: 60 * 60 * 24 * 7,
     path: "/",
   });
+  // Remove o antigo cookie estático inseguro em qualquer novo login
+  cookieStore.delete(LEGACY_ADMIN_COOKIE);
+}
 
-  // Se for admin, mantemos também o legacy cookie para compatibilidade
-  if (user.role === "admin") {
-    cookieStore.set(LEGACY_ADMIN_COOKIE, LEGACY_SECRET, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 60 * 60 * 24 * 7,
-      path: "/",
-    });
-  }
+export async function setAuthSession(user: WhitelistUser): Promise<void> {
+  await writeStaffSessionCookie({
+    userId: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    couponCode: user.couponCode,
+    expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 7, // 7 dias
+  });
+}
+
+export async function setAdminPasswordSession(): Promise<void> {
+  await writeStaffSessionCookie({
+    userId: ADMIN_MASTER_USER_ID,
+    email: "admin@totempro.com.br",
+    name: "Administrador Root",
+    role: "admin",
+    expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 7, // 7 dias
+  });
 }
 
 export async function clearAuthSession(): Promise<void> {
@@ -152,34 +236,21 @@ export async function clearAuthSession(): Promise<void> {
 export async function getAuthSession(): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(AUTH_COOKIE_NAME)?.value;
-
-  if (token) {
-    const session = decodeSession(token);
-    if (session) return session;
-  }
-
-  // Fallback para admin autenticado via legacy token
-  const legacyToken = cookieStore.get(LEGACY_ADMIN_COOKIE)?.value;
-  if (legacyToken === LEGACY_SECRET) {
-    return {
-      userId: "user-admin-legacy",
-      email: "admin@totempro.com.br",
-      name: "Administrador Totem Pro",
-      role: "admin",
-      expiresAt: Date.now() + 1000 * 60 * 60 * 24,
-    };
-  }
-
-  return null;
+  if (!token) return null;
+  return decodeSession(token);
 }
 
 export async function verifyAdminAuthFromCookies(): Promise<boolean> {
   const session = await getAuthSession();
-  if (session && session.role === "admin") return true;
+  return Boolean(session && session.role === "admin");
+}
 
-  const cookieStore = await cookies();
-  const token = cookieStore.get(LEGACY_ADMIN_COOKIE)?.value;
-  return token === LEGACY_SECRET;
+export async function getAuthorizedStaffSession(
+  allowedRoles: Array<"admin" | "seller"> = ["admin"]
+): Promise<SessionPayload | null> {
+  const session = await getAuthSession();
+  if (!session || !allowedRoles.includes(session.role)) return null;
+  return session;
 }
 
 export async function setProductionSession(operatorLabel?: string): Promise<void> {

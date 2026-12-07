@@ -626,11 +626,16 @@ export default function ProductionPwaPage() {
 
           <form onSubmit={handleLoginSubmit} className="space-y-4">
             <div>
-              <label className="block text-[11px] font-bold uppercase text-slate-300 mb-1.5">
+              <label
+                htmlFor="production-operator-name"
+                className="block text-[11px] font-bold uppercase text-slate-300 mb-1.5"
+              >
                 <User className="w-3.5 h-3.5 inline mr-1 text-cyan-400" />
                 Nome da Bancada / Marceneiro (opcional)
               </label>
               <input
+                id="production-operator-name"
+                name="operatorName"
                 type="text"
                 value={operatorName}
                 onChange={(e) => setOperatorName(e.target.value)}
@@ -640,11 +645,16 @@ export default function ProductionPwaPage() {
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold uppercase text-slate-300 mb-1.5">
+              <label
+                htmlFor="production-workshop-pin"
+                className="block text-[11px] font-bold uppercase text-slate-300 mb-1.5"
+              >
                 <Lock className="w-3.5 h-3.5 inline mr-1 text-emerald-400" />
                 PIN de Acesso da Marcenaria
               </label>
               <input
+                id="production-workshop-pin"
+                name="pin"
                 type="password"
                 autoFocus
                 required

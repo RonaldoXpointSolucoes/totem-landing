@@ -206,29 +206,35 @@ export async function submitCustomerGoogleLogin(payload: {
   return data;
 }
 
-/**
- * Inicia autenticação Google OAuth em 1 clique abrindo o seletor/permissão oficial
- * em janela popup centrada (sem perder estado do formulário), com fallback automático
- * para redirecionamento na mesma aba caso o navegador bloqueie popups.
- */
-export function startOneClickGoogleOAuth(options: {
+interface PopupOAuthBridgeConfig {
+  startPath: string;
+  popupName: string;
+  storageKey: string;
+  broadcastChannel: string;
+  successEventType: string;
+  errorEventType: string;
+  sessionCheckUrl: string;
+  defaultReturnTo: string;
   returnTo?: string;
-  onSuccess: (customer: any, isNewAccount?: boolean) => void;
+  extractSuccess: (payload: any) => boolean;
+  onSuccessPayload: (payload: any) => void;
   onError: (errorMsg: string, code?: string) => void;
   onSettled?: () => void;
-}): () => void {
+}
+
+function launchGoogleOAuthPopup(config: PopupOAuthBridgeConfig): () => void {
   if (typeof window === "undefined") return () => {};
 
   const safeReturnTo =
-    options.returnTo && options.returnTo.startsWith("/") && !options.returnTo.startsWith("//")
-      ? options.returnTo
-      : window.location.pathname + window.location.search || "/checkout";
+    config.returnTo && config.returnTo.startsWith("/") && !config.returnTo.startsWith("//")
+      ? config.returnTo
+      : window.location.pathname + window.location.search || config.defaultReturnTo;
 
   try {
-    localStorage.removeItem(OAUTH_RESULT_STORAGE_KEY);
+    localStorage.removeItem(config.storageKey);
   } catch {}
 
-  const popupUrl = `/api/auth/customer/google-start?mode=popup&returnTo=${encodeURIComponent(
+  const popupUrl = `${config.startPath}?mode=popup&returnTo=${encodeURIComponent(
     safeReturnTo
   )}`;
 
@@ -240,13 +246,13 @@ export function startOneClickGoogleOAuth(options: {
   // Chama window.open sincronamente dentro do gesto de clique do usuário
   const popup = window.open(
     popupUrl,
-    "totem_google_oauth",
+    config.popupName,
     `width=${width},height=${height},left=${left},top=${top},scrollbars=yes,resizable=yes`
   );
 
   // Fallback transparente em WebViews / celulares que bloqueiam popup: redireciona na mesma aba
   if (!popup || popup.closed || typeof popup.closed === "undefined") {
-    window.location.href = `/api/auth/customer/google-start?mode=redirect&returnTo=${encodeURIComponent(
+    window.location.href = `${config.startPath}?mode=redirect&returnTo=${encodeURIComponent(
       safeReturnTo
     )}`;
     return () => {};
@@ -271,29 +277,28 @@ export function startOneClickGoogleOAuth(options: {
 
   const handlePayload = (payload: any) => {
     if (finished || !payload || typeof payload !== "object") return;
-    if (payload.type === "totem:google-oauth-success" && payload.customer) {
+    if (payload.type === config.successEventType && config.extractSuccess(payload)) {
       finished = true;
       cleanup();
       try {
-        localStorage.removeItem(OAUTH_RESULT_STORAGE_KEY);
+        localStorage.removeItem(config.storageKey);
       } catch {}
-      notifyCustomerAuthSuccess(payload.customer);
-      options.onSuccess(payload.customer, Boolean(payload.isNewAccount));
-      options.onSettled?.();
+      config.onSuccessPayload(payload);
+      config.onSettled?.();
       try {
         if (!popup.closed) popup.close();
       } catch {}
-    } else if (payload.type === "totem:google-oauth-error") {
+    } else if (payload.type === config.errorEventType) {
       finished = true;
       cleanup();
       try {
-        localStorage.removeItem(OAUTH_RESULT_STORAGE_KEY);
+        localStorage.removeItem(config.storageKey);
       } catch {}
-      options.onError(
+      config.onError(
         payload.error || "Não foi possível concluir o login Google.",
         payload.code
       );
-      options.onSettled?.();
+      config.onSettled?.();
     }
   };
 
@@ -303,7 +308,7 @@ export function startOneClickGoogleOAuth(options: {
   };
 
   const handleStorageEvent = (event: StorageEvent) => {
-    if (event.key !== OAUTH_RESULT_STORAGE_KEY || !event.newValue) return;
+    if (event.key !== config.storageKey || !event.newValue) return;
     try {
       handlePayload(JSON.parse(event.newValue));
     } catch {}
@@ -314,7 +319,7 @@ export function startOneClickGoogleOAuth(options: {
 
   try {
     if (typeof BroadcastChannel !== "undefined") {
-      channel = new BroadcastChannel(OAUTH_BROADCAST_CHANNEL);
+      channel = new BroadcastChannel(config.broadcastChannel);
       channel.onmessage = (event) => handlePayload(event.data);
     }
   } catch {}
@@ -322,9 +327,8 @@ export function startOneClickGoogleOAuth(options: {
   closedPollTimer = window.setInterval(async () => {
     if (finished) return;
 
-    // Verifica localStorage como segurança adicional
     try {
-      const raw = localStorage.getItem(OAUTH_RESULT_STORAGE_KEY);
+      const raw = localStorage.getItem(config.storageKey);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && Date.now() - (parsed.ts || 0) < 120_000) {
@@ -335,22 +339,20 @@ export function startOneClickGoogleOAuth(options: {
     } catch {}
 
     if (popup.closed) {
-      // Usuário pode ter fechado após concluir ou cancelado manualmente; checa sessão real no servidor
       finished = true;
       cleanup();
       try {
-        const res = await fetch("/api/auth/customer/session", { cache: "no-store" });
+        const res = await fetch(config.sessionCheckUrl, { cache: "no-store" });
         if (res.ok) {
           const data = await res.json();
-          if (data?.authenticated && data?.customer) {
-            notifyCustomerAuthSuccess(data.customer);
-            options.onSuccess(data.customer, false);
-            options.onSettled?.();
+          if (data?.authenticated && config.extractSuccess(data)) {
+            config.onSuccessPayload(data);
+            config.onSettled?.();
             return;
           }
         }
       } catch {}
-      options.onSettled?.();
+      config.onSettled?.();
     }
   }, 450);
 
@@ -358,4 +360,60 @@ export function startOneClickGoogleOAuth(options: {
     finished = true;
     cleanup();
   };
+}
+
+/**
+ * Inicia autenticação Google OAuth em 1 clique abrindo o seletor/permissão oficial
+ * em janela popup centrada (sem perder estado do formulário), com fallback automático
+ * para redirecionamento na mesma aba caso o navegador bloqueie popups.
+ */
+export function startOneClickGoogleOAuth(options: {
+  returnTo?: string;
+  onSuccess: (customer: any, isNewAccount?: boolean) => void;
+  onError: (errorMsg: string, code?: string) => void;
+  onSettled?: () => void;
+}): () => void {
+  return launchGoogleOAuthPopup({
+    startPath: "/api/auth/customer/google-start",
+    popupName: "totem_google_oauth",
+    storageKey: OAUTH_RESULT_STORAGE_KEY,
+    broadcastChannel: OAUTH_BROADCAST_CHANNEL,
+    successEventType: "totem:google-oauth-success",
+    errorEventType: "totem:google-oauth-error",
+    sessionCheckUrl: "/api/auth/customer/session",
+    defaultReturnTo: "/checkout",
+    returnTo: options.returnTo,
+    extractSuccess: (payload) => Boolean(payload?.customer),
+    onSuccessPayload: (payload) => {
+      notifyCustomerAuthSuccess(payload.customer);
+      options.onSuccess(payload.customer, Boolean(payload.isNewAccount));
+    },
+    onError: options.onError,
+    onSettled: options.onSettled,
+  });
+}
+
+export function startStaffGoogleOAuth(options: {
+  returnTo?: string;
+  onSuccess: (user: any) => void;
+  onError: (errorMsg: string, code?: string) => void;
+  onSettled?: () => void;
+}): () => void {
+  return launchGoogleOAuthPopup({
+    startPath: "/api/auth/google/start",
+    popupName: "totem_staff_google_oauth",
+    storageKey: "totem_staff_google_oauth_result_v1",
+    broadcastChannel: "totem_staff_google_oauth",
+    successEventType: "totem:staff-google-oauth-success",
+    errorEventType: "totem:staff-google-oauth-error",
+    sessionCheckUrl: "/api/auth/session",
+    defaultReturnTo: "/admin",
+    returnTo: options.returnTo,
+    extractSuccess: (payload) => Boolean(payload?.user),
+    onSuccessPayload: (payload) => {
+      options.onSuccess(payload.user);
+    },
+    onError: options.onError,
+    onSettled: options.onSettled,
+  });
 }

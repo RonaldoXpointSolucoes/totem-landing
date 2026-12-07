@@ -1,17 +1,13 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
+import { verifyAdminAuthFromCookies } from "@/lib/auth/session";
 import fs from "fs";
 import path from "path";
 
-const COOKIE_NAME = "totem_admin_token";
-const SESSION_SECRET = "xpt_totem_admin_session_auth_token_99";
 const SETTINGS_FILE = path.join(process.cwd(), "src", "data", "marketing_settings.json");
 const ENV_FILE = path.join(process.cwd(), ".env");
 
 async function verifyAuth(): Promise<boolean> {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(COOKIE_NAME)?.value;
-  return token === SESSION_SECRET;
+  return verifyAdminAuthFromCookies();
 }
 
 function getStoredSettings() {

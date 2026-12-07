@@ -14,6 +14,7 @@ import {
 import { setCustomerSession } from "./customerSession";
 
 export const GOOGLE_OAUTH_STATE_COOKIE = "totem_google_oauth_state";
+export const STAFF_GOOGLE_OAUTH_STATE_COOKIE = "totem_staff_google_oauth_state";
 
 export interface OAuthStatePayload {
   nonce: string;
@@ -123,9 +124,12 @@ export function verifySignedOAuthState(
   }
 }
 
-export async function setOAuthStateCookie(cookieValue: string): Promise<void> {
+export async function setOAuthStateCookie(
+  cookieValue: string,
+  cookieName: string = GOOGLE_OAUTH_STATE_COOKIE
+): Promise<void> {
   const cookieStore = await cookies();
-  cookieStore.set(GOOGLE_OAUTH_STATE_COOKIE, cookieValue, {
+  cookieStore.set(cookieName, cookieValue, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
@@ -134,10 +138,12 @@ export async function setOAuthStateCookie(cookieValue: string): Promise<void> {
   });
 }
 
-export async function consumeOAuthStateCookie(): Promise<OAuthStatePayload | null> {
+export async function consumeOAuthStateCookie(
+  cookieName: string = GOOGLE_OAUTH_STATE_COOKIE
+): Promise<OAuthStatePayload | null> {
   const cookieStore = await cookies();
-  const raw = cookieStore.get(GOOGLE_OAUTH_STATE_COOKIE)?.value;
-  cookieStore.delete(GOOGLE_OAUTH_STATE_COOKIE);
+  const raw = cookieStore.get(cookieName)?.value;
+  cookieStore.delete(cookieName);
   return verifySignedOAuthState(raw);
 }
 
@@ -352,26 +358,47 @@ export async function completeCustomerGoogleLogin(profile: {
 export function buildOAuthPopupBridgeHtml(params: {
   ok: boolean;
   returnTo: string;
+  channel?: "customer" | "staff";
   customer?: CustomerAccount;
+  staffUser?: {
+    id: string;
+    email: string;
+    name: string;
+    avatarUrl?: string;
+    role: "admin" | "seller";
+    couponCode?: string;
+    discountPercent?: number;
+    commissionPercent?: number;
+  };
   isNewAccount?: boolean;
   error?: string;
   code?: string;
 }): string {
+  const isStaff = params.channel === "staff";
   const safeReturnTo = sanitizeReturnToPath(params.returnTo);
+  const broadcastName = isStaff ? "totem_staff_google_oauth" : "totem_google_oauth";
+  const storageKey = isStaff ? "totem_staff_google_oauth_result_v1" : "totem_google_oauth_result_v1";
   const messagePayload = params.ok
-    ? {
-        type: "totem:google-oauth-success",
-        customer: params.customer,
-        isNewAccount: Boolean(params.isNewAccount),
-      }
+    ? isStaff
+      ? {
+          type: "totem:staff-google-oauth-success",
+          user: params.staffUser,
+        }
+      : {
+          type: "totem:google-oauth-success",
+          customer: params.customer,
+          isNewAccount: Boolean(params.isNewAccount),
+        }
     : {
-        type: "totem:google-oauth-error",
+        type: isStaff ? "totem:staff-google-oauth-error" : "totem:google-oauth-error",
         error: params.error || "Não foi possível concluir o login com Google.",
         code: params.code || "oauth_failed",
       };
 
   const jsonLiteral = JSON.stringify(messagePayload).replace(/</g, "\\u003c");
   const returnToLiteral = JSON.stringify(safeReturnTo).replace(/</g, "\\u003c");
+  const storageKeyLiteral = JSON.stringify(storageKey).replace(/</g, "\\u003c");
+  const broadcastNameLiteral = JSON.stringify(broadcastName).replace(/</g, "\\u003c");
   const titleText = params.ok
     ? "Conta Google conectada!"
     : "Não foi possível conectar com o Google";
@@ -411,11 +438,11 @@ export function buildOAuthPopupBridgeHtml(params: {
       var payload = ${jsonLiteral};
       var returnTo = ${returnToLiteral};
       try {
-        localStorage.setItem("totem_google_oauth_result_v1", JSON.stringify(Object.assign({}, payload, { ts: Date.now() })));
+        localStorage.setItem(${storageKeyLiteral}, JSON.stringify(Object.assign({}, payload, { ts: Date.now() })));
       } catch (e) {}
       try {
         if (typeof BroadcastChannel !== "undefined") {
-          var ch = new BroadcastChannel("totem_google_oauth");
+          var ch = new BroadcastChannel(${broadcastNameLiteral});
           ch.postMessage(payload);
           ch.close();
         }

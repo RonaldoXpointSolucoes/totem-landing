@@ -1,6 +1,6 @@
+import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import { getAuthSession, LEGACY_ADMIN_COOKIE, LEGACY_SECRET } from "@/lib/auth/session";
+import { verifyAdminAuthFromCookies } from "@/lib/auth/session";
 import {
   recordTelemetryError,
   queryTelemetryErrors,
@@ -11,24 +11,20 @@ import {
 import { TelemetryErrorType, TelemetryErrorSeverity } from "@/lib/telemetry/types";
 
 /**
- * Validação de autorização para ações administrativas
+ * Validação de autorização para ações administrativas e diagnóstico via header secreto.
  */
 async function verifyAdminAuth(req: Request): Promise<boolean> {
-  // 1. Chave de acesso direto para diagnóstico da IA / Antigravity via header ou query
-  const url = new URL(req.url);
-  const diagKey = url.searchParams.get("key") || req.headers.get("x-diagnostics-key");
-  if (diagKey === LEGACY_SECRET || diagKey === "totem_telemetry_diag_live_2026") {
-    return true;
+  const configuredDiagKey = String(process.env.TELEMETRY_DIAGNOSTICS_KEY || "").trim();
+  const headerDiagKey = String(req.headers.get("x-diagnostics-key") || "").trim();
+  if (configuredDiagKey && headerDiagKey) {
+    const a = Buffer.from(headerDiagKey, "utf-8");
+    const b = Buffer.from(configuredDiagKey, "utf-8");
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      return true;
+    }
   }
 
-  // 2. Sessão oficial de usuário admin
-  const session = await getAuthSession();
-  if (session && session.role === "admin") return true;
-
-  // 3. Cookie de admin legado
-  const cookieStore = await cookies();
-  const token = cookieStore.get(LEGACY_ADMIN_COOKIE)?.value;
-  return token === LEGACY_SECRET;
+  return verifyAdminAuthFromCookies();
 }
 
 /**
