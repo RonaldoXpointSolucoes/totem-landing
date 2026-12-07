@@ -1331,10 +1331,33 @@ function enrichAndDiagnoseRecord(rec: AdsLeadCartRecord): boolean {
   return changed;
 }
 
+function isAppwriteNotFoundError(err: any): boolean {
+  const code = err?.code ?? err?.response?.code;
+  const type = String(err?.type ?? err?.response?.type ?? "").toLowerCase();
+  const message = String(err?.message ?? "").toLowerCase();
+  return (
+    code === 404 ||
+    type === "document_not_found" ||
+    message.includes("could not be found")
+  );
+}
+
+function isAppwriteAlreadyExistsError(err: any): boolean {
+  const code = err?.code ?? err?.response?.code;
+  const type = String(err?.type ?? err?.response?.type ?? "").toLowerCase();
+  const message = String(err?.message ?? "").toLowerCase();
+  return (
+    code === 409 ||
+    type === "document_already_exists" ||
+    message.includes("already exists")
+  );
+}
+
 class AdsLeadsCartsStore {
   private recordsMap = new Map<string, AdsLeadCartRecord>();
   private appwriteHydrated = false;
   private hydratingPromise: Promise<void> | null = null;
+  private persistQueues = new Map<string, Promise<void>>();
 
   constructor() {
     this.loadLocalCache();
@@ -1419,11 +1442,12 @@ class AdsLeadsCartsStore {
     };
   }
 
-  public async persistToAppwrite(record: AdsLeadCartRecord): Promise<void> {
-    if (!APPWRITE_CONFIG.apiKey) return;
+  private async persistRecordToAppwriteInternal(
+    docId: string,
+    record: AdsLeadCartRecord
+  ): Promise<void> {
     try {
       const db = getServerDatabases();
-      const docId = record.id.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 36);
       const data = this.toAppwritePayload(record);
 
       try {
@@ -1434,8 +1458,29 @@ class AdsLeadsCartsStore {
           data
         );
       } catch (err: any) {
-        if (err?.code === 404) {
-          await db.createDocument(
+        if (isAppwriteNotFoundError(err)) {
+          try {
+            await db.createDocument(
+              APPWRITE_CONFIG.databaseId,
+              APPWRITE_CONFIG.collections.adsLeadsCarts,
+              docId,
+              data
+            );
+          } catch (createErr: any) {
+            // Trata condição de corrida (409 / document_already_exists) fazendo upsert via updateDocument
+            if (isAppwriteAlreadyExistsError(createErr)) {
+              await db.updateDocument(
+                APPWRITE_CONFIG.databaseId,
+                APPWRITE_CONFIG.collections.adsLeadsCarts,
+                docId,
+                data
+              );
+            } else {
+              throw createErr;
+            }
+          }
+        } else if (isAppwriteAlreadyExistsError(err)) {
+          await db.updateDocument(
             APPWRITE_CONFIG.databaseId,
             APPWRITE_CONFIG.collections.adsLeadsCarts,
             docId,
@@ -1447,6 +1492,24 @@ class AdsLeadsCartsStore {
       }
     } catch (e: any) {
       console.warn("[AdsLeadsCartsStore] Aviso ao persistir no Appwrite:", e?.message || e);
+    }
+  }
+
+  public async persistToAppwrite(record: AdsLeadCartRecord): Promise<void> {
+    if (!APPWRITE_CONFIG.apiKey) return;
+    const docId = record.id.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 36);
+    const prevQueue = this.persistQueues.get(docId) ?? Promise.resolve();
+    const nextTask = prevQueue
+      .catch(() => {})
+      .then(() => this.persistRecordToAppwriteInternal(docId, record));
+
+    this.persistQueues.set(docId, nextTask);
+    try {
+      await nextTask;
+    } finally {
+      if (this.persistQueues.get(docId) === nextTask) {
+        this.persistQueues.delete(docId);
+      }
     }
   }
 

@@ -1,31 +1,58 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { siteConfig } from "@/config/site";
 import { trackEvent, ANALYTICS_EVENTS } from "@/lib/analytics/tracker";
 
 export const FloatingWhatsAppButton: React.FC = () => {
   const pathname = usePathname();
+  const [isPastHeroFold, setIsPastHeroFold] = useState(false);
+  const isHomeRoute = pathname === "/";
 
-  // Oculta em painéis administrativos/internos e no visualizador 3D fullscreen
-  const isInternalRoute =
+  useEffect(() => {
+    if (!isHomeRoute) {
+      setIsPastHeroFold(true);
+      return;
+    }
+
+    const updateScrollState = () => {
+      setIsPastHeroFold(window.scrollY > 160);
+    };
+
+    updateScrollState();
+    window.addEventListener("scroll", updateScrollState, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", updateScrollState);
+    };
+  }, [isHomeRoute]);
+
+  // Oculta em painéis administrativos/internos, no visualizador 3D fullscreen e no configurador (onde StickyBottomBar ocupa o rodapé)
+  const isHiddenRoute =
     pathname?.startsWith("/admin") ||
     pathname?.startsWith("/producao") ||
     pathname?.startsWith("/vendedor") ||
     pathname?.startsWith("/influenciador") ||
-    pathname?.startsWith("/viewer3d");
+    pathname?.startsWith("/viewer3d") ||
+    pathname?.startsWith("/monte-seu-totem") ||
+    pathname?.startsWith("/configurador");
 
-  if (isInternalRoute) {
+  if (isHiddenRoute) {
     return null;
   }
 
-  // Em rotas com barra de ação inferior no mobile, eleva a posição para nunca cobrir botões
-  const hasBottomActionBar =
-    pathname?.startsWith("/monte-seu-totem") ||
-    pathname?.startsWith("/configurador") ||
+  // No carrinho (barra fixa mobile < lg) e checkout (formulário denso + CTAs dedicados), mantém apenas em desktop
+  const hideOnMobileStickyOrForm =
     pathname?.startsWith("/carrinho") ||
+    pathname?.startsWith("/cart") ||
     pathname?.startsWith("/checkout");
+
+  // Na Home em mobile, aguarda rolar além dos CTAs iniciais do Hero para não tocar "Vídeos dos Totens"
+  const visibilityClasses = hideOnMobileStickyOrForm
+    ? "hidden lg:flex"
+    : isHomeRoute && !isPastHeroFold
+    ? "hidden sm:flex"
+    : "flex";
 
   const handleClick = () => {
     trackEvent(ANALYTICS_EVENTS.WHATSAPP_CLICK, {
@@ -47,9 +74,7 @@ export const FloatingWhatsAppButton: React.FC = () => {
       data-whatsapp-source="floating_whatsapp_discreet"
       data-whatsapp-phone={siteConfig.links.whatsappRaw}
       aria-label={`Receber catálogo no WhatsApp ${siteConfig.links.whatsappDisplay}`}
-      className={`fixed right-3.5 sm:right-5 z-30 select-none group flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white border border-white/20 shadow-md opacity-90 hover:opacity-100 hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400/40 ${
-        hasBottomActionBar ? "bottom-20 sm:bottom-6" : "bottom-4 sm:bottom-5"
-      }`}
+      className={`fixed right-3.5 sm:right-5 bottom-4 sm:bottom-5 z-30 select-none group ${visibilityClasses} items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white border border-white/20 shadow-md opacity-90 hover:opacity-100 hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400/40`}
     >
       {/* Tooltip único e discreto exibido apenas ao passar o mouse no desktop */}
       <span className="hidden sm:flex items-center whitespace-nowrap pointer-events-none absolute right-full mr-2.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium shadow-md border border-white/10 opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-200">

@@ -118,10 +118,13 @@ export const StepReview: React.FC<StepReviewProps> = ({
           ) : (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                <label
+                  htmlFor="configurator-review-coupon"
+                  className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"
+                >
                   <Tag className="w-3.5 h-3.5 text-[#0071e3]" />
                   Cupom de Desconto de Parceiro
-                </span>
+                </label>
                 <button
                   type="button"
                   onClick={() => setShowInput(false)}
@@ -132,6 +135,8 @@ export const StepReview: React.FC<StepReviewProps> = ({
               </div>
               <div className="flex gap-2">
                 <input
+                  id="configurator-review-coupon"
+                  name="couponCode"
                   type="text"
                   placeholder="Código do cupom (ex: CARLOS10)..."
                   value={couponInput}
@@ -673,10 +678,15 @@ export const StepReview: React.FC<StepReviewProps> = ({
         {/* Campo Opcional de Observações do Cliente para a Produção CNC */}
         {onChangeNotes && (
           <div className="pt-2 space-y-1.5">
-            <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+            <label
+              htmlFor="configurator-review-notes"
+              className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider"
+            >
               Observações ou Detalhes Especiais para a Fábrica (Opcional):
             </label>
             <textarea
+              id="configurator-review-notes"
+              name="customizationNotes"
               rows={2}
               value={customizationNotes}
               onChange={(e) => onChangeNotes(e.target.value)}

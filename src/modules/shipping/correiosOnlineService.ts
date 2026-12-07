@@ -16,6 +16,7 @@ let inMemoryToken: CachedToken | null = null;
 const CWS_BASE_URL = "https://api.correios.com.br";
 const REQUEST_TIMEOUT_MS = 3500; // 3.5s timeout por tentativa para consulta online CWS
 export const MAX_CORREIOS_RETRY_ATTEMPTS = 2; // 2 tentativas com proteção antifalha
+export const CORREIOS_PAC_MAX_DECLARED_VALUE_CENTS = 466829; // R$ 4.668,29 — teto oficial ERP-013 do PAC (03298)
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -162,11 +163,30 @@ async function fetchLiveCorreiosDeadlines(params: {
   originCep: string;
   destCep: string;
   sedexCode: string;
-  pacCode: string;
+  pacCode?: string;
 }): Promise<{ sedexDays?: number; pacDays?: number }> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 2500);
   try {
+    const parametrosPrazo = [
+      {
+        coProduto: params.sedexCode,
+        cepOrigem: params.originCep,
+        cepDestino: params.destCep,
+        nuRequisicao: "1",
+      },
+      ...(params.pacCode
+        ? [
+            {
+              coProduto: params.pacCode,
+              cepOrigem: params.originCep,
+              cepDestino: params.destCep,
+              nuRequisicao: "2",
+            },
+          ]
+        : []),
+    ];
+
     const res = await fetch(`${CWS_BASE_URL}/prazo/v1/nacional`, {
       method: "POST",
       headers: {
@@ -176,20 +196,7 @@ async function fetchLiveCorreiosDeadlines(params: {
       },
       body: JSON.stringify({
         idLote: "1",
-        parametrosPrazo: [
-          {
-            coProduto: params.sedexCode,
-            cepOrigem: params.originCep,
-            cepDestino: params.destCep,
-            nuRequisicao: "1",
-          },
-          {
-            coProduto: params.pacCode,
-            cepOrigem: params.originCep,
-            cepDestino: params.destCep,
-            nuRequisicao: "2",
-          },
-        ],
+        parametrosPrazo,
       }),
       signal: controller.signal,
     });
@@ -198,7 +205,7 @@ async function fetchLiveCorreiosDeadlines(params: {
     const data = await res.json();
     if (!Array.isArray(data)) return {};
     const sedexObj = data.find((d: any) => d.coProduto === params.sedexCode);
-    const pacObj = data.find((d: any) => d.coProduto === params.pacCode);
+    const pacObj = params.pacCode ? data.find((d: any) => d.coProduto === params.pacCode) : undefined;
     const sedexDays = parseInt(String(sedexObj?.prazoEntrega || ""), 10);
     const pacDays = parseInt(String(pacObj?.prazoEntrega || ""), 10);
     return {
@@ -264,6 +271,8 @@ export async function fetchLiveCorreiosQuotes(
 
   const sedexCode = process.env.CORREIOS_COD_SERVICO_SEDEX || CORREIOS_CONTRACT_METADATA.sedexServiceCode;
   const pacCode = process.env.CORREIOS_COD_SERVICO_PAC || CORREIOS_CONTRACT_METADATA.pacServiceCode;
+  // Evita ERP-013 recorrente no PAC (03298) quando o valor declarado ultrapassa R$ 4.668,29
+  const isPacAllowedByDeclaredValue = declaredValueCents <= CORREIOS_PAC_MAX_DECLARED_VALUE_CENTS;
 
   for (let attempt = 1; attempt <= MAX_CORREIOS_RETRY_ATTEMPTS; attempt++) {
     const controller = new AbortController();
@@ -277,38 +286,44 @@ export async function fetchLiveCorreiosQuotes(
           ? { nuContrato: authCtx.nuContrato }
           : {};
 
+      const parametrosProduto = [
+        {
+          coProduto: sedexCode,
+          nuRequisicao: "1",
+          cepOrigem: originCep,
+          cepDestino: destCep,
+          psObjeto: String(physicalWeightGrams),
+          tpObjeto: "2",
+          comprimento,
+          largura,
+          altura,
+          ...contractFields,
+          vlDeclarado: (declaredValueCents / 100).toFixed(2),
+          servicosAdicionais: declaredValueCents > 2600 ? ["019"] : [],
+        },
+        ...(isPacAllowedByDeclaredValue
+          ? [
+              {
+                coProduto: pacCode,
+                nuRequisicao: "2",
+                cepOrigem: originCep,
+                cepDestino: destCep,
+                psObjeto: String(physicalWeightGrams),
+                tpObjeto: "2",
+                comprimento,
+                largura,
+                altura,
+                ...contractFields,
+                vlDeclarado: (declaredValueCents / 100).toFixed(2),
+                servicosAdicionais: declaredValueCents > 2600 ? ["064"] : [],
+              },
+            ]
+          : []),
+      ];
+
       const payload = {
         idLote: String(attempt),
-        parametrosProduto: [
-          {
-            coProduto: sedexCode,
-            nuRequisicao: "1",
-            cepOrigem: originCep,
-            cepDestino: destCep,
-            psObjeto: String(physicalWeightGrams),
-            tpObjeto: "2",
-            comprimento,
-            largura,
-            altura,
-            ...contractFields,
-            vlDeclarado: (declaredValueCents / 100).toFixed(2),
-            servicosAdicionais: declaredValueCents > 2600 ? ["019"] : [],
-          },
-          {
-            coProduto: pacCode,
-            nuRequisicao: "2",
-            cepOrigem: originCep,
-            cepDestino: destCep,
-            psObjeto: String(physicalWeightGrams),
-            tpObjeto: "2",
-            comprimento,
-            largura,
-            altura,
-            ...contractFields,
-            vlDeclarado: (declaredValueCents / 100).toFixed(2),
-            servicosAdicionais: declaredValueCents > 2600 ? ["064"] : [],
-          },
-        ],
+        parametrosProduto,
       };
 
       const [priceRes, deadlines] = await Promise.all([
@@ -327,7 +342,7 @@ export async function fetchLiveCorreiosQuotes(
           originCep,
           destCep,
           sedexCode,
-          pacCode,
+          pacCode: isPacAllowedByDeclaredValue ? pacCode : undefined,
         }),
       ]);
 
@@ -364,12 +379,14 @@ export async function fetchLiveCorreiosQuotes(
       }
 
       const sedexRes = data.find((p: any) => p.coProduto === sedexCode);
-      const pacRes = data.find((p: any) => p.coProduto === pacCode);
+      const pacRes = isPacAllowedByDeclaredValue
+        ? data.find((p: any) => p.coProduto === pacCode)
+        : undefined;
 
       if (sedexRes?.txErro) {
         console.warn(`[CORREIOS CWS] Erro SEDEX (${sedexCode}) para ${destCep}: ${sedexRes.txErro}`);
       }
-      if (pacRes?.txErro) {
+      if (isPacAllowedByDeclaredValue && pacRes?.txErro) {
         console.warn(`[CORREIOS CWS] Erro PAC (${pacCode}) para ${destCep}: ${pacRes.txErro}`);
       }
 
@@ -406,6 +423,7 @@ export async function fetchLiveCorreiosQuotes(
           activeDesc: string;
           inactiveDesc: string;
           badge: string;
+          unavailableReasonOverride?: string;
         }): ShippingQuote => {
           if (opts.resObj && opts.priceCents > 0) {
             const prazo = opts.deadlineDays || parseInt(opts.resObj.prazoEntrega || opts.defaultPrazo, 10);
@@ -434,7 +452,9 @@ export async function fetchLiveCorreiosQuotes(
             deliveryDaysMax: 0,
             description: opts.inactiveDesc,
             isAvailable: false,
-            unavailableReason: formatCwsServiceUnavailableReason(opts.label, opts.resObj?.txErro),
+            unavailableReason:
+              opts.unavailableReasonOverride ||
+              formatCwsServiceUnavailableReason(opts.label, opts.resObj?.txErro),
           };
         };
 
@@ -468,6 +488,9 @@ export async function fetchLiveCorreiosQuotes(
             activeDesc: "Entrega econômica oficial online CWS com seguro de carga incluso",
             inactiveDesc: "Entrega econômica dos Correios com seguro",
             badge: "Econômico",
+            unavailableReasonOverride: !isPacAllowedByDeclaredValue
+              ? formatCwsServiceUnavailableReason("PAC", "ERP-013")
+              : undefined,
           }),
         ];
       }

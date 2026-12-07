@@ -86,7 +86,7 @@ export function AppleHero({ onStartConfigurator, onExploreModels }: AppleHeroPro
           <div
             onMouseEnter={() => setHoveredTotem(0)}
             onMouseLeave={() => setHoveredTotem(null)}
-            className={`relative w-[28%] sm:w-[26%] max-w-[220px] -mr-6 sm:-mr-10 z-10 p-2 rounded-2xl bg-gradient-to-b from-emerald-500/15 via-white/95 dark:via-slate-900/95 to-white/90 dark:to-slate-900/90 border border-emerald-500/25 shadow-lg transition-transform duration-300 cursor-pointer ${
+            className={`relative w-[28%] sm:w-[26%] max-w-[220px] -mr-3 sm:-mr-10 z-10 p-2 rounded-2xl bg-gradient-to-b from-emerald-500/15 via-white/95 dark:via-slate-900/95 to-white/90 dark:to-slate-900/90 border border-emerald-500/25 shadow-lg transition-transform duration-300 cursor-pointer ${
               hoveredTotem === 0 || activeStick === 0
                 ? "-translate-y-4 scale-105 z-40 shadow-xl"
                 : "hover:-translate-y-2"
@@ -101,7 +101,7 @@ export function AppleHero({ onStartConfigurator, onExploreModels }: AppleHeroPro
               decoding="async"
               className="w-full aspect-[22/31] object-contain"
             />
-            <span className="text-[10px] font-bold text-emerald-800 dark:text-emerald-400 block mt-1">
+            <span className="text-[9px] sm:text-[10px] font-bold text-emerald-800 dark:text-emerald-400 block mt-1 leading-tight pr-3 sm:pr-0">
               Parede Slim
             </span>
           </div>
@@ -110,7 +110,7 @@ export function AppleHero({ onStartConfigurator, onExploreModels }: AppleHeroPro
           <div
             onMouseEnter={() => setHoveredTotem(1)}
             onMouseLeave={() => setHoveredTotem(null)}
-            className={`relative w-[26%] sm:w-[24%] max-w-[190px] -mr-4 sm:-mr-6 z-20 p-2 rounded-2xl bg-gradient-to-b from-amber-500/15 via-white/95 dark:via-slate-900/95 to-white/90 dark:to-slate-900/90 border border-amber-500/25 shadow-lg transition-transform duration-300 cursor-pointer ${
+            className={`relative w-[26%] sm:w-[24%] max-w-[190px] -mr-2.5 sm:-mr-6 z-20 p-2 rounded-2xl bg-gradient-to-b from-amber-500/15 via-white/95 dark:via-slate-900/95 to-white/90 dark:to-slate-900/90 border border-amber-500/25 shadow-lg transition-transform duration-300 cursor-pointer ${
               hoveredTotem === 1 || activeStick === 1 || activeStick === 2
                 ? "-translate-y-4 scale-105 z-40 shadow-xl"
                 : "hover:-translate-y-2"
@@ -125,7 +125,7 @@ export function AppleHero({ onStartConfigurator, onExploreModels }: AppleHeroPro
               decoding="async"
               className="w-full aspect-[19/26] object-contain"
             />
-            <span className="text-[10px] font-bold text-amber-800 dark:text-amber-400 block mt-1">
+            <span className="text-[9px] sm:text-[10px] font-bold text-amber-800 dark:text-amber-400 block mt-1 leading-tight pr-1 sm:pr-0">
               Balcão Expresso
             </span>
           </div>
@@ -162,7 +162,7 @@ export function AppleHero({ onStartConfigurator, onExploreModels }: AppleHeroPro
           <div
             onMouseEnter={() => setHoveredTotem(3)}
             onMouseLeave={() => setHoveredTotem(null)}
-            className={`relative w-[26%] sm:w-[24%] max-w-[190px] -ml-4 sm:-ml-6 z-20 p-2 rounded-2xl bg-gradient-to-b from-purple-500/15 via-white/95 dark:via-slate-900/95 to-white/90 dark:to-slate-900/90 border border-purple-500/25 shadow-lg transition-transform duration-300 cursor-pointer ${
+            className={`relative w-[26%] sm:w-[24%] max-w-[190px] -ml-2.5 sm:-ml-6 z-20 p-2 rounded-2xl bg-gradient-to-b from-purple-500/15 via-white/95 dark:via-slate-900/95 to-white/90 dark:to-slate-900/90 border border-purple-500/25 shadow-lg transition-transform duration-300 cursor-pointer ${
               hoveredTotem === 3 || activeStick === 4
                 ? "-translate-y-4 scale-105 z-40 shadow-xl"
                 : "hover:-translate-y-2"
@@ -177,7 +177,7 @@ export function AppleHero({ onStartConfigurator, onExploreModels }: AppleHeroPro
               decoding="async"
               className="w-full aspect-[19/26] object-contain"
             />
-            <span className="text-[10px] font-bold text-purple-800 dark:text-purple-300 block mt-1">
+            <span className="text-[9px] sm:text-[10px] font-bold text-purple-800 dark:text-purple-300 block mt-1 leading-tight pl-1 sm:pl-0">
               Lavanda Touch
             </span>
           </div>
@@ -186,7 +186,7 @@ export function AppleHero({ onStartConfigurator, onExploreModels }: AppleHeroPro
           <div
             onMouseEnter={() => setHoveredTotem(4)}
             onMouseLeave={() => setHoveredTotem(null)}
-            className={`relative w-[28%] sm:w-[26%] max-w-[220px] -ml-6 sm:-ml-10 z-10 p-2 rounded-2xl bg-gradient-to-b from-slate-500/15 via-white/95 dark:via-slate-900/95 to-white/90 dark:to-slate-900/90 border border-slate-400/30 shadow-lg transition-transform duration-300 cursor-pointer ${
+            className={`relative w-[28%] sm:w-[26%] max-w-[220px] -ml-3 sm:-ml-10 z-10 p-2 rounded-2xl bg-gradient-to-b from-slate-500/15 via-white/95 dark:via-slate-900/95 to-white/90 dark:to-slate-900/90 border border-slate-400/30 shadow-lg transition-transform duration-300 cursor-pointer ${
               hoveredTotem === 4 || activeStick === 6
                 ? "-translate-y-4 scale-105 z-40 shadow-xl"
                 : "hover:-translate-y-2"
@@ -201,7 +201,7 @@ export function AppleHero({ onStartConfigurator, onExploreModels }: AppleHeroPro
               decoding="async"
               className="w-full aspect-[22/31] object-contain"
             />
-            <span className="text-[10px] font-bold text-slate-700 dark:text-slate-300 block mt-1">
+            <span className="text-[9px] sm:text-[10px] font-bold text-slate-700 dark:text-slate-300 block mt-1 leading-tight pl-3 sm:pl-0">
               Titanium Silver
             </span>
           </div>

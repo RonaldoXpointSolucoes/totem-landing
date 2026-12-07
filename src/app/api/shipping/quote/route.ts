@@ -84,7 +84,10 @@ export async function POST(req: Request) {
     }
 
     return NextResponse.json(
-      { ok: false, error: lastError || "Não foi possível calcular o frete após 3 tentativas." },
+      {
+        ok: false,
+        error: lastError || `Não foi possível calcular o frete após ${MAX_ROUTE_ATTEMPTS} tentativas.`,
+      },
       { status: 400 }
     );
   } catch (error: any) {

@@ -190,7 +190,12 @@ export const StepMonitor: React.FC<StepMonitorProps> = ({
       {/* Busca Rápida & Botão de Personalizar Medidas */}
       <div className="flex gap-2">
         <div className="relative flex-1">
+          <label htmlFor="configurator-monitor-search" className="sr-only">
+            Pesquisar modelo ou marca de monitor
+          </label>
           <Input
+            id="configurator-monitor-search"
+            name="monitorSearch"
             placeholder="Pesquisar modelo ou marca (ex: Elgin, Gertec, Dell, 21.5)..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}

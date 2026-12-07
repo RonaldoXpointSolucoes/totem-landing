@@ -32,7 +32,7 @@ export const StickyBottomBar: React.FC<StickyBottomBarProps> = ({
     <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-950/95 border-t border-black/10 dark:border-slate-800/90 backdrop-blur-2xl px-3 sm:px-4 py-2 sm:py-2.5 pb-[max(0.6rem,env(safe-area-inset-bottom))] shadow-[0_-8px_30px_rgba(0,0,0,0.08)] dark:shadow-[0_-10px_30px_rgba(0,0,0,0.6)] transition-colors duration-300">
       <div className="max-w-6xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
         {/* Lado Esquerdo: Botão Voltar + Preço Total */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
           {currentStep > 1 && (
             <button
               onClick={onBack}
@@ -60,8 +60,14 @@ export const StickyBottomBar: React.FC<StickyBottomBarProps> = ({
             {cardTotalPriceCents && cardTotalPriceCents > totalPriceCents && (() => {
               const cardSim = simulateMercadoPagoCardBreakdown(totalPriceCents);
               return (
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium leading-tight truncate max-w-[210px] sm:max-w-none">
-                  Cartão: 1x {formatBRL(cardSim.safeCardChargeCents)} · 10x ~{formatBRL(cardSim.buyer10xInstallmentCents)} (MP)
+                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium leading-tight flex flex-wrap items-baseline gap-x-1">
+                  <span className="whitespace-nowrap">
+                    Cartão: 1x {formatBRL(cardSim.safeCardChargeCents)}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="whitespace-nowrap">
+                    10x ~{formatBRL(cardSim.buyer10xInstallmentCents)} (MP)
+                  </span>
                 </span>
               );
             })()}

@@ -646,13 +646,15 @@ export default function Viewer3DPage() {
 
       {/* Card Flutuante de Detalhes do Hotspot Clicado */}
       {activeHotspot && (
-        <div className="absolute top-16 right-3 max-w-[280px] p-4 rounded-2xl bg-slate-900/90 border border-indigo-500/30 backdrop-blur-xl shadow-2xl animate-fade-in pointer-events-auto space-y-2">
+        <div className="absolute bottom-20 inset-x-3 sm:inset-x-auto sm:bottom-auto sm:top-16 sm:right-3 sm:max-w-[280px] p-4 rounded-2xl bg-slate-900/90 border border-indigo-500/30 backdrop-blur-xl shadow-2xl animate-fade-in pointer-events-auto space-y-2">
           <div className="flex justify-between items-start">
             <span className="text-[10px] uppercase font-bold text-cyan-400 tracking-wider">
               Gabarito & Usinagem CNC
             </span>
             <button
+              type="button"
               onClick={() => setActiveHotspot(null)}
+              aria-label="Fechar detalhes do ponto"
               className="text-slate-400 hover:text-white text-xs p-1"
             >
               ✕
