@@ -216,7 +216,7 @@ function PaymentReturnContent() {
       <div className="mx-auto max-w-xl space-y-5">
         <div className="flex items-center justify-between">
           <Link
-            href="/?view=checkout"
+            href="/"
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
           >
             <ArrowLeft className="w-3.5 h-3.5" />

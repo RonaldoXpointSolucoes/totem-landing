@@ -374,6 +374,26 @@ function getSaoPauloHour(date = new Date()): number {
   }
 }
 
+export function buildRemarketingOrderUrl(siteUrl: string, orderNumber?: string): string {
+  const baseUrl = String(siteUrl || "https://totem.xpointsolucoes.com.br").replace(/\/$/, "");
+  const cleanOrderNumber = String(orderNumber || "").trim();
+  if (!cleanOrderNumber) {
+    return `${baseUrl}/cliente`;
+  }
+  try {
+    const checkoutToken = checkoutStatusToken(cleanOrderNumber);
+    if (checkoutToken) {
+      return `${baseUrl}/checkout/retorno?orderId=${encodeURIComponent(cleanOrderNumber)}&token=${encodeURIComponent(checkoutToken)}`;
+    }
+  } catch {}
+  return `${baseUrl}/cliente`;
+}
+
+export function buildRemarketingCartUrl(siteUrl: string): string {
+  const baseUrl = String(siteUrl || "https://totem.xpointsolucoes.com.br").replace(/\/$/, "");
+  return `${baseUrl}/monte-seu-totem`;
+}
+
 export function buildRemarketingTemplates(params: {
   customerFirstName: string;
   orderNumber: string;
@@ -693,11 +713,7 @@ export async function evaluateOrdersAndCartsForRemarketing(): Promise<{
             .join(" + ")
         : "Gabinete de Autoatendimento Totem Pro";
 
-    let checkoutUrl = `${siteUrl}/checkout/${encodeURIComponent(ord.orderNumber)}`;
-    try {
-      const token = checkoutStatusToken(ord.orderNumber);
-      checkoutUrl = `${siteUrl}/checkout/${encodeURIComponent(ord.orderNumber)}?t=${token}`;
-    } catch {}
+    const checkoutUrl = buildRemarketingOrderUrl(siteUrl, ord.orderNumber);
 
     // Constrói as 10 travas auditáveis
     const safetyGuards: SafetyGuardItem[] = [
@@ -959,13 +975,14 @@ export async function evaluateOrdersAndCartsForRemarketing(): Promise<{
     }
 
     const canSendManual = !paidMatch && !doNotDisturb && phoneNorm.valid;
+    const configuratorUrl = buildRemarketingCartUrl(siteUrl);
     const templates = buildRemarketingTemplates({
       customerFirstName: firstName,
       orderNumber: `CARRINHO-${String(lead.$id).slice(-6).toUpperCase()}`,
       productSummary,
       totalCents,
       paymentMethod: "pix",
-      checkoutUrl: `${siteUrl}/#monte-seu-totem`,
+      checkoutUrl: configuratorUrl,
       isCartLead: true,
     });
 
@@ -989,7 +1006,7 @@ export async function evaluateOrdersAndCartsForRemarketing(): Promise<{
       totalCents,
       paymentMethod: "pix",
       productSummary,
-      checkoutUrl: `${siteUrl}/#monte-seu-totem`,
+      checkoutUrl: configuratorUrl,
       stage,
       doNotDisturb,
       commercialNotes: ledgerTarget?.commercialNotes || "",

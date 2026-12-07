@@ -92,8 +92,13 @@ export const CartView: React.FC<CartViewProps> = ({
     fetch("/api/catalog")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (active && Array.isArray(data?.monitors) && data.monitors.length > 0) {
-          setUpsellMonitors(data.monitors);
+        const fetchedMonitors = Array.isArray(data?.data?.monitors)
+          ? data.data.monitors
+          : Array.isArray(data?.monitors)
+          ? data.monitors
+          : null;
+        if (active && fetchedMonitors && fetchedMonitors.length > 0) {
+          setUpsellMonitors(fetchedMonitors);
         }
       })
       .catch(() => {});
@@ -1784,20 +1789,20 @@ export const CartView: React.FC<CartViewProps> = ({
               </div>
 
               <div className="pt-3 border-t border-black/10 dark:border-slate-800 space-y-2.5">
-                <div className="p-3.5 rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs sm:text-sm font-extrabold text-emerald-800 dark:text-emerald-300">
+                <div className="p-3.5 rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <div className="flex items-center gap-1.5 text-xs sm:text-sm font-extrabold text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
                       <Zap className="w-4 h-4 fill-emerald-500 text-emerald-600 shrink-0" />
                       <span>Total no PIX à vista:</span>
                     </div>
-                    <span className="text-2xl sm:text-3xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight">
+                    <span className="ml-auto text-2xl sm:text-3xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight whitespace-nowrap">
                       {formatBRL(finalPixTotal + shippingCents)}
                     </span>
                   </div>
                   {cartPixSavings > 0 && (
-                    <div className="flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 pt-1 border-t border-emerald-200/70 dark:border-emerald-800/50 text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
                       <span>Desconto à vista no PIX aplicado</span>
-                      <span>Economia de {formatBRL(cartPixSavings)}</span>
+                      <span className="whitespace-nowrap">Economia de {formatBRL(cartPixSavings)}</span>
                     </div>
                   )}
                 </div>

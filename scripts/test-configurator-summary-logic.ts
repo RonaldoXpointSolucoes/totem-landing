@@ -56,12 +56,15 @@ console.log("========================================================");
 console.log("🧪 TESTE DE VALIDAÇÃO: REGRAS DE EXIBIÇÃO DO RESUMO DO TOTEM");
 console.log("========================================================");
 
-// Cenário 1: Usuário no Passo 3 selecionou apenas Monitor Dell P2422H (Caso exato do chamado do usuário)
-const dellMonitor = HOMOLOGATED_MONITORS.find((m) => m.id === "mon-dell-p2422h") || HOMOLOGATED_MONITORS[1];
+// Cenário 1: Usuário no Passo 3 selecionou apenas um Monitor homologado não-kit
+const standaloneMonitor = HOMOLOGATED_MONITORS.find((m) => !m.isKit && !isItemKit(m));
+if (!standaloneMonitor) {
+  throw new Error("❌ FALHA: Nenhum monitor não-kit válido encontrado em HOMOLOGATED_MONITORS!");
+}
 const scenarioAudioUser = getSummaryItems({
   selectedModel: CABINET_MODELS[0],
   selectedColor: COLOR_OPTIONS[0],
-  selectedMonitor: dellMonitor,
+  selectedMonitor: standaloneMonitor,
   selectedPrinter: null,
   selectedReader: null,
   useReader: true,
@@ -69,7 +72,7 @@ const scenarioAudioUser = getSummaryItems({
   step: 3,
 });
 
-console.log("Cenário 1 (Passo 3 - Monitor Dell selecionado, Impressora e Leitor ainda não alcançados):");
+console.log(`Cenário 1 (Passo 3 - Monitor ${standaloneMonitor.displayName} selecionado, Impressora e Leitor ainda não alcançados):`);
 console.log(scenarioAudioUser);
 
 if ("Impressora" in scenarioAudioUser) {
@@ -79,7 +82,7 @@ if ("Leitor 2D" in scenarioAudioUser) {
   throw new Error("❌ FALHA: Leitor 2D não deveria aparecer no resumo antes de ser selecionado!");
 }
 if (!("Monitor" in scenarioAudioUser)) {
-  throw new Error("❌ FALHA: Monitor Dell deveria aparecer no resumo após seleção!");
+  throw new Error("❌ FALHA: Monitor não-kit deveria aparecer no resumo após seleção!");
 }
 console.log("✅ Cenário 1 APROVADO: Apenas itens de fato selecionados estão visíveis!");
 
@@ -106,7 +109,7 @@ console.log("✅ Cenário 2 APROVADO: Apenas Modelo e Acabamento aparecem no in�
 const scenarioStep4 = getSummaryItems({
   selectedModel: CABINET_MODELS[0],
   selectedColor: COLOR_OPTIONS[0],
-  selectedMonitor: dellMonitor,
+  selectedMonitor: standaloneMonitor,
   selectedPrinter: HOMOLOGATED_PRINTERS[0],
   selectedReader: null,
   useReader: true,
@@ -128,7 +131,7 @@ console.log("✅ Cenário 3 APROVADO: Impressora incluída e Leitor ainda omitid
 const scenarioStep5NoReader = getSummaryItems({
   selectedModel: CABINET_MODELS[0],
   selectedColor: COLOR_OPTIONS[0],
-  selectedMonitor: dellMonitor,
+  selectedMonitor: standaloneMonitor,
   selectedPrinter: HOMOLOGATED_PRINTERS[0],
   selectedReader: null,
   useReader: false,
