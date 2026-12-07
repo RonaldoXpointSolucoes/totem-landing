@@ -57,11 +57,13 @@ function resolveLegacyCheckoutRedirectUrl(
     return "/checkout";
   }
 
+  if (!token) {
+    return "/cliente";
+  }
+
   const targetParams = new URLSearchParams();
   targetParams.set("orderId", orderId);
-  if (token) {
-    targetParams.set("token", token);
-  }
+  targetParams.set("token", token);
 
   return `/checkout/retorno?${targetParams.toString()}`;
 }

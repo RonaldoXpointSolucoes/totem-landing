@@ -35,23 +35,25 @@ async function main() {
   const prevSecret = process.env.CHECKOUT_STATUS_SECRET;
 
   try {
-    // 1. Remarketing URLs com token valido
+    // 1. Remarketing URLs com ID canonico (Appwrite $id) e token valido
     process.env.CHECKOUT_STATUS_SECRET = "test-secret-navigation-fixes-2026";
+    const canonicalOrderId = "67c8a1b2c3d4e5f6a7b8";
     const orderNumber = "TOT-2026-A1B2C3";
-    const orderUrl = buildRemarketingOrderUrl(`${SITE_URL}/`, orderNumber);
+    const orderUrl = buildRemarketingOrderUrl(`${SITE_URL}/`, canonicalOrderId);
     const parsedOrderUrl = new URL(orderUrl);
 
     assert.equal(parsedOrderUrl.origin, SITE_URL);
     assert.equal(parsedOrderUrl.pathname, "/checkout/retorno");
-    assert.equal(parsedOrderUrl.searchParams.get("orderId"), orderNumber);
+    assert.equal(parsedOrderUrl.searchParams.get("orderId"), canonicalOrderId);
     const token = parsedOrderUrl.searchParams.get("token") || "";
     assert.ok(token.length === 64, "Token HMAC deve ter 64 caracteres hex");
-    assert.equal(verifyCheckoutStatusToken(orderNumber, token), true);
+    assert.equal(verifyCheckoutStatusToken(canonicalOrderId, token), true);
 
-    // 2. Remarketing fallback seguro quando CHECKOUT_STATUS_SECRET nao esta definido ou orderNumber vazio
-    delete process.env.CHECKOUT_STATUS_SECRET;
-    assert.equal(buildRemarketingOrderUrl(SITE_URL, orderNumber), `${SITE_URL}/cliente`);
+    // 2. Remarketing fallback seguro para /cliente quando ID canonico ausente (pedido local) ou secret ausente
+    assert.equal(buildRemarketingOrderUrl(SITE_URL, undefined), `${SITE_URL}/cliente`);
     assert.equal(buildRemarketingOrderUrl(SITE_URL, ""), `${SITE_URL}/cliente`);
+    delete process.env.CHECKOUT_STATUS_SECRET;
+    assert.equal(buildRemarketingOrderUrl(SITE_URL, canonicalOrderId), `${SITE_URL}/cliente`);
 
     // 3. Remarketing de carrinho abandonado deve apontar para /monte-seu-totem (nunca /#monte-seu-totem)
     const cartUrl = buildRemarketingCartUrl(`${SITE_URL}/`);
@@ -73,7 +75,7 @@ async function main() {
     assert.equal(templates.soft_support.includes(`/checkout/${orderNumber}?`), false);
     assert.equal(templates.payment_flex.includes(`/checkout/${orderNumber}?`), false);
 
-    // 5. Rota de compatibilidade /checkout/[id] redireciona links legados para /checkout/retorno ou /checkout
+    // 5. Rota de compatibilidade /checkout/[id] redireciona links legados conforme token/validade
     assert.equal(
       await captureRedirectTarget("TOT-2026-A1B2C3", { t: "abc123" }),
       "/checkout/retorno?orderId=TOT-2026-A1B2C3&token=abc123"
@@ -84,7 +86,11 @@ async function main() {
     );
     assert.equal(
       await captureRedirectTarget("TOT-2026-A1B2C3", {}),
-      "/checkout/retorno?orderId=TOT-2026-A1B2C3"
+      "/cliente"
+    );
+    assert.equal(
+      await captureRedirectTarget("CUST-2026-XYZ999", {}),
+      "/cliente"
     );
     assert.equal(await captureRedirectTarget("invalido", {}), "/checkout");
     assert.equal(await captureRedirectTarget("null", { t: "abc" }), "/checkout");
@@ -127,6 +133,20 @@ async function main() {
       remarketingSrc.includes("/#monte-seu-totem"),
       false,
       "remarketingEngine.ts nao deve mais conter /#monte-seu-totem"
+    );
+    assert.ok(
+      remarketingSrc.includes("buildRemarketingOrderUrl(siteUrl, ord.appwriteDocId)"),
+      "remarketingEngine.ts deve gerar URL de pedido com ord.appwriteDocId canonico"
+    );
+
+    const statusRouteSrc = fs.readFileSync(
+      path.join(root, "src/app/api/checkout/status/route.ts"),
+      "utf-8"
+    );
+    assert.ok(
+      statusRouteSrc.includes("const canonicalOrderId = orderDetails.order.$id || orderId;") &&
+        /refreshMercadoPagoOrder\(\s*canonicalOrderId,/.test(statusRouteSrc),
+      "status/route.ts deve repassar canonicalOrderId (order.$id) ao refreshMercadoPagoOrder"
     );
 
     console.log("✅ TODOS OS TESTES DE NAVEGACAO, REMARKETING E CART PASSARAM!");

@@ -374,16 +374,16 @@ function getSaoPauloHour(date = new Date()): number {
   }
 }
 
-export function buildRemarketingOrderUrl(siteUrl: string, orderNumber?: string): string {
+export function buildRemarketingOrderUrl(siteUrl: string, orderId?: string): string {
   const baseUrl = String(siteUrl || "https://totem.xpointsolucoes.com.br").replace(/\/$/, "");
-  const cleanOrderNumber = String(orderNumber || "").trim();
-  if (!cleanOrderNumber) {
+  const cleanOrderId = String(orderId || "").trim();
+  if (!cleanOrderId) {
     return `${baseUrl}/cliente`;
   }
   try {
-    const checkoutToken = checkoutStatusToken(cleanOrderNumber);
+    const checkoutToken = checkoutStatusToken(cleanOrderId);
     if (checkoutToken) {
-      return `${baseUrl}/checkout/retorno?orderId=${encodeURIComponent(cleanOrderNumber)}&token=${encodeURIComponent(checkoutToken)}`;
+      return `${baseUrl}/checkout/retorno?orderId=${encodeURIComponent(cleanOrderId)}&token=${encodeURIComponent(checkoutToken)}`;
     }
   } catch {}
   return `${baseUrl}/cliente`;
@@ -713,7 +713,7 @@ export async function evaluateOrdersAndCartsForRemarketing(): Promise<{
             .join(" + ")
         : "Gabinete de Autoatendimento Totem Pro";
 
-    const checkoutUrl = buildRemarketingOrderUrl(siteUrl, ord.orderNumber);
+    const checkoutUrl = buildRemarketingOrderUrl(siteUrl, ord.appwriteDocId);
 
     // Constrói as 10 travas auditáveis
     const safetyGuards: SafetyGuardItem[] = [

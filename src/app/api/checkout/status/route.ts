@@ -25,22 +25,23 @@ export async function GET(req: Request) {
       return NextResponse.json({ ok: false, error: "Pedido não localizado." }, { status: 404 });
     }
 
+    const canonicalOrderId = orderDetails.order.$id || orderId;
     let syncPending = false;
     const minIntervalMs = forceSync ? 2000 : 12000;
     if (
       orderDetails.payment?.provider === "mercadopago" &&
       (orderDetails.order.status === "awaiting_payment" || orderDetails.order.status === "cancelled") &&
-      Date.now() - (lastRefresh.get(orderId) || 0) >= minIntervalMs
+      Date.now() - (lastRefresh.get(canonicalOrderId) || 0) >= minIntervalMs
     ) {
       if (lastRefresh.size > 5000) lastRefresh.clear();
-      lastRefresh.set(orderId, Date.now());
+      lastRefresh.set(canonicalOrderId, Date.now());
       try {
         await refreshMercadoPagoOrder(
-          orderId,
+          canonicalOrderId,
           orderDetails.payment.gateway_payment_id || undefined,
           forceSync ? "Retorno Checkout Cliente" : "Polling Checkout Cliente"
         );
-        orderDetails = (await getOrderWithDetails(orderId)) || orderDetails;
+        orderDetails = (await getOrderWithDetails(canonicalOrderId)) || orderDetails;
       } catch {
         syncPending = true;
       }
