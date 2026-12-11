@@ -953,7 +953,13 @@ export default function ProductionPwaPage() {
     >
       {/* HEADER DO PWA MARCENARIA (OCULTADO NO MODO SEM TOPO) */}
       {!cleanTopMode && (
-        <header className="admin-pwa-header sticky top-0 z-40 bg-gradient-to-r from-[#090d16] via-[#0d1e2b] to-[#090d16] border-b border-cyan-500/30 shadow-xl backdrop-blur-xl">
+        <header
+          className={`admin-pwa-header sticky top-0 z-40 backdrop-blur-xl transition-colors duration-200 ${
+            theme === "light"
+              ? "bg-white/95 border-b border-slate-200 shadow-sm"
+              : "bg-gradient-to-r from-[#090d16] via-[#0d1e2b] to-[#090d16] border-b border-cyan-500/30 shadow-xl"
+          }`}
+        >
           <div className="h-[2px] w-full bg-gradient-to-r from-cyan-400 via-emerald-400 to-indigo-500" />
           <div className="max-w-[1840px] mx-auto px-3 sm:px-5 py-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -967,7 +973,7 @@ export default function ProductionPwaPage() {
               </button>
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="pwa-keep-white font-black text-white text-sm sm:text-base truncate">
+                  <span className="font-black text-white text-sm sm:text-base truncate">
                     {boardTitle}
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 font-black text-[10px] uppercase">
@@ -1062,13 +1068,17 @@ export default function ProductionPwaPage() {
               <button
                 type="button"
                 onClick={toggleTheme}
-                className="px-2.5 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                className={`admin-theme-toggle-btn px-2.5 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                  theme === "light"
+                    ? "bg-indigo-50 hover:bg-indigo-100 border-indigo-300 text-indigo-950"
+                    : "bg-slate-800/90 hover:bg-slate-700 border-slate-700 text-slate-200"
+                }`}
                 title={theme === "light" ? "Mudar para Tema Escuro" : "Mudar para Tema Claro"}
               >
                 {theme === "light" ? (
                   <>
-                    <Moon className="w-3.5 h-3.5 text-indigo-300" />
-                    <span className="hidden md:inline">Escuro</span>
+                    <Moon className="w-3.5 h-3.5 text-indigo-700" />
+                    <span className="hidden md:inline text-indigo-950">Escuro</span>
                   </>
                 ) : (
                   <>

@@ -2684,8 +2684,14 @@ export default function AdminPage() {
   // 2. Painel Administrativo Autenticado
   return (
     <div className={`min-h-screen ${adminTheme === "light" ? "admin-light bg-slate-50 text-slate-900" : "bg-slate-950 text-slate-100"} flex flex-col antialiased transition-colors duration-200`}>
-      {/* Topo / Header Administrativo Nativo PWA (Mantém Cores Oficiais do App #0f172a) */}
-      <header className="admin-pwa-header sticky top-0 z-40 bg-gradient-to-r from-[#0f172a] via-[#131c31] to-[#0f172a] border-b border-indigo-500/25 shadow-[0_4px_20px_rgba(0,0,0,0.4)] backdrop-blur-xl">
+      {/* Topo / Header Administrativo Nativo PWA (Acompanha Tema Claro e Tema Escuro com Alto Contraste) */}
+      <header
+        className={`admin-pwa-header sticky top-0 z-40 backdrop-blur-xl transition-colors duration-200 ${
+          adminTheme === "light"
+            ? "bg-white/95 border-b border-slate-200 shadow-sm"
+            : "bg-gradient-to-r from-[#0f172a] via-[#131c31] to-[#0f172a] border-b border-indigo-500/25 shadow-[0_4px_20px_rgba(0,0,0,0.4)]"
+        }`}
+      >
         {/* Filete Superior Luminoso da Marca (Fusão com Status Bar do Celular) */}
         <div className="h-[2px] w-full bg-gradient-to-r from-indigo-500 via-cyan-400 to-emerald-400 opacity-90" />
 
@@ -2700,14 +2706,14 @@ export default function AdminPage() {
             >
               <ShieldCheck className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
               <span
-                className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0f172a] ${
-                  isOnline ? "bg-emerald-400" : "bg-amber-400 animate-ping"
-                }`}
+                className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 ${
+                  adminTheme === "light" ? "border-white" : "border-[#0f172a]"
+                } ${isOnline ? "bg-emerald-400" : "bg-amber-400 animate-ping"}`}
               />
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                <span className="pwa-keep-white font-extrabold text-white text-sm sm:text-base tracking-tight truncate">
+                <span className="font-extrabold text-white text-sm sm:text-base tracking-tight truncate">
                   Totem Pro
                 </span>
                 <span className="hidden sm:inline-flex text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-500/35">
@@ -2752,18 +2758,18 @@ export default function AdminPage() {
             <button
               type="button"
               onClick={() => setShowPwaHubModal(true)}
-              className="px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl bg-gradient-to-r from-indigo-600/30 to-cyan-600/25 hover:from-indigo-600/45 hover:to-cyan-600/40 active:scale-95 text-cyan-200 border border-cyan-400/40 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm"
+              className="admin-pwa-hub-btn px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 active:scale-95 text-cyan-200 border border-cyan-400/40 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm"
               title="Central de Recursos do App PWA (Instalar Tela Cheia, Alerta Sonoro, Tela Sempre Acesa, Auto-Sync e Cache)"
             >
               {pwaInstallPrompt ? (
                 <>
                   <Download className="w-3.5 h-3.5 text-emerald-300 animate-bounce" />
-                  <span className="text-[11px] sm:text-xs text-white">Instalar</span>
+                  <span className="text-[11px] sm:text-xs">Instalar</span>
                 </>
               ) : (
                 <>
                   <Smartphone className="w-3.5 h-3.5 text-cyan-300" />
-                  <span className="text-[11px] sm:text-xs text-white">PWA</span>
+                  <span className="text-[11px] sm:text-xs">PWA</span>
                 </>
               )}
             </button>
@@ -2815,23 +2821,24 @@ export default function AdminPage() {
 
             {/* Alternador de Tema Claro / Escuro */}
             <button
+              type="button"
               onClick={toggleAdminTheme}
-              className={`p-2 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 border cursor-pointer ${
+              className={`admin-theme-toggle-btn px-2.5 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all active:scale-95 border cursor-pointer ${
                 adminTheme === "light"
-                  ? "bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-400/50"
-                  : "bg-slate-800/90 hover:bg-slate-700 text-slate-300 border-slate-700/60"
+                  ? "bg-indigo-50 hover:bg-indigo-100 text-indigo-950 border-indigo-300 shadow-xs"
+                  : "bg-slate-800/90 hover:bg-slate-700 text-amber-200 border-amber-400/40"
               }`}
               title={adminTheme === "light" ? "Alternar para Tema Escuro" : "Alternar para Tema Claro"}
             >
               {adminTheme === "light" ? (
                 <>
-                  <Moon className="w-3.5 h-3.5 text-indigo-300" />
-                  <span className="hidden md:inline font-medium text-white">Escuro</span>
+                  <Moon className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                  <span className="hidden md:inline font-extrabold text-indigo-950">Escuro</span>
                 </>
               ) : (
                 <>
-                  <Sun className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="hidden md:inline font-medium text-slate-200">Claro</span>
+                  <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span className="hidden md:inline font-extrabold text-amber-100">Claro</span>
                 </>
               )}
             </button>
@@ -3281,10 +3288,10 @@ export default function AdminPage() {
             {/* Barra de Filtros, Busca, Modo de Visualização & Atalho PWA Marcenaria */}
             <div className="p-3 sm:p-4 rounded-2xl bg-slate-900/80 backdrop-blur-md border border-slate-800/80 shadow-xl space-y-3">
               {/* FAIXA 1: Alternador de Visão + Busca + PWA Marcenaria + Ferramentas Comerciais */}
-              <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5">
+              <div className="flex flex-col 2xl:flex-row items-stretch 2xl:items-center justify-between gap-2.5">
                 {/* Esquerda: Alternador Lista Executiva vs Visão Detalhada vs Quadro Kanban + Sync Oculto */}
-                <div className="flex items-center justify-between lg:justify-start gap-2.5 shrink-0">
-                  <div className="inline-flex items-center p-1 bg-slate-950/90 border border-slate-800 rounded-xl shrink-0 w-full sm:w-auto">
+                <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2 min-w-0">
+                  <div className="inline-flex flex-wrap sm:flex-nowrap items-center p-1 bg-slate-950/90 border border-slate-800 rounded-xl w-full sm:w-auto">
                     <button
                       type="button"
                       onClick={() => toggleOrdersViewMode("simplified")}
@@ -3328,19 +3335,19 @@ export default function AdminPage() {
 
                   {lastSyncTimeStr && (
                     <span
-                      className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-950/70 border border-slate-800/80 text-[11px] text-slate-400 font-mono"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-950/70 border border-slate-800/80 text-[11px] text-slate-400 font-mono shrink-0 whitespace-nowrap"
                       title="Sincronização oculta ativa: verifica em segundo plano a cada 45s e só atualiza se houver mudança real"
                     >
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
                       <span>Sync • {lastSyncTimeStr}</span>
                     </span>
                   )}
                 </div>
 
                 {/* Direita: Campo de Busca + PWA Marcenaria + Central Remarketing + Calculadora MP */}
-                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 lg:justify-end">
+                <div className="flex flex-wrap items-center gap-2 min-w-0 2xl:flex-1 2xl:justify-end">
                   {/* Campo de Busca */}
-                  <div className="relative flex-1 min-w-[200px] lg:max-w-xs xl:max-w-sm">
+                  <div className="relative flex-1 min-w-[220px] sm:min-w-[260px] 2xl:max-w-sm">
                     <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       id="admin-order-search"

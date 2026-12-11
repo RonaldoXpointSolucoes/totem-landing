@@ -766,7 +766,13 @@ export function ProductionKanbanBoard({
     <div className={rootContainerClass}>
       {/* BARRA SUPERIOR: MODO TV | MODO SEM TOPO | MODO NORMAL */}
       {tvMode ? (
-        <div className="admin-pwa-header shrink-0 bg-gradient-to-r from-[#090d16] via-[#0d1e2b] to-[#090d16] border-b border-cyan-500/35 px-2.5 sm:px-3.5 py-1.5 shadow-lg space-y-1.5">
+        <div
+          className={`admin-pwa-header shrink-0 px-2.5 sm:px-3.5 py-1.5 space-y-1.5 transition-colors ${
+            theme === "light"
+              ? "bg-white/95 border-b border-slate-200 shadow-sm"
+              : "bg-gradient-to-r from-[#090d16] via-[#0d1e2b] to-[#090d16] border-b border-cyan-500/35 shadow-lg"
+          }`}
+        >
           <div className="flex items-center justify-between gap-2 flex-wrap xl:flex-nowrap">
             {/* Esquerda TV: Status Ao Vivo + Relógio + KPIs enxutos */}
             <div className="flex items-center gap-1.5 min-w-0 flex-wrap xl:flex-nowrap">
@@ -775,7 +781,7 @@ export function ProductionKanbanBoard({
                 <span>{isOnline ? "AO VIVO" : "OFFLINE"}</span>
               </span>
 
-              <span className="pwa-keep-white font-black text-white text-xs sm:text-sm truncate max-w-[165px] 2xl:max-w-[260px]">
+              <span className="font-black text-white text-xs sm:text-sm truncate max-w-[165px] 2xl:max-w-[260px]">
                 {boardTitle}
               </span>
 

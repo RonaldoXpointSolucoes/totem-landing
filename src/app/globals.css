@@ -175,7 +175,7 @@ body {
 .admin-light .bg-slate-950\/50,
 .admin-light .bg-slate-950\/40,
 .admin-light .bg-slate-950\/30,
-.admin-light [class*="bg-slate-950/"]:not(.admin-pwa-header):not(.fixed) {
+.admin-light [class*="bg-slate-950/"]:not(.fixed) {
   background-color: #f1f5f9 !important;
   color: #0f172a !important;
 }
@@ -189,7 +189,7 @@ body {
 .admin-light .bg-slate-900\/60,
 .admin-light .bg-slate-900\/50,
 .admin-light .bg-slate-900\/40,
-.admin-light [class*="bg-slate-900"]:not(.admin-pwa-header) {
+.admin-light [class*="bg-slate-900"] {
   background-color: #ffffff !important;
   color: #0f172a !important;
 }
@@ -554,8 +554,10 @@ body {
 /* Botões Secundários e Botões Escuros convertidos para Light SaaS */
 .admin-light button[class*="bg-slate-800"],
 .admin-light button[class*="bg-slate-900"],
+.admin-light button[class*="bg-slate-950"],
 .admin-light [role="button"][class*="bg-slate-800"],
-.admin-light [role="button"][class*="bg-slate-900"] {
+.admin-light [role="button"][class*="bg-slate-900"],
+.admin-light [role="button"][class*="bg-slate-950"] {
   background-color: #f1f5f9 !important;
   color: #1e293b !important;
   border-color: #cbd5e1 !important;
@@ -710,16 +712,37 @@ body {
   scrollbar-width: none;
 }
 
-/* Mantém as cores oficiais escuras na barra superior do App PWA */
+/* Barra superior do App PWA em Tema Claro: limpa, translúcida e de alto contraste */
 .admin-light .admin-pwa-header {
-  background: linear-gradient(90deg, #0f172a 0%, #131c31 50%, #0f172a 100%) !important;
-  color: #f8fafc !important;
-  border-bottom-color: rgba(99, 102, 241, 0.28) !important;
+  background: rgba(255, 255, 255, 0.95) !important;
+  color: #0f172a !important;
+  border-bottom-color: #e2e8f0 !important;
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.06) !important;
 }
-.admin-light .admin-pwa-header .pwa-keep-white,
-.admin-light .admin-pwa-header span.text-white {
-  color: #ffffff !important;
+.admin-light .admin-pwa-header .admin-theme-toggle-btn {
+  background-color: #eef2ff !important;
+  color: #1e1b4b !important;
+  border-color: #a5b4fc !important;
 }
-.admin-light .admin-pwa-header span.text-slate-300 {
-  color: #cbd5e1 !important;
+.admin-light .admin-pwa-header .admin-theme-toggle-btn:hover {
+  background-color: #e0e7ff !important;
+  border-color: #818cf8 !important;
+}
+.admin-light .admin-pwa-header .admin-theme-toggle-btn span,
+.admin-light .admin-pwa-header .admin-theme-toggle-btn svg {
+  color: #312e81 !important;
+}
+.admin-light .admin-pwa-header .admin-pwa-hub-btn {
+  background-color: #f0f9ff !important;
+  background-image: none !important;
+  color: #0369a1 !important;
+  border-color: #7dd3fc !important;
+}
+.admin-light .admin-pwa-header .admin-pwa-hub-btn:hover {
+  background-color: #e0f2fe !important;
+  border-color: #38bdf8 !important;
+}
+.admin-light .admin-pwa-header .admin-pwa-hub-btn span,
+.admin-light .admin-pwa-header .admin-pwa-hub-btn svg {
+  color: #0369a1 !important;
 }
