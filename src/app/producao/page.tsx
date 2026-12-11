@@ -424,6 +424,37 @@ export default function ProductionPwaPage() {
     } catch {}
   };
 
+  const handleQuickEditItemSpecs = async (
+    orderId: string,
+    patch: {
+      itemIndex?: number;
+      cabinetName?: string;
+      colorName?: string;
+      monitorName?: string;
+      printerName?: string;
+      readerName?: string;
+    }
+  ) => {
+    const res = await fetch(`/api/production/orders/${orderId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        itemSpecPatch: patch,
+        operatorName,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok || !json.order) {
+      throw new Error(json?.error || "Não foi possível salvar especificação do card.");
+    }
+    setOrders((curr) => curr.map((o) => (o.$id === orderId ? json.order : o)));
+    setFeedbackMsg({
+      type: "ok",
+      text: `✅ Especificações do card #${json.order.order_number} atualizadas e protegidas!`,
+    });
+    setTimeout(() => setFeedbackMsg(null), 3200);
+  };
+
   const handleSaveColumns = async (
     nextColumns: ProductionStageColumnDef[],
     nextBoardTitle?: string
@@ -937,10 +968,20 @@ export default function ProductionPwaPage() {
               <button
                 type="button"
                 onClick={toggleTheme}
-                className="p-2 rounded-xl bg-slate-800/90 border border-slate-700 text-slate-200 cursor-pointer"
-                title="Alternar tema Claro/Escuro"
+                className="px-2.5 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                title={theme === "light" ? "Mudar para Tema Escuro" : "Mudar para Tema Claro"}
               >
-                {theme === "light" ? <Moon className="w-3.5 h-3.5 text-indigo-300" /> : <Sun className="w-3.5 h-3.5 text-amber-400" />}
+                {theme === "light" ? (
+                  <>
+                    <Moon className="w-3.5 h-3.5 text-indigo-300" />
+                    <span className="hidden md:inline">Escuro</span>
+                  </>
+                ) : (
+                  <>
+                    <Sun className="w-3.5 h-3.5 text-amber-400" />
+                    <span className="hidden md:inline">Claro</span>
+                  </>
+                )}
               </button>
 
               <button
@@ -1028,6 +1069,7 @@ export default function ProductionPwaPage() {
             onToggleNativeFullscreen={toggleNativeFullscreen}
             canNativeFullscreen={canNativeFullscreen}
             theme={theme}
+            onToggleTheme={toggleTheme}
             includeDelivered={includeDelivered}
             deliveredCount={deliveredCount}
             onToggleIncludeDelivered={(next) => {
@@ -1036,6 +1078,7 @@ export default function ProductionPwaPage() {
             }}
             onMoveStage={handleMoveStage}
             onSaveMetadata={handleSaveMetadata}
+            onQuickEditItemSpecs={handleQuickEditItemSpecs}
             onTimerAction={handleTimerAction}
             onUpdateAssignees={handleUpdateAssignees}
             onSaveTeamMembers={handleSaveTeamMembers}

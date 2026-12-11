@@ -16,11 +16,13 @@ import {
   Minimize,
   Monitor,
   MonitorOff,
+  Moon,
   Palette,
   Pencil,
   RefreshCw,
   Search,
   Settings2,
+  Sun,
   Tv,
   Users,
   Wrench,
@@ -49,6 +51,11 @@ import { ProductionListManagerModal } from "./ProductionListManagerModal";
 import { ProductionAnalyticsModal } from "./ProductionAnalyticsModal";
 import { ProductionTeamManagerModal } from "./ProductionTeamManagerModal";
 import {
+  ProductionQuickSpecModal,
+  ProductionQuickSpecPatch,
+  QuickSpecTab,
+} from "./ProductionQuickSpecModal";
+import {
   ProductionOrderPrintModal,
   PrintableOrderData,
 } from "@/components/admin/ProductionOrderPrintModal";
@@ -69,6 +76,7 @@ export interface ProductionKanbanBoardProps {
   onToggleNativeFullscreen?: () => void;
   canNativeFullscreen?: boolean;
   theme?: "dark" | "light";
+  onToggleTheme?: () => void;
   includeDelivered: boolean;
   deliveredCount: number;
   onToggleIncludeDelivered: (next: boolean) => void;
@@ -79,6 +87,10 @@ export interface ProductionKanbanBoardProps {
       trelloCard?: Record<string, any>;
       executionOrderPatch?: Record<string, any>;
     }
+  ) => Promise<void>;
+  onQuickEditItemSpecs?: (
+    orderId: string,
+    patch: ProductionQuickSpecPatch
   ) => Promise<void>;
   onTimerAction?: (
     orderId: string,
@@ -155,11 +167,13 @@ export function ProductionKanbanBoard({
   onToggleNativeFullscreen,
   canNativeFullscreen = true,
   theme = "dark",
+  onToggleTheme,
   includeDelivered,
   deliveredCount,
   onToggleIncludeDelivered,
   onMoveStage,
   onSaveMetadata,
+  onQuickEditItemSpecs,
   onTimerAction,
   onUpdateAssignees,
   onSaveTeamMembers,
@@ -217,6 +231,10 @@ export function ProductionKanbanBoard({
   const [celebratingId, setCelebratingId] = useState<string | null>(null);
 
   const [activeModalOrderId, setActiveModalOrderId] = useState<string | null>(null);
+  const [quickEditState, setQuickEditState] = useState<{
+    orderId: string;
+    tab: QuickSpecTab;
+  } | null>(null);
   const [printingOrderId, setPrintingOrderId] = useState<string | null>(null);
   const [zoomPhoto, setZoomPhoto] = useState<{ url: string; title: string } | null>(null);
   const [showAnalyticsModal, setShowAnalyticsModal] = useState(false);
@@ -301,12 +319,12 @@ export function ProductionKanbanBoard({
     if (!tvMode) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (zoomPhoto || activeModalOrderId || printingOrderId) return;
+      if (zoomPhoto || activeModalOrderId || printingOrderId || quickEditState) return;
       setTvMode(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [tvMode, zoomPhoto, activeModalOrderId, printingOrderId]);
+  }, [tvMode, zoomPhoto, activeModalOrderId, printingOrderId, quickEditState]);
 
   const toggleTvHideEmpty = () => {
     setTvHideEmpty((prev) => {
@@ -428,6 +446,11 @@ export function ProductionKanbanBoard({
   const printingOrder = useMemo(
     () => orders.find((o) => o.$id === printingOrderId) || null,
     [orders, printingOrderId]
+  );
+
+  const quickEditOrder = useMemo(
+    () => (quickEditState ? orders.find((o) => o.$id === quickEditState.orderId) || null : null),
+    [orders, quickEditState]
   );
 
   const effectiveMobileStage = useMemo(() => {
@@ -803,6 +826,27 @@ export function ProductionKanbanBoard({
                 </button>
               )}
 
+              {onToggleTheme && (
+                <button
+                  type="button"
+                  onClick={onToggleTheme}
+                  className="min-h-[30px] px-2 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-all"
+                  title={theme === "light" ? "Mudar para Tema Escuro" : "Mudar para Tema Claro"}
+                >
+                  {theme === "light" ? (
+                    <>
+                      <Moon className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                      <span>Escuro</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>Claro</span>
+                    </>
+                  )}
+                </button>
+              )}
+
               {onSyncOdoo && (
                 <button
                   type="button"
@@ -912,6 +956,27 @@ export function ProductionKanbanBoard({
                 </button>
               )}
 
+              {onToggleTheme && (
+                <button
+                  type="button"
+                  onClick={onToggleTheme}
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-slate-950 hover:bg-slate-800 text-slate-200 border-slate-700 inline-flex items-center gap-1.5 cursor-pointer transition-all"
+                  title={theme === "light" ? "Mudar para Tema Escuro" : "Mudar para Tema Claro"}
+                >
+                  {theme === "light" ? (
+                    <>
+                      <Moon className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                      <span>Escuro</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>Claro</span>
+                    </>
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setTvMode(true)}
@@ -938,16 +1003,24 @@ export function ProductionKanbanBoard({
                 </button>
               )}
 
-              {onSyncOdoo && (
+              {onToggleTheme && (
                 <button
                   type="button"
-                  disabled={isSyncingOdoo}
-                  onClick={onSyncOdoo}
-                  className="min-h-[32px] px-2.5 py-1 rounded-xl bg-violet-600/25 hover:bg-violet-600/40 text-violet-200 border border-violet-500/45 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                  title="Sincronizar posições, novos cards e despachos com o Odoo (Projeto 62)"
+                  onClick={onToggleTheme}
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-black inline-flex items-center gap-1.5 cursor-pointer transition-all"
+                  title={theme === "light" ? "Mudar para Tema Escuro" : "Mudar para Tema Claro"}
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOdoo ? "animate-spin" : ""}`} />
-                  <span>{isSyncingOdoo ? "Sync..." : "Sync Odoo"}</span>
+                  {theme === "light" ? (
+                    <>
+                      <Moon className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                      <span>Tema Escuro</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>Tema Claro</span>
+                    </>
+                  )}
                 </button>
               )}
 
@@ -967,8 +1040,8 @@ export function ProductionKanbanBoard({
                   type="button"
                   disabled={isSyncingOdoo}
                   onClick={onSyncOdoo}
-                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-violet-600/25 hover:bg-violet-600/40 text-violet-200 border-violet-500/45 inline-flex items-center gap-1 cursor-pointer transition-all disabled:opacity-60"
-                  title="Sincronizar posições, novos cards e despachos com o Odoo (Projeto 62)"
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-[11px] font-black border bg-violet-600/25 hover:bg-violet-600/40 text-violet-200 border-violet-500/45 inline-flex items-center gap-1 cursor-pointer transition-all disabled:opacity-60"
+                  title="Sincronizar posições e novos cards com o Odoo mantendo nossos dados locais protegidos"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOdoo ? "animate-spin" : ""}`} />
                   <span>{isSyncingOdoo ? "Sync Odoo..." : "Sync Odoo"}</span>
@@ -1170,6 +1243,27 @@ export function ProductionKanbanBoard({
                 >
                   <EyeOff className="w-3.5 h-3.5" />
                   <span>Sem Topo</span>
+                </button>
+              )}
+
+              {onToggleTheme && (
+                <button
+                  type="button"
+                  onClick={onToggleTheme}
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-slate-950 hover:bg-slate-800 text-slate-200 border-slate-700 inline-flex items-center gap-1.5 cursor-pointer transition-all"
+                  title={theme === "light" ? "Mudar para Tema Escuro" : "Mudar para Tema Claro"}
+                >
+                  {theme === "light" ? (
+                    <>
+                      <Moon className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                      <span>Escuro</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>Claro</span>
+                    </>
+                  )}
                 </button>
               )}
 
@@ -1535,6 +1629,11 @@ export function ProductionKanbanBoard({
                           onOpenPrintOp={(o) => setPrintingOrderId(o.$id)}
                           onMoveStage={handleMove}
                           onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
+                          onQuickEditSpec={
+                            onQuickEditItemSpecs
+                              ? (o, tab) => setQuickEditState({ orderId: o.$id, tab })
+                              : undefined
+                          }
                           onDragOverCard={(e) => {
                             e.preventDefault();
                             if (dragOverStage !== stageCol.key) setDragOverStage(stageCol.key);
@@ -1664,6 +1763,18 @@ export function ProductionKanbanBoard({
               },
             });
           }}
+        />
+      )}
+
+      {/* Modal Rápido de Edição (Foto / Gabinete / Cor / Tela / Impressora) */}
+      {quickEditOrder && quickEditState && onQuickEditItemSpecs && (
+        <ProductionQuickSpecModal
+          order={quickEditOrder}
+          initialTab={quickEditState.tab}
+          onClose={() => setQuickEditState(null)}
+          onSaveItemSpecs={onQuickEditItemSpecs}
+          onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
+          onOpenFullOrder={(o) => setActiveModalOrderId(o.$id)}
         />
       )}
 

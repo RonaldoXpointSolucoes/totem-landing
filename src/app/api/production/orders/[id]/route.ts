@@ -125,6 +125,7 @@ export async function PATCH(
       baseOrder.delivery_address || baseOrder.delivery_address_json
     );
 
+    const nowIso = new Date().toISOString();
     let telemetryAddr = existingAddr;
     if (nextStage) {
       const wipSnapshot = await computeCurrentWorkshopWipSnapshot({
@@ -149,6 +150,258 @@ export async function PATCH(
         : {};
     const extraTrelloPatch: Record<string, any> | undefined =
       body?.trelloCard && typeof body.trelloCard === "object" ? { ...body.trelloCard } : undefined;
+
+    // Toda edição manual realizada pelo painel da Marcenaria ativa proteção contra sobrescrita pelo Odoo
+    if (
+      nextStage ||
+      body?.itemSpecPatch ||
+      body?.executionOrderPatch ||
+      body?.trelloCard ||
+      body?.assignedMembers ||
+      body?.timerAction
+    ) {
+      extraExecPatch.localDataProtected = true;
+      extraExecPatch.productionUpdatedAt = nowIso;
+    }
+
+    // Edição rápida de especificações do card (Foto/Gabinete/Cor, Monitor/Tela, Impressora, Leitor)
+    let updatedItemsForAppwrite:
+      | Array<{
+          $id?: string;
+          cabinet_name: string;
+          color_name: string;
+          monitor_name?: string;
+          printer_name?: string;
+          reader_name?: string;
+          unit_price_cents: number;
+          quantity: number;
+          subtotal_cents: number;
+        }>
+      | undefined;
+    let updatedItemsForLocal: any[] | undefined;
+    let updatedSheetJson: string | undefined;
+    let updatedSheetsArray: any[] | undefined;
+
+    if (body?.itemSpecPatch && typeof body.itemSpecPatch === "object") {
+      const specPatch = body.itemSpecPatch as {
+        itemIndex?: number;
+        cabinetName?: string;
+        colorName?: string;
+        monitorName?: string;
+        printerName?: string;
+        readerName?: string;
+      };
+
+      const existingItems = Array.isArray(baseOrder.items) ? [...baseOrder.items] : [];
+      let sheetsArr: any[] = Array.isArray(baseOrder.manufacturing_sheets)
+        ? baseOrder.manufacturing_sheets.map((s: any) =>
+            s && typeof s === "object" ? { ...s } : {}
+          )
+        : [];
+      if (sheetsArr.length === 0 && baseOrder.manufacturing_sheet_json) {
+        try {
+          const parsedSheet = JSON.parse(String(baseOrder.manufacturing_sheet_json));
+          sheetsArr = Array.isArray(parsedSheet)
+            ? parsedSheet.map((s: any) => (s && typeof s === "object" ? { ...s } : {}))
+            : parsedSheet && typeof parsedSheet === "object"
+            ? [{ ...parsedSheet }]
+            : [];
+        } catch {
+          sheetsArr = [];
+        }
+      }
+
+      if (existingItems.length === 0) {
+        const s0 = sheetsArr[0] || {};
+        existingItems.push({
+          cabinet_name: s0.cabinetModelName || "Gabinete Padrão",
+          color_name: s0.colorName || "Branco TX",
+          monitor_name:
+            typeof s0.screenSpecs === "string"
+              ? s0.screenSpecs
+              : s0.screenSpecs?.monitorName || "Tela a Confirmar",
+          printer_name:
+            typeof s0.printerSpecs === "string"
+              ? s0.printerSpecs
+              : s0.printerSpecs?.printerName || "Sem Impressora",
+          reader_name: s0.scannerSpecs || "Sem leitor / Padrão",
+          unit_price_cents: 0,
+          quantity: 1,
+          subtotal_cents: 0,
+        });
+      }
+
+      const targetIdx = Math.max(
+        0,
+        Math.min(existingItems.length - 1, Number(specPatch.itemIndex) || 0)
+      );
+      const itemCurr = { ...existingItems[targetIdx] };
+      const sheetCurr = { ...(sheetsArr[targetIdx] || sheetsArr[0] || {}) };
+
+      if (specPatch.cabinetName !== undefined) {
+        const nextCab = String(specPatch.cabinetName).trim().slice(0, 128);
+        if (nextCab) {
+          itemCurr.cabinet_name = nextCab;
+          sheetCurr.cabinetModelName = nextCab;
+        }
+      }
+
+      if (specPatch.colorName !== undefined) {
+        const nextColor = String(specPatch.colorName).trim().slice(0, 64);
+        if (nextColor) {
+          itemCurr.color_name = nextColor;
+          sheetCurr.colorName = nextColor;
+        }
+      }
+
+      if (
+        (specPatch.cabinetName !== undefined || specPatch.colorName !== undefined) &&
+        sheetCurr.dimensionsMm &&
+        typeof sheetCurr.dimensionsMm === "object"
+      ) {
+        // Garante que fotos antigas de outro modelo/cor não sobrescrevam o fallback oficial Parede/Balcão/Piso x Cor
+        sheetCurr.dimensionsMm = { ...sheetCurr.dimensionsMm, images: [] };
+      }
+
+      const { getEffectiveKitItems, resolveKitEquipmentSummary } = await import(
+        "@/modules/catalog/kitDefaults"
+      );
+      const rawKitSnap = Array.isArray(sheetCurr.kitItemsSnapshot)
+        ? sheetCurr.kitItemsSnapshot
+        : Array.isArray(itemCurr.kit_items_snapshot)
+        ? itemCurr.kit_items_snapshot
+        : null;
+      const resolvedBefore = resolveKitEquipmentSummary({
+        kitItemsSnapshot: rawKitSnap,
+        monitorName: itemCurr.monitor_name,
+        printerName: itemCurr.printer_name,
+        readerName: itemCurr.reader_name,
+      });
+
+      if (specPatch.monitorName !== undefined) {
+        const nextMon = String(specPatch.monitorName).trim().slice(0, 128);
+        const wantsNoScreen =
+          /^sem\s+(monitor|tela)/i.test(nextMon) ||
+          nextMon.toLowerCase().includes("não enviar") ||
+          nextMon.toLowerCase().includes("nao enviar") ||
+          nextMon.toLowerCase() === "nenhum";
+
+        if (resolvedBefore.isKit) {
+          const baseSnap: any[] = Array.isArray(rawKitSnap) && rawKitSnap.length > 0
+            ? rawKitSnap.map((s: any) => ({ ...s }))
+            : getEffectiveKitItems(null).map((s: any) => ({ ...s }));
+          const monSubIdx = baseSnap.findIndex(
+            (s) =>
+              s?.category === "monitor" ||
+              s?.id === "kit-monitor-touch" ||
+              String(s?.id || "").startsWith("kit-monitor")
+          );
+          if (wantsNoScreen) {
+            if (monSubIdx >= 0) {
+              baseSnap[monSubIdx] = { ...baseSnap[monSubIdx], selected: false };
+            }
+            itemCurr.monitor_name = "SEM TELA NO KIT (Não enviar monitor)";
+          } else if (!resolvedBefore.hasMonitorInKit) {
+            // Kit parcial (cliente usa monitor próprio no recorte CNC)
+            itemCurr.monitor_name = `${nextMon} (Furação CNC p/ Monitor do Cliente • S/ Monitor no Kit)`.slice(
+              0,
+              128
+            );
+          } else {
+            if (monSubIdx >= 0) {
+              baseSnap[monSubIdx] = { ...baseSnap[monSubIdx], selected: true, name: nextMon };
+            }
+            itemCurr.monitor_name = `Kit de Montagem — ${nextMon}`.slice(0, 128);
+          }
+          sheetCurr.kitItemsSnapshot = baseSnap;
+        } else {
+          itemCurr.monitor_name = nextMon || "Tela a Confirmar";
+        }
+
+        if (sheetCurr.screenSpecs && typeof sheetCurr.screenSpecs === "object") {
+          sheetCurr.screenSpecs = {
+            ...sheetCurr.screenSpecs,
+            monitorName: nextMon || "Tela a Confirmar",
+          };
+        } else {
+          sheetCurr.screenSpecs = nextMon || "Tela a Confirmar";
+        }
+      }
+
+      if (specPatch.printerName !== undefined) {
+        const nextPrt = String(specPatch.printerName).trim().slice(0, 128);
+        const wantsNoPrinter =
+          /^sem\s+impressora/i.test(nextPrt) ||
+          /^s\/\s*impr/i.test(nextPrt) ||
+          nextPrt.toLowerCase().includes("não inclusa") ||
+          nextPrt.toLowerCase().includes("liso");
+
+        if (resolvedBefore.isKit) {
+          const baseSnap: any[] = Array.isArray(sheetCurr.kitItemsSnapshot)
+            ? sheetCurr.kitItemsSnapshot.map((s: any) => ({ ...s }))
+            : Array.isArray(rawKitSnap) && rawKitSnap.length > 0
+            ? rawKitSnap.map((s: any) => ({ ...s }))
+            : getEffectiveKitItems(null).map((s: any) => ({ ...s }));
+          const prtSubIdx = baseSnap.findIndex(
+            (s) => s?.category === "printer" || s?.id === "KIT-IMP-001"
+          );
+          if (wantsNoPrinter) {
+            if (prtSubIdx >= 0) {
+              baseSnap[prtSubIdx] = { ...baseSnap[prtSubIdx], selected: false };
+            }
+            itemCurr.printer_name = "Sem Impressora (Gabinete Liso)";
+          } else if (!resolvedBefore.hasPrinterInKit) {
+            itemCurr.printer_name = `${nextPrt} (Suporte CNC p/ Impressora do Cliente • S/ Impressora no Kit)`.slice(
+              0,
+              128
+            );
+          } else {
+            if (prtSubIdx >= 0) {
+              baseSnap[prtSubIdx] = { ...baseSnap[prtSubIdx], selected: true, name: nextPrt };
+            }
+            itemCurr.printer_name = `${nextPrt} (Kit)`.slice(0, 128);
+          }
+          sheetCurr.kitItemsSnapshot = baseSnap;
+        } else {
+          itemCurr.printer_name = nextPrt || "Sem Impressora";
+        }
+
+        if (sheetCurr.printerSpecs && typeof sheetCurr.printerSpecs === "object") {
+          sheetCurr.printerSpecs = {
+            ...sheetCurr.printerSpecs,
+            printerName: nextPrt || "Sem Impressora",
+          };
+        } else {
+          sheetCurr.printerSpecs = nextPrt || "Sem Impressora";
+        }
+      }
+
+      if (specPatch.readerName !== undefined) {
+        const nextRdr = String(specPatch.readerName).trim().slice(0, 128) || "Sem leitor / Padrão";
+        itemCurr.reader_name = nextRdr;
+        sheetCurr.scannerSpecs = nextRdr;
+      }
+
+      existingItems[targetIdx] = itemCurr;
+      sheetsArr[targetIdx] = sheetCurr;
+
+      updatedItemsForAppwrite = existingItems.map((it: any) => ({
+        ...(it.$id && !String(it.$id).startsWith("item_") ? { $id: it.$id } : {}),
+        cabinet_name: String(it.cabinet_name || "Gabinete Padrão").slice(0, 128),
+        color_name: String(it.color_name || "Branco TX").slice(0, 64),
+        monitor_name: String(it.monitor_name || "Nenhum").slice(0, 128),
+        printer_name: String(it.printer_name || "Sem Impressora").slice(0, 128),
+        reader_name: String(it.reader_name || "Padrão").slice(0, 128),
+        unit_price_cents: Number(it.unit_price_cents) || 0,
+        quantity: Math.max(1, Number(it.quantity) || 1),
+        subtotal_cents: Number(it.subtotal_cents) || 0,
+      }));
+      updatedItemsForLocal = existingItems;
+      updatedSheetsArray = sheetsArr;
+      updatedSheetJson = JSON.stringify(sheetsArr);
+      extraExecPatch.localSpecsEditedAt = nowIso;
+      extraExecPatch.localDataProtected = true;
+    }
 
     if (Array.isArray(body?.assignedMembers)) {
       const cleanedMembers = sanitizeCardAssignees(body.assignedMembers);
@@ -234,6 +487,8 @@ export async function PATCH(
     if (appwriteRes?.order?.$id) {
       await updateOrderAdmin(appwriteRes.order.$id, {
         ...(nextStatus !== baseOrder.status ? { status: nextStatus } : {}),
+        ...(updatedItemsForAppwrite ? { items: updatedItemsForAppwrite } : {}),
+        ...(updatedSheetJson ? { manufacturing_sheet_json: updatedSheetJson } : {}),
         delivery_address_json: serializedAddr,
       });
     }
@@ -241,12 +496,34 @@ export async function PATCH(
     const orderNumber = String(baseOrder.order_number || id);
     updateLocalOrderAdmin(orderNumber, {
       ...(nextStatus !== baseOrder.status ? { status: nextStatus as any } : {}),
+      ...(updatedItemsForLocal
+        ? {
+            items: updatedItemsForLocal.map((it: any) => ({
+              cabinetId: String(it.cabinetId || ""),
+              cabinetName: String(it.cabinet_name || ""),
+              colorId: String(it.colorId || ""),
+              colorName: String(it.color_name || ""),
+              monitorId: String(it.monitorId || ""),
+              monitorName: String(it.monitor_name || ""),
+              printerId: String(it.printerId || ""),
+              printerName: String(it.printer_name || ""),
+              readerId: String(it.readerId || ""),
+              readerName: String(it.reader_name || ""),
+              quantity: Math.max(1, Number(it.quantity) || 1),
+              unitPriceCents: Number(it.unit_price_cents) || 0,
+              subtotalCents: Number(it.subtotal_cents) || 0,
+            })) as any,
+          }
+        : {}),
       deliveryAddress: mergedAddr as any,
     });
 
     const updatedMergedOrder = {
       ...baseOrder,
       status: nextStatus,
+      ...(updatedItemsForLocal ? { items: updatedItemsForLocal } : {}),
+      ...(updatedSheetJson ? { manufacturing_sheet_json: updatedSheetJson } : {}),
+      ...(updatedSheetsArray ? { manufacturing_sheets: updatedSheetsArray } : {}),
       delivery_address: mergedAddr,
       delivery_address_json: serializedAddr,
     };

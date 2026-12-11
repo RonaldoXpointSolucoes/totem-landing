@@ -111,6 +111,43 @@ export function extractColorSwatch(colorName?: string | null): ColorSwatchSpec {
   };
 }
 
+/**
+ * Retorna true quando a cor é um dos padrões visuais já identificáveis pela própria foto
+ * do totem no card (Branco, Preto ou Black & White / Bicolor).
+ */
+export function isStandardVisualColor(colorName?: string | null): boolean {
+  const clean = cleanDisplayLabel(colorName)
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+  if (!clean) return true;
+  if (clean === "cor padrao" || clean === "a confirmar") return true;
+
+  const isCustomWord =
+    clean.includes("amadeir") ||
+    clean.includes("madeira") ||
+    clean.includes("freijo") ||
+    clean.includes("carvalho") ||
+    clean.includes("especial") ||
+    clean.includes("personaliz") ||
+    clean.includes("azul") ||
+    clean.includes("verde") ||
+    clean.includes("vermelh") ||
+    clean.includes("cinza");
+  if (isCustomWord) return false;
+
+  return (
+    clean.includes("branco") ||
+    clean.includes("white") ||
+    clean.includes("preto") ||
+    clean.includes("black") ||
+    clean.includes("bicolor") ||
+    clean.includes("blockwhite") ||
+    clean.includes("block white")
+  );
+}
+
 function resolveShortCabinetType(cabinetName?: string | null): string {
   const low = String(cabinetName || "").toLowerCase();
   if (low.includes("balc") || low.includes("mesa")) return "Balcão / Mesa";

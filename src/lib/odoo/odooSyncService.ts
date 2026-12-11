@@ -61,35 +61,40 @@ function safeParseJson(raw: unknown): Record<string, any> {
 function getCanonicalSyncColumns(
   currentColumns?: ReadonlyArray<ProductionStageColumnDef>
 ): ProductionStageColumnDef[] {
-  const existingMap = new Map(
-    (Array.isArray(currentColumns) ? currentColumns : []).map((c) => [c.key, c])
-  );
-  const canonicalKeys = new Set(PRODUCTION_STAGE_COLUMNS.map((c) => c.key));
+  const existingCols = Array.isArray(currentColumns) ? currentColumns : [];
+  if (existingCols.length === 0) {
+    return PRODUCTION_STAGE_COLUMNS.map((c) => ({ ...c }));
+  }
 
-  const orderedCanonical = PRODUCTION_STAGE_COLUMNS.map((defCol) => {
-    const existing = existingMap.get(defCol.key);
-    if (!existing) return { ...defCol };
+  const canonicalMap = new Map(PRODUCTION_STAGE_COLUMNS.map((c) => [c.key, c]));
+  const existingKeys = new Set(existingCols.map((c) => c.key));
+
+  // Preserva integralmente a ordem, título, cor, limite WIP e estado dobrado (`collapsed`) definidos localmente
+  const preservedExisting = existingCols.map((col) => {
+    const defCol = canonicalMap.get(col.key);
+    if (!defCol) return { ...col };
     return {
-      ...existing,
-      odooStageId: existing.odooStageId ?? defCol.odooStageId,
-      linkedOrderStatus: existing.linkedOrderStatus || defCol.linkedOrderStatus,
+      ...col,
+      odooStageId: col.odooStageId ?? defCol.odooStageId,
+      linkedOrderStatus: col.linkedOrderStatus || defCol.linkedOrderStatus,
     };
   });
 
-  // Preserva quaisquer colunas customizadas extras criadas manualmente além das 8 oficiais
-  const extraCols = (Array.isArray(currentColumns) ? currentColumns : []).filter(
-    (c) => !canonicalKeys.has(c.key)
+  // Apenas injeta colunas oficiais faltantes caso o quadro local ainda não as possua
+  const missingCanonical = PRODUCTION_STAGE_COLUMNS.filter((c) => !existingKeys.has(c.key)).map(
+    (c) => ({ ...c })
   );
 
-  // Mantém extras antes de `dispatched` para não quebrar fluxo
-  if (extraCols.length === 0) return orderedCanonical;
-  const dispatchedIdx = orderedCanonical.findIndex((c) => c.key === "dispatched");
-  if (dispatchedIdx === -1) return [...orderedCanonical, ...extraCols];
-  return [
-    ...orderedCanonical.slice(0, dispatchedIdx),
-    ...extraCols,
-    ...orderedCanonical.slice(dispatchedIdx),
-  ];
+  return [...preservedExisting, ...missingCanonical];
+}
+
+function parseTimestampMs(raw?: string | null): number {
+  if (!raw || typeof raw !== "string") return 0;
+  const trimmed = raw.trim();
+  if (!trimmed) return 0;
+  const normalized = trimmed.includes("T") ? trimmed : `${trimmed.replace(" ", "T")}Z`;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function sortOdooColumnTasks(tasks: OdooTaskRecord[]): OdooTaskRecord[] {
@@ -284,85 +289,105 @@ export async function syncProductionBoardWithOdoo(options?: {
         matchedOrder.delivery_address || matchedOrder.delivery_address_json
       );
       const prevExec = prevAddr?.executionOrder || {};
+
+      // Proteção rigorosa de dados locais: a sincronização com o Odoo NUNCA sobrescreve
+      // nome do cliente, itens, ficha técnica, tela, impressora, cor, prazos, notas ou equipe local.
+      const odooWriteMs = parseTimestampMs(task.writeDate);
+      const localEditedMs = Math.max(
+        parseTimestampMs(prevExec.localSpecsEditedAt),
+        parseTimestampMs(prevExec.productionUpdatedAt)
+      );
+      const hasExistingOdooLink = Number(prevExec.odooTaskId) > 0;
+      const isProtectedLocally = Boolean(
+        prevExec.localDataProtected ||
+          prevExec.localSpecsEditedAt ||
+          prevAddr?.manualImportSource === "manual_production_ui"
+      );
+      const odooIsNewerThanLocal =
+        odooWriteMs > 0 && (localEditedMs === 0 || odooWriteMs > localEditedMs + 10_000);
+
+      const stageChangedInOdoo = currentStageKey !== targetStageKey;
+      const allowStageFromOdoo =
+        stageChangedInOdoo && (!hasExistingOdooLink ? !isProtectedLocally : odooIsNewerThanLocal);
+
+      const effectiveStageKey = allowStageFromOdoo ? targetStageKey : currentStageKey;
       const statusUpdate = buildStatusUpdateForProductionStage(
         matchedOrder,
-        targetStageKey,
+        effectiveStageKey,
         activeColumns
       );
 
-      const stageChanged = currentStageKey !== targetStageKey;
-      const rankChanged =
-        Number(prevExec.sortOrder) !== columnRank ||
+      const metaLinkMissingOrChanged =
         Number(prevExec.odooTaskId) !== task.id ||
-        Number(prevExec.odooStageId) !== Number(task.stageId) ||
-        String(prevExec.odooPriority || "") !== task.priority;
+        (allowStageFromOdoo && Number(prevExec.odooStageId) !== Number(task.stageId));
+      const rankChanged =
+        odooIsNewerThanLocal &&
+        (Number(prevExec.sortOrder) !== columnRank ||
+          String(prevExec.odooPriority || "") !== task.priority);
 
-      // Atualiza nome curto apenas quando for importação manual sem alteração de nome real do site
-      const parsedOdoo = parseOdooTaskIntoOrderPayload(task, activeColumns);
-      const isManualImport = prevAddr?.manualImportSource === "projetos_totem_gabinetes";
-      const shouldUpdateCustomerName =
-        isManualImport &&
-        normalizeOdooMatchName(matchedOrder.customer_name) === "robson" &&
-        task.name.toLowerCase().includes("horizontal");
-
-      if (stageChanged || rankChanged || shouldUpdateCustomerName) {
+      if (allowStageFromOdoo || metaLinkMissingOrChanged || rankChanged) {
         let baseAddrForPatch = prevAddr;
-        if (stageChanged && wipSnapshot) {
+        if (allowStageFromOdoo && wipSnapshot) {
           baseAddrForPatch = applyStageTransitionTelemetry(prevAddr, {
             targetStage: targetStageKey,
             columns: activeColumns,
             wipSnapshot,
             actor,
             orderCreatedAtIso: matchedOrder.$createdAt,
-            note: `Sincronizado da etapa "${task.stageName}" do Odoo (#${task.id}).`,
+            note: `Etapa sincronizada do Odoo ("${task.stageName}", #${task.id}), mantendo dados locais intactos.`,
           });
         }
 
         const mergedAddr = mergeProductionExecutionPatch(baseAddrForPatch, {
-          productionStage: targetStageKey,
-          operatorName: actor,
+          ...(allowStageFromOdoo ? { productionStage: targetStageKey, operatorName: actor } : {}),
           executionOrderPatch: {
             odooTaskId: task.id,
-            odooStageId: task.stageId,
-            odooStageName: task.stageName,
-            odooSequence: task.sequence,
-            odooPriority: task.priority,
-            sortOrder: columnRank,
+            ...(allowStageFromOdoo || !prevExec.odooStageId
+              ? { odooStageId: task.stageId, odooStageName: task.stageName }
+              : {}),
+            ...(rankChanged
+              ? {
+                  odooSequence: task.sequence,
+                  odooPriority: task.priority,
+                  sortOrder: columnRank,
+                }
+              : {}),
             odooSyncedAt: new Date().toISOString(),
-            ...(task.dateDeadline ? { deadlineDate: task.dateDeadline.slice(0, 10) } : {}),
-            ...(parsedOdoo.priority === "urgent" ? { priority: "urgent" } : {}),
+            // Backfill de prazo apenas quando ainda não houver prazo salvo localmente nem proteção local
+            ...(!isProtectedLocally &&
+            !prevExec.deadlineDate &&
+            !prevExec.trelloCard?.dueDate &&
+            task.dateDeadline
+              ? { deadlineDate: task.dateDeadline.slice(0, 10) }
+              : {}),
           },
-          ...(parsedOdoo.priority === "urgent"
-            ? { trelloCard: { priority: "urgent" } }
-            : {}),
         });
 
         const serializedAddr = JSON.stringify(mergedAddr);
         if (matchedOrder.$id && !String(matchedOrder.$id).startsWith("ord_")) {
           await updateOrderAdmin(matchedOrder.$id, {
-            ...(statusUpdate.nextStatus !== matchedOrder.status
+            ...(allowStageFromOdoo && statusUpdate.nextStatus !== matchedOrder.status
               ? { status: statusUpdate.nextStatus }
               : {}),
-            ...(shouldUpdateCustomerName ? { customer_name: task.name } : {}),
             delivery_address_json: serializedAddr,
           });
         }
         updateLocalOrderAdmin(matchedOrder.order_number, {
-          ...(statusUpdate.nextStatus !== matchedOrder.status
+          ...(allowStageFromOdoo && statusUpdate.nextStatus !== matchedOrder.status
             ? { status: statusUpdate.nextStatus as any }
             : {}),
           deliveryAddress: mergedAddr as any,
         });
 
-        if (stageChanged) {
+        if (allowStageFromOdoo) {
           movedDetails.push({
             orderNumber: String(matchedOrder.order_number),
-            customerName: shouldUpdateCustomerName ? task.name : String(matchedOrder.customer_name),
+            customerName: String(matchedOrder.customer_name),
             from: currentStageKey,
             to: targetStageKey,
             odooTaskId: task.id,
           });
-        } else {
+        } else if (rankChanged) {
           reorderedCount++;
         }
       }
@@ -560,7 +585,24 @@ export async function syncProductionBoardWithOdoo(options?: {
         continue;
       }
 
-      // Pedido ainda estava em produção/coleta/retirada no Totem mas saiu das filas ativas do Odoo -> Despachado!
+      // Pedido ainda estava em produção/coleta/retirada no Totem mas saiu das filas ativas do Odoo -> Despachado,
+      // EXCETO quando editado ou movido localmente depois da última alteração no Odoo.
+      const prevExecArch = prevAddr?.executionOrder || {};
+      const archiveWriteMs = parseTimestampMs(archiveMatch?.writeDate);
+      const localEditedMsArch = Math.max(
+        parseTimestampMs(prevExecArch.localSpecsEditedAt),
+        parseTimestampMs(prevExecArch.productionUpdatedAt)
+      );
+      const localMovedAfterLastSync =
+        localEditedMsArch > 0 &&
+        (!archiveMatch ? localEditedMsArch > parseTimestampMs(prevExecArch.odooSyncedAt) + 5_000 : archiveWriteMs <= localEditedMsArch + 10_000);
+      if (prevExecArch.localDataProtected && (!archiveMatch || archiveWriteMs <= localEditedMsArch + 10_000)) {
+        continue;
+      }
+      if (localMovedAfterLastSync) {
+        continue;
+      }
+
       let baseAddrForPatch = prevAddr;
       if (wipSnapshot) {
         baseAddrForPatch = applyStageTransitionTelemetry(prevAddr, {

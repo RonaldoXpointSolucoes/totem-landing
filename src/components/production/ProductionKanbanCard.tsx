@@ -18,6 +18,7 @@ import {
   Monitor,
   Package,
   Pause,
+  Pencil,
   Play,
   Printer,
   QrCode,
@@ -35,6 +36,7 @@ import {
   ColorSwatchSpec,
   extractProductionCardSummary,
   handleCabinetImageError,
+  isStandardVisualColor,
 } from "@/lib/production/cabinetVisuals";
 import {
   analyzeOrderTraceability,
@@ -63,6 +65,10 @@ export interface ProductionKanbanCardProps {
   onOpenPrintOp: (order: SanitizedProductionOrder) => void;
   onMoveStage: (orderId: string, targetStage: ProductionStageKey) => void;
   onZoomPhoto: (photoUrl: string, title: string) => void;
+  onQuickEditSpec?: (
+    order: SanitizedProductionOrder,
+    tab: "cabinet_color" | "monitor" | "printer"
+  ) => void;
   onTimerAction?: (
     orderId: string,
     action: "start" | "pause",
@@ -165,6 +171,7 @@ export function ProductionKanbanCard({
   onOpenPrintOp,
   onMoveStage,
   onZoomPhoto,
+  onQuickEditSpec,
   onTimerAction,
   onDragOverCard,
   onDropOnCard,
@@ -243,47 +250,68 @@ export function ProductionKanbanCard({
           </div>
         )}
 
-        <div className="pt-3 pl-3 pr-2.5 pb-2.5 flex items-center gap-2.5">
-          {/* Foto compacta com badge verde deslocada para cima e esquerda sem cobrir a foto */}
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onZoomPhoto(
-                  summary.primaryImageUrl,
-                  `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
-                );
-              }}
-              className="w-16 h-16 rounded-xl bg-white border border-slate-700 hover:border-cyan-400 overflow-hidden flex items-center justify-center p-1 shadow-xs transition-all cursor-zoom-in"
-              title="Toque para ampliar a foto"
-            >
-              <img
-                src={summary.primaryImageUrl}
-                alt={firstItem?.cabinetName || "Gabinete"}
-                onError={(e) =>
-                  handleCabinetImageError(
-                    e,
-                    firstItem?.cabinetName || order.items?.[0]?.cabinet_name,
-                    firstItem?.color?.label || order.items?.[0]?.color_name
-                  )
-                }
-                className="w-full h-full object-contain"
-              />
-            </button>
+        <div className="pt-2.5 pl-2.5 pr-2.5 pb-2.5 flex items-start gap-2.5">
+          {/* Badge verde posicionada ACIMA da foto sem cobrir o gabinete */}
+          <div className="shrink-0 flex flex-col items-start gap-1">
             <span
-              className={`pointer-events-none absolute -top-2 -left-2 z-10 rounded-lg text-white font-black leading-none shadow-md border ${
+              className={`inline-flex items-center justify-center rounded-lg text-white font-black leading-none shadow-sm border ${
                 summary.totalUnits > 1
-                  ? "px-2 py-1 text-[13px] bg-emerald-500 border-emerald-200 ring-2 ring-emerald-300/75"
-                  : "px-1.5 py-0.5 text-[11px] bg-emerald-600 border-emerald-300/70"
+                  ? "px-2 py-0.5 text-[12px] bg-emerald-500 border-emerald-200 ring-1 ring-emerald-300/75"
+                  : "px-1.5 py-0.5 text-[10px] bg-emerald-600 border-emerald-300/70"
               }`}
               title={`Quantidade: ${summary.totalUnits} unidade(s)`}
             >
               {summary.totalUnits}x
             </span>
+            <div className="relative group/img">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onQuickEditSpec) {
+                    onQuickEditSpec(order, "cabinet_color");
+                  } else {
+                    onZoomPhoto(
+                      summary.primaryImageUrl,
+                      `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
+                    );
+                  }
+                }}
+                className="w-16 h-16 rounded-xl bg-white border border-slate-700 hover:border-cyan-400 hover:ring-2 hover:ring-cyan-400/40 overflow-hidden flex items-center justify-center p-1 shadow-xs transition-all cursor-pointer"
+                title="Clique na foto para alterar Gabinete / Cor"
+              >
+                <img
+                  src={summary.primaryImageUrl}
+                  alt={firstItem?.cabinetName || "Gabinete"}
+                  onError={(e) =>
+                    handleCabinetImageError(
+                      e,
+                      firstItem?.cabinetName || order.items?.[0]?.cabinet_name,
+                      firstItem?.color?.label || order.items?.[0]?.color_name
+                    )
+                  }
+                  className="w-full h-full object-contain"
+                />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onZoomPhoto(
+                    summary.primaryImageUrl,
+                    `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
+                  );
+                }}
+                className="absolute bottom-1 right-1 w-5 h-5 rounded-md bg-slate-900/80 hover:bg-cyan-600 text-white opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center cursor-zoom-in shadow"
+                title="Ampliar foto do totem"
+                aria-label="Ampliar foto do totem"
+              >
+                <ZoomIn className="w-3 h-3" />
+              </button>
+            </div>
           </div>
 
-          {/* Conteúdo resumido com DESTAQUE para Nome do Cliente, Cor, Monitor e Impressora */}
+          {/* Conteúdo resumido com DESTAQUE para Nome do Cliente, Monitor e Impressora clicáveis */}
           <div
             onClick={() => onOpenModal(order)}
             className="min-w-0 flex-1 space-y-1 cursor-pointer"
@@ -310,53 +338,73 @@ export function ProductionKanbanCard({
               </span>
             </div>
 
-            {/* FAIXA DE DESTAQUE CNC: COR + MONITOR + IMPRESSORA */}
+            {/* FAIXA DE DESTAQUE CNC: COR CUSTOMIZADA (Padrões Branco/Preto/B&W vêm na foto) + MONITOR + IMPRESSORA CLICÁVEIS */}
             {firstItem && (
               <div className="flex items-center gap-1 flex-wrap pt-0.5">
-                {/* COR DO GABINETE */}
-                <span
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-800/95 border border-slate-600/80 text-[11px] font-black text-white shadow-xs"
-                  title={`Cor: ${firstItem.color.label}`}
+                {!isStandardVisualColor(firstItem.color.label) && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (onQuickEditSpec) onQuickEditSpec(order, "cabinet_color");
+                      else onOpenModal(order);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-800/95 border border-slate-600/80 hover:border-cyan-400 text-[11px] font-black text-white shadow-xs cursor-pointer"
+                    title={`Cor especial: ${firstItem.color.label} (Clique para editar)`}
+                  >
+                    <ColorSwatchDot swatch={firstItem.color} size="sm" />
+                    <span className="truncate max-w-[125px]">{firstItem.color.label}</span>
+                    <Pencil className="w-2.5 h-2.5 opacity-60 shrink-0" />
+                  </button>
+                )}
+
+                {/* MONITOR / TELA (Clicável para seleção rápida) */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onQuickEditSpec) onQuickEditSpec(order, "monitor");
+                    else onOpenModal(order);
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-black shadow-xs cursor-pointer transition-all hover:ring-2 hover:ring-cyan-400/50 ${
+                    firstItem.monitorRemoved
+                      ? "bg-rose-500/20 border-rose-500/55 text-rose-200"
+                      : firstItem.monitorCustom
+                      ? "bg-amber-500/20 border-amber-500/55 text-amber-200"
+                      : "bg-cyan-500/15 border-cyan-500/45 text-cyan-200"
+                  }`}
+                  title={`Monitor / Tela: ${firstItem.monitorLabel} (Clique para editar)`}
                 >
-                  <ColorSwatchDot swatch={firstItem.color} size="sm" />
-                  <span className="truncate max-w-[125px]">{firstItem.color.label}</span>
-                </span>
-
-                {/* MONITOR / TELA */}
-                {firstItem.monitorShortLabel && (
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-black shadow-xs ${
-                      firstItem.monitorRemoved
-                        ? "bg-rose-500/20 border-rose-500/55 text-rose-200"
-                        : firstItem.monitorCustom
-                        ? "bg-amber-500/20 border-amber-500/55 text-amber-200"
-                        : "bg-cyan-500/15 border-cyan-500/45 text-cyan-200"
-                    }`}
-                    title={`Monitor / Tela: ${firstItem.monitorLabel}`}
-                  >
-                    <Monitor className="w-3 h-3 shrink-0" />
-                    <span className="truncate max-w-[140px]">{firstItem.monitorShortLabel}</span>
+                  <Monitor className="w-3 h-3 shrink-0" />
+                  <span className="truncate max-w-[130px]">
+                    {firstItem.monitorShortLabel || "Tela a conf."}
                   </span>
-                )}
+                  <Pencil className="w-2.5 h-2.5 opacity-60 shrink-0" />
+                </button>
 
-                {/* IMPRESSORA */}
-                {(firstItem.printerShortLabel || firstItem.printerLabel) && (
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-black shadow-xs ${
-                      firstItem.printerRemoved
-                        ? "bg-rose-500/20 border-rose-500/55 text-rose-200"
-                        : firstItem.printerCustom
-                        ? "bg-amber-500/20 border-amber-500/55 text-amber-200"
-                        : "bg-emerald-500/15 border-emerald-500/45 text-emerald-200"
-                    }`}
-                    title={`Impressora: ${firstItem.printerLabel}`}
-                  >
-                    <Printer className="w-3 h-3 shrink-0" />
-                    <span className="truncate max-w-[140px]">
-                      {firstItem.printerShortLabel || firstItem.printerLabel}
-                    </span>
+                {/* IMPRESSORA (Clicável para seleção rápida) */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onQuickEditSpec) onQuickEditSpec(order, "printer");
+                    else onOpenModal(order);
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-black shadow-xs cursor-pointer transition-all hover:ring-2 hover:ring-emerald-400/50 ${
+                    firstItem.printerRemoved
+                      ? "bg-rose-500/20 border-rose-500/55 text-rose-200"
+                      : firstItem.printerCustom
+                      ? "bg-amber-500/20 border-amber-500/55 text-amber-200"
+                      : "bg-emerald-500/15 border-emerald-500/45 text-emerald-200"
+                  }`}
+                  title={`Impressora: ${firstItem.printerLabel} (Clique para editar)`}
+                >
+                  <Printer className="w-3 h-3 shrink-0" />
+                  <span className="truncate max-w-[130px]">
+                    {firstItem.printerShortLabel || "S/ Impr."}
                   </span>
-                )}
+                  <Pencil className="w-2.5 h-2.5 opacity-60 shrink-0" />
+                </button>
               </div>
             )}
 
@@ -539,42 +587,60 @@ export function ProductionKanbanCard({
 
         {/* 2. FOTO REAL DO PRODUTO + CLIENTE + GABINETE */}
         <div className="flex items-start gap-2.5">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onZoomPhoto(
-                summary.primaryImageUrl,
-                `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
-              );
-            }}
-            className={`relative rounded-xl bg-white border-2 border-slate-700 hover:border-cyan-400 overflow-hidden flex items-center justify-center p-1 shrink-0 shadow-md transition-all cursor-zoom-in group/img ${
-              tvMacro ? "w-[82px] h-[82px]" : "w-[70px] h-[70px] sm:w-[76px] sm:h-[76px]"
-            }`}
-            title="Toque para ampliar a foto do gabinete"
-          >
-            <img
-              src={summary.primaryImageUrl}
-              alt={firstItem?.cabinetName || "Gabinete"}
-              onError={(e) =>
-                handleCabinetImageError(
-                  e,
-                  firstItem?.cabinetName || order.items?.[0]?.cabinet_name,
-                  firstItem?.color?.label || order.items?.[0]?.color_name
-                )
-              }
-              className="w-full h-full object-contain"
-            />
-            <span className="absolute bottom-1 right-1 p-0.5 rounded bg-slate-900/75 text-white opacity-0 group-hover/img:opacity-100 transition-opacity">
+          <div className="relative group/img shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onQuickEditSpec) {
+                  onQuickEditSpec(order, "cabinet_color");
+                } else {
+                  onZoomPhoto(
+                    summary.primaryImageUrl,
+                    `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
+                  );
+                }
+              }}
+              className={`rounded-xl bg-white border-2 border-slate-700 hover:border-cyan-400 hover:ring-2 hover:ring-cyan-400/40 overflow-hidden flex items-center justify-center p-1 shadow-md transition-all cursor-pointer ${
+                tvMacro ? "w-[82px] h-[82px]" : "w-[70px] h-[70px] sm:w-[76px] sm:h-[76px]"
+              }`}
+              title="Clique na foto para alterar Gabinete / Cor"
+            >
+              <img
+                src={summary.primaryImageUrl}
+                alt={firstItem?.cabinetName || "Gabinete"}
+                onError={(e) =>
+                  handleCabinetImageError(
+                    e,
+                    firstItem?.cabinetName || order.items?.[0]?.cabinet_name,
+                    firstItem?.color?.label || order.items?.[0]?.color_name
+                  )
+                }
+                className="w-full h-full object-contain"
+              />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onZoomPhoto(
+                  summary.primaryImageUrl,
+                  `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
+                );
+              }}
+              className="absolute bottom-1 right-1 p-1 rounded-md bg-slate-900/80 hover:bg-cyan-600 text-white opacity-0 group-hover/img:opacity-100 transition-opacity cursor-zoom-in shadow"
+              title="Ampliar foto"
+              aria-label="Ampliar foto"
+            >
               <ZoomIn className="w-3 h-3" />
-            </span>
+            </button>
             {summary.attachmentCount > 0 && (
-              <span className="absolute top-1 left-1 px-1.5 py-0.2 rounded bg-indigo-600 text-white font-black text-[9px] inline-flex items-center gap-0.5 shadow">
+              <span className="pointer-events-none absolute top-1 left-1 px-1.5 py-0.2 rounded bg-indigo-600 text-white font-black text-[9px] inline-flex items-center gap-0.5 shadow">
                 <Camera className="w-2.5 h-2.5" />
                 <span>{summary.attachmentCount}</span>
               </span>
             )}
-          </button>
+          </div>
 
           <div
             onClick={() => onOpenModal(order)}
@@ -609,7 +675,7 @@ export function ProductionKanbanCard({
           </div>
         </div>
 
-        {/* 3. GRADE FIXA DESTACADA DA MARCENARIA (COR, TELA, IMPRESSORA, LEITOR/PINPAD) */}
+        {/* 3. GRADE FIXA DESTACADA DA MARCENARIA (TELA, IMPRESSORA, LEITOR E COR CUSTOMIZADA) */}
         {firstItem && !compactMode && (
           <div
             onClick={() => onOpenModal(order)}
@@ -617,26 +683,45 @@ export function ProductionKanbanCard({
               tvMacro ? "text-xs" : "text-[11px]"
             }`}
           >
-            {/* COR ESPECIFICADA EM DESTAQUE */}
-            <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900/95 border border-slate-700/80">
-              <span className="text-[10px] font-black uppercase tracking-wide text-slate-300 shrink-0">
-                🎨 Cor MDF
-              </span>
-              <div className="flex items-center gap-2 min-w-0">
-                <ColorSwatchDot swatch={firstItem.color} size="md" />
-                <span className="text-xs font-black text-white truncate">{firstItem.color.label}</span>
-              </div>
-            </div>
+            {/* COR CUSTOMIZADA (Cores Branco / Preto / Black & White já são referência visual da foto) */}
+            {!isStandardVisualColor(firstItem.color.label) && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onQuickEditSpec) onQuickEditSpec(order, "cabinet_color");
+                  else onOpenModal(order);
+                }}
+                className="w-full text-left flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900/95 border border-slate-700/80 hover:border-cyan-400/60 cursor-pointer transition-all"
+                title="Clique para editar Cor / Gabinete"
+              >
+                <span className="text-[10px] font-black uppercase tracking-wide text-slate-300 shrink-0 inline-flex items-center gap-1">
+                  🎨 Cor MDF
+                  <Pencil className="w-2.5 h-2.5 opacity-60" />
+                </span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <ColorSwatchDot swatch={firstItem.color} size="md" />
+                  <span className="text-xs font-black text-white truncate">{firstItem.color.label}</span>
+                </div>
+              </button>
+            )}
 
-            {/* MODELO DA TELA / MONITOR EM DESTAQUE */}
-            <div
-              className={`flex items-start justify-between gap-2 p-2 rounded-lg border ${
+            {/* MODELO DA TELA / MONITOR EM DESTAQUE (Clicável) */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onQuickEditSpec) onQuickEditSpec(order, "monitor");
+                else onOpenModal(order);
+              }}
+              className={`w-full text-left flex items-start justify-between gap-2 p-2 rounded-lg border cursor-pointer transition-all hover:ring-2 hover:ring-cyan-400/50 ${
                 firstItem.monitorRemoved
                   ? "bg-rose-500/15 border-rose-500/55"
                   : firstItem.monitorCustom
                   ? "bg-amber-500/15 border-amber-500/55"
                   : "bg-cyan-500/15 border-cyan-500/45"
               }`}
+              title="Clique para selecionar ou alterar o Monitor / Tela"
             >
               <span
                 className={`text-[10px] font-black uppercase inline-flex items-center gap-1 shrink-0 pt-0.5 ${
@@ -649,21 +734,29 @@ export function ProductionKanbanCard({
               >
                 <Monitor className="w-3.5 h-3.5 shrink-0" />
                 <span>Monitor</span>
+                <Pencil className="w-2.5 h-2.5 opacity-60 shrink-0" />
               </span>
               <span className="text-xs font-black text-white text-right leading-tight break-words min-w-0">
                 {firstItem.monitorLabel}
               </span>
-            </div>
+            </button>
 
-            {/* MODELO DA IMPRESSORA EM DESTAQUE */}
-            <div
-              className={`flex items-start justify-between gap-2 p-2 rounded-lg border ${
+            {/* MODELO DA IMPRESSORA EM DESTAQUE (Clicável) */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onQuickEditSpec) onQuickEditSpec(order, "printer");
+                else onOpenModal(order);
+              }}
+              className={`w-full text-left flex items-start justify-between gap-2 p-2 rounded-lg border cursor-pointer transition-all hover:ring-2 hover:ring-emerald-400/50 ${
                 firstItem.printerRemoved
                   ? "bg-rose-500/15 border-rose-500/55"
                   : firstItem.printerCustom
                   ? "bg-amber-500/15 border-amber-500/55"
                   : "bg-emerald-500/15 border-emerald-500/45"
               }`}
+              title="Clique para selecionar ou alterar a Impressora"
             >
               <span
                 className={`text-[10px] font-black uppercase inline-flex items-center gap-1 shrink-0 pt-0.5 ${
@@ -676,11 +769,12 @@ export function ProductionKanbanCard({
               >
                 <Printer className="w-3.5 h-3.5 shrink-0" />
                 <span>Impr.</span>
+                <Pencil className="w-2.5 h-2.5 opacity-60 shrink-0" />
               </span>
               <span className="text-xs font-black text-white text-right leading-tight break-words min-w-0">
                 {firstItem.printerLabel}
               </span>
-            </div>
+            </button>
 
             {/* LEITOR / PINPAD / MONTAGEM */}
             <div className="flex items-start justify-between gap-2 px-1 pt-0.5">
@@ -703,7 +797,8 @@ export function ProductionKanbanCard({
             </span>
             {summary.itemsSummary.slice(1).map((extra, i) => (
               <div key={i} className="text-slate-200 font-semibold leading-snug">
-                • <strong>{extra.quantity}x</strong> {extra.cabinetName} ({extra.color.label}) —{" "}
+                • <strong>{extra.quantity}x</strong> {extra.cabinetName}
+                {!isStandardVisualColor(extra.color.label) ? ` (${extra.color.label})` : ""} —{" "}
                 Tela: {extra.monitorLabel} • Impr.: {extra.printerLabel}
               </div>
             ))}
