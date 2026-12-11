@@ -4,12 +4,15 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  ArrowRight,
   Camera,
   Check,
   CheckCircle2,
   CheckSquare,
   Clock,
   Cpu,
+  Download,
+  FileCode2,
   FileText,
   Gauge,
   History,
@@ -20,11 +23,13 @@ import {
   Pause,
   Play,
   Printer,
+  RefreshCw,
   RotateCcw,
   Send,
   Square,
   Trash2,
   Truck,
+  Upload,
   User,
   UserPlus,
   Users,
@@ -57,6 +62,10 @@ import {
   extractProductionCardSummary,
   handleCabinetImageError,
 } from "@/lib/production/cabinetVisuals";
+import {
+  ProductionAuditEntry,
+  formatFileBytesShort,
+} from "@/lib/production/productionAudit";
 import { ColorSwatchDot } from "./ProductionKanbanCard";
 import { resolveKitEquipmentSummary, buildOrderDeliveryChecklist } from "@/modules/catalog/kitDefaults";
 
@@ -201,6 +210,12 @@ export function ProductionOrderModal({
   const [attachments, setAttachments] = useState<any[]>(
     Array.isArray(exec.attachments) ? exec.attachments : []
   );
+  const [cutFiles, setCutFiles] = useState<any[]>(
+    Array.isArray(exec.cutFiles) ? exec.cutFiles : []
+  );
+  const [isUploadingCutFiles, setIsUploadingCutFiles] = useState(false);
+  const [isCutDropActive, setIsCutDropActive] = useState(false);
+  const cutFileInputRef = useRef<HTMLInputElement | null>(null);
   const [delayCause, setDelayCause] = useState<DelayRootCause>(
     (exec.delayCause as DelayRootCause) || "none"
   );
@@ -216,6 +231,15 @@ export function ProductionOrderModal({
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setAttachments(Array.isArray(exec.attachments) ? exec.attachments : []);
+    setCutFiles(Array.isArray(exec.cutFiles) ? exec.cutFiles : []);
+  }, [order.$id, exec.attachments, exec.cutFiles]);
+
+  const cardAuditLog: ProductionAuditEntry[] = Array.isArray(exec.auditLog)
+    ? exec.auditLog
+    : [];
 
   const handleChangeDelayCause = async (nextCause: DelayRootCause) => {
     setDelayCause(nextCause);
@@ -324,6 +348,41 @@ export function ProductionOrderModal({
     } finally {
       setIsUploadingPhoto(false);
     }
+  };
+
+  const handleUploadCutFiles = async (files: FileList | File[] | null) => {
+    const fileArr = files ? Array.from(files) : [];
+    if (fileArr.length === 0) return;
+    setIsUploadingCutFiles(true);
+    try {
+      const added: any[] = [];
+      for (const file of fileArr) {
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("fileCategory", "cut_file");
+        fd.append("orderNumber", order.order_number || "OP");
+        fd.append("operatorName", assignedOperator.trim() || operatorDefaultName || "Marcenaria CNC");
+        fd.append("caption", file.name);
+        const res = await fetch("/api/production/media", { method: "POST", body: fd });
+        const json = await res.json();
+        if (json.ok && json.attachment) {
+          added.push(json.attachment);
+        }
+      }
+      if (added.length > 0) {
+        const nextCutFiles = [...added, ...cutFiles];
+        setCutFiles(nextCutFiles);
+        await persistPatch({ executionOrderPatch: { cutFiles: nextCutFiles } });
+      }
+    } finally {
+      setIsUploadingCutFiles(false);
+    }
+  };
+
+  const handleRemoveCutFile = async (fileId: string) => {
+    const nextCutFiles = cutFiles.filter((cf) => cf.id !== fileId);
+    setCutFiles(nextCutFiles);
+    await persistPatch({ executionOrderPatch: { cutFiles: nextCutFiles } });
   };
 
   return (
@@ -1180,6 +1239,131 @@ export function ProductionOrderModal({
             })}
           </div>
 
+          {/* ARQUIVOS DE CORTE CNC (ROUTER) — DRAG & DROP + DOWNLOAD NO PC */}
+          <div className="p-4 rounded-2xl bg-slate-950 border-2 border-emerald-500/40 space-y-3 shadow-lg">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <span className="font-black uppercase text-[11px] text-emerald-300 flex items-center gap-1.5">
+                  <FileCode2 className="w-4 h-4" />
+                  <span>Arquivos de Corte CNC / Router ({summary.cutFilesPreview.length})</span>
+                </span>
+                <p className="text-[11px] text-slate-400">
+                  Suba arquivos de programa/vetor (.dxf, .nc, .tap, .gcode, .crv, .skp, .svg, .pdf, .zip) para o operador baixar no PC da máquina.
+                </p>
+              </div>
+              <input
+                ref={cutFileInputRef}
+                type="file"
+                multiple
+                accept=".dxf,.dwg,.nc,.tap,.gcode,.ngc,.cnc,.iso,.crv,.crv3d,.art,.skp,.stl,.obj,.cdr,.ai,.eps,.svg,.pdf,.zip,.rar,.7z,.txt,*"
+                className="hidden"
+                onChange={(e) => {
+                  handleUploadCutFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                disabled={isUploadingCutFiles}
+                onClick={() => cutFileInputRef.current?.click()}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 disabled:opacity-50 text-white font-black text-xs inline-flex items-center gap-1.5 cursor-pointer shadow"
+              >
+                {isUploadingCutFiles ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Upload className="w-3.5 h-3.5" />
+                )}
+                <span>{isUploadingCutFiles ? "Enviando arquivo..." : "+ Selecionar Arquivo de Corte"}</span>
+              </button>
+            </div>
+
+            {/* Dropzone Interativa */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!isCutDropActive) setIsCutDropActive(true);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                  setIsCutDropActive(false);
+                }
+              }}
+              onDrop={async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsCutDropActive(false);
+                if (e.dataTransfer.files?.length > 0) {
+                  await handleUploadCutFiles(e.dataTransfer.files);
+                }
+              }}
+              onClick={() => cutFileInputRef.current?.click()}
+              className={`rounded-2xl border-2 border-dashed p-4 text-center cursor-pointer transition-all ${
+                isCutDropActive
+                  ? "border-emerald-400 bg-emerald-500/20 text-emerald-100 scale-[1.01]"
+                  : "border-slate-700 hover:border-emerald-500/60 bg-slate-900/70 text-slate-300"
+              }`}
+            >
+              <Upload className="w-5 h-5 mx-auto mb-1 text-emerald-400" />
+              <p className="text-xs font-black">
+                {isCutDropActive
+                  ? "Solte os arquivos aqui para salvar no card!"
+                  : "Arraste e solte os arquivos de corte aqui (ou clique para escolher do computador)"}
+              </p>
+              <p className="text-[10px] text-slate-400 mt-0.5">
+                Suporta DXF, NC, TAP, GCODE, CRV, SKP, CDR, AI, SVG, PDF, ZIP e múltiplos arquivos
+              </p>
+            </div>
+
+            {summary.cutFilesPreview.length > 0 && (
+              <div className="space-y-2">
+                {summary.cutFilesPreview.map((cf) => (
+                  <div
+                    key={cf.id}
+                    className="p-2.5 sm:px-3.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-emerald-500/45 flex items-center justify-between gap-3 flex-wrap"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <span className="px-2 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/45 text-emerald-300 font-mono text-[11px] font-black shrink-0">
+                        .{cf.extension}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-black text-white truncate">
+                          {cf.fileName}
+                        </p>
+                        <p className="text-[10px] text-slate-400 flex items-center gap-2 flex-wrap">
+                          {cf.sizeBytes ? <span>{formatFileBytesShort(cf.sizeBytes)}</span> : null}
+                          {cf.uploadedBy ? <span>• Enviado por {cf.uploadedBy}</span> : null}
+                          {cf.createdAt ? (
+                            <span>• {new Date(cf.createdAt).toLocaleString("pt-BR")}</span>
+                          ) : null}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <a
+                        href={cf.downloadUrl}
+                        download={cf.fileName}
+                        className="min-h-[36px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Baixar no PC</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveCutFile(cf.id)}
+                        className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-rose-600/30 border border-slate-700 hover:border-rose-500/50 text-slate-400 hover:text-rose-200 flex items-center justify-center cursor-pointer"
+                        title="Remover arquivo de corte"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Instruções O.S. + Fotos/Vídeos da Execução */}
           <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1381,6 +1565,61 @@ export function ProductionOrderModal({
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Histórico Completo de Auditoria deste Card (Tudo Que Foi Alterado) */}
+          <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-black uppercase text-[11px] text-amber-300 flex items-center gap-1.5">
+                <History className="w-4 h-4" />
+                <span>Histórico de Alterações (Logs deste Card • {cardAuditLog.length})</span>
+              </span>
+            </div>
+
+            {cardAuditLog.length === 0 ? (
+              <p className="text-xs text-slate-500 italic">
+                Todas as próximas alterações (movimentações, edições de specs, arquivos de corte, checklist e cronômetro) aparecerão aqui automaticamente.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                {cardAuditLog.map((logItem) => (
+                  <div
+                    key={logItem.id}
+                    className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-black text-white">
+                        {logItem.action}
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        <strong className="text-cyan-300">{logItem.actor}</strong> •{" "}
+                        {new Date(logItem.at).toLocaleString("pt-BR")}
+                      </span>
+                    </div>
+                    {logItem.details && (
+                      <p className="text-[11px] text-slate-300">{logItem.details}</p>
+                    )}
+                    {Array.isArray(logItem.changes) && logItem.changes.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {logItem.changes.map((chg, cIdx) => (
+                          <span
+                            key={`${logItem.id}_c_${cIdx}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-[10px] font-bold"
+                          >
+                            <span className="text-slate-400">{chg.label}:</span>
+                            {chg.from && (
+                              <span className="text-rose-300 line-through">{chg.from}</span>
+                            )}
+                            <ArrowRight className="w-2.5 h-2.5 text-cyan-400" />
+                            <span className="text-emerald-300">{chg.to || "—"}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

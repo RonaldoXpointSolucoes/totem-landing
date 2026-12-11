@@ -28,6 +28,11 @@ import {
   mergeProductionExecutionPatch,
   sanitizeOrderForProduction,
 } from "@/lib/production/sanitizeOrderForProduction";
+import {
+  appendCardAuditEntriesToExec,
+  buildOrderMutationAuditEntries,
+} from "@/lib/production/productionAudit";
+import { appendProductionAuditLogs } from "@/lib/production/productionAuditServer";
 import { logEcosystemEvent } from "@/lib/logging/ecosystemLogger";
 
 function safeParseJson(raw: unknown): Record<string, any> {
@@ -482,6 +487,37 @@ export async function PATCH(
       operatorName,
     });
 
+    const prevStageKeyBefore = resolveOrderProductionStage(baseOrder, activeColumns);
+    const prevStageTitle =
+      (activeColumns || []).find((c) => c.key === prevStageKeyBefore)?.title ||
+      prevStageKeyBefore ||
+      undefined;
+    const nextStageTitle = nextStage
+      ? (activeColumns || []).find((c) => c.key === nextStage)?.title || nextStage
+      : prevStageTitle;
+
+    const auditEntries = buildOrderMutationAuditEntries({
+      orderId: String(baseOrder.$id || id),
+      orderNumber: String(baseOrder.order_number || id),
+      customerName: String(baseOrder.customer_name || "Cliente"),
+      actor: operatorName,
+      prevStageTitle,
+      nextStageTitle,
+      stageChanged: Boolean(nextStage && nextStage !== prevStageKeyBefore),
+      prevItems: Array.isArray(baseOrder.items) ? baseOrder.items : [],
+      nextItems: updatedItemsForLocal || (Array.isArray(baseOrder.items) ? baseOrder.items : []),
+      prevExec: existingAddr?.executionOrder || {},
+      nextExec: mergedAddr?.executionOrder || {},
+      timerAction: body?.timerAction?.action ? String(body.timerAction.action) : undefined,
+    });
+
+    if (auditEntries.length > 0) {
+      mergedAddr.executionOrder = {
+        ...(mergedAddr.executionOrder || {}),
+        auditLog: appendCardAuditEntriesToExec(mergedAddr.executionOrder, auditEntries),
+      };
+    }
+
     const serializedAddr = JSON.stringify(mergedAddr);
 
     if (appwriteRes?.order?.$id) {
@@ -552,22 +588,26 @@ export async function PATCH(
     } catch {}
 
     try {
-      logEcosystemEvent({
-        category: "orders",
-        level: "info",
-        action: nextStage ? "Marcenaria Moveu Card" : "Marcenaria Atualizou O.S.",
-        target: `Pedido #${orderNumber}`,
-        details: nextStage
-          ? `Card movido para "${nextStage}" (${nextStatus}) na Marcenaria por ${operatorName}.`
-          : `Checklist, anexos ou comentários técnicos atualizados na Marcenaria por ${operatorName}.`,
-        actor: operatorName,
-        metadata: {
-          orderId: baseOrder.$id,
-          orderNumber,
-          nextStatus,
-          nextStage,
-        },
-      });
+      if (auditEntries.length > 0) {
+        await appendProductionAuditLogs(auditEntries);
+      } else {
+        logEcosystemEvent({
+          category: "orders",
+          level: "info",
+          action: nextStage ? "Marcenaria Moveu Card" : "Marcenaria Atualizou O.S.",
+          target: `Pedido #${orderNumber}`,
+          details: nextStage
+            ? `Card movido para "${nextStage}" (${nextStatus}) na Marcenaria por ${operatorName}.`
+            : `Dados atualizados na Marcenaria por ${operatorName}.`,
+          actor: operatorName,
+          metadata: {
+            orderId: baseOrder.$id,
+            orderNumber,
+            nextStatus,
+            nextStage,
+          },
+        });
+      }
     } catch {}
 
     const sanitized = sanitizeOrderForProduction(updatedMergedOrder, activeColumns);

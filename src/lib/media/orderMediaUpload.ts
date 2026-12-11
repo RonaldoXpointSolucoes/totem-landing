@@ -5,9 +5,36 @@ import { Client, Storage, ID, Permission, Role } from "node-appwrite";
 import { InputFile } from "node-appwrite/file";
 import { APPWRITE_CONFIG } from "@/lib/appwrite/config";
 
-const ORDER_MEDIA_BUCKET_ID = "order_execution_media";
+export const ORDER_MEDIA_BUCKET_ID = "order_execution_media";
+export const CNC_CUT_FILES_BUCKET_ID = "cnc_cut_files";
 
-function getServerStorage(): Storage {
+const CUT_FILE_EXTENSIONS = new Set([
+  ".dxf",
+  ".dwg",
+  ".nc",
+  ".tap",
+  ".gcode",
+  ".ngc",
+  ".cnc",
+  ".iso",
+  ".crv",
+  ".crv3d",
+  ".art",
+  ".skp",
+  ".stl",
+  ".obj",
+  ".cdr",
+  ".ai",
+  ".eps",
+  ".svg",
+  ".pdf",
+  ".zip",
+  ".rar",
+  ".7z",
+  ".txt",
+]);
+
+export function getOrderMediaServerStorage(): Storage {
   const client = new Client()
     .setEndpoint(APPWRITE_CONFIG.endpoint)
     .setProject(APPWRITE_CONFIG.projectId)
@@ -23,31 +50,60 @@ function getServerStorage(): Storage {
   return new Storage(client);
 }
 
-async function ensureOrderMediaBucket(storage: Storage) {
+async function ensureOrderMediaBucket(storage: Storage, isCutFileBucket: boolean) {
+  const bucketId = isCutFileBucket ? CNC_CUT_FILES_BUCKET_ID : ORDER_MEDIA_BUCKET_ID;
+  const bucketName = isCutFileBucket
+    ? "Arquivos de Corte CNC e Projetos (DXF, NC, CRV, PDF, ZIP)"
+    : "Anexos e Mídias da Ordem de Execução (Fotos e Vídeos)";
+
   try {
-    await storage.getBucket(ORDER_MEDIA_BUCKET_ID);
+    const existing = await storage.getBucket(bucketId);
+    if (
+      isCutFileBucket &&
+      Array.isArray(existing.allowedFileExtensions) &&
+      existing.allowedFileExtensions.length > 0
+    ) {
+      await storage.updateBucket(
+        bucketId,
+        bucketName,
+        [Permission.read(Role.any())],
+        false,
+        true,
+        100 * 1024 * 1024,
+        []
+      );
+    }
   } catch {
     await storage.createBucket(
-      ORDER_MEDIA_BUCKET_ID,
-      "Anexos e Mídias da Ordem de Execução (Fotos e Vídeos)",
+      bucketId,
+      bucketName,
       [Permission.read(Role.any())],
       false,
       true,
-      50 * 1024 * 1024,
-      ["jpg", "jpeg", "png", "webp", "gif", "svg", "mp4", "webm", "mov", "m4v", "ogg", "pdf"]
+      isCutFileBucket ? 100 * 1024 * 1024 : 50 * 1024 * 1024,
+      isCutFileBucket
+        ? []
+        : ["jpg", "jpeg", "png", "webp", "gif", "svg", "mp4", "webm", "mov", "m4v", "ogg", "pdf"]
     );
   }
 }
 
 /**
- * Executa upload persistente de foto/vídeo técnico para o bucket Appwrite e fallback local.
- * Reutilizado pelos endpoints administrativos (/api/admin/orders/media) e fabris (/api/production/media).
+ * Executa upload persistente de foto/vídeo técnico OU arquivo de corte CNC (.dxf, .nc, .crv, .pdf, etc.)
+ * para o bucket Appwrite + fallback local com URL de download direto.
  */
-export async function handleOrderExecutionMediaUpload(req: Request) {
+export async function handleOrderExecutionMediaUpload(
+  req: Request,
+  options?: { actorName?: string }
+) {
   try {
     const formData = await req.formData();
     const file = formData.get("file") as File | null;
     const caption = String(formData.get("caption") || "").trim();
+    const requestedCategory = String(formData.get("fileCategory") || "").trim().toLowerCase();
+    const uploadedBy = String(
+      formData.get("operatorName") || options?.actorName || "Marcenaria CNC"
+    ).trim();
     const orderNumber = String(formData.get("orderNumber") || "ORDER").replace(
       /[^a-zA-Z0-9_-]/g,
       ""
@@ -55,7 +111,7 @@ export async function handleOrderExecutionMediaUpload(req: Request) {
 
     if (!file || typeof file.arrayBuffer !== "function") {
       return NextResponse.json(
-        { ok: false, error: "Nenhum arquivo válido enviado para anexo da Ordem de Execução." },
+        { ok: false, error: "Nenhum arquivo válido enviado para o card." },
         { status: 400 }
       );
     }
@@ -65,7 +121,7 @@ export async function handleOrderExecutionMediaUpload(req: Request) {
     const buffer = Buffer.from(arrayBuffer);
 
     const rawName = file.name || `anexo-${Date.now()}`;
-    const ext = (path.extname(rawName) || ".png").toLowerCase();
+    const ext = (path.extname(rawName) || ".bin").toLowerCase();
     const cleanBase = path
       .basename(rawName, ext)
       .replace(/[^a-zA-Z0-9_-]/g, "_")
@@ -76,8 +132,16 @@ export async function handleOrderExecutionMediaUpload(req: Request) {
     const isVideo =
       mime.startsWith("video/") || [".mp4", ".webm", ".mov", ".m4v", ".ogg"].includes(ext);
     const isImage =
-      mime.startsWith("image/") || [".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg"].includes(ext);
-    const mediaType: "image" | "video" | "document" = isVideo
+      mime.startsWith("image/") || [".jpg", ".jpeg", ".png", ".webp", ".gif"].includes(ext);
+    const isCutFile =
+      requestedCategory === "cut_file" ||
+      (!isVideo && !isImage) ||
+      CUT_FILE_EXTENSIONS.has(ext);
+
+    const targetBucketId = isCutFile ? CNC_CUT_FILES_BUCKET_ID : ORDER_MEDIA_BUCKET_ID;
+    const mediaType: "image" | "video" | "cut_file" | "document" = isCutFile
+      ? "cut_file"
+      : isVideo
       ? "video"
       : isImage
       ? "image"
@@ -85,22 +149,24 @@ export async function handleOrderExecutionMediaUpload(req: Request) {
 
     let fileUrl = "";
     let fileId = `media_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    let storageBucketUsed = "";
 
     try {
-      const storage = getServerStorage();
-      await ensureOrderMediaBucket(storage);
+      const storage = getOrderMediaServerStorage();
+      await ensureOrderMediaBucket(storage, isCutFile);
 
       const appwriteFileId = ID.unique();
       const inputFile = InputFile.fromBuffer(uint8, safeFileName);
       const uploaded = await storage.createFile(
-        ORDER_MEDIA_BUCKET_ID,
+        targetBucketId,
         appwriteFileId,
         inputFile,
         [Permission.read(Role.any())]
       );
 
       fileId = uploaded.$id;
-      fileUrl = `${APPWRITE_CONFIG.endpoint}/storage/buckets/${ORDER_MEDIA_BUCKET_ID}/files/${uploaded.$id}/view?project=${APPWRITE_CONFIG.projectId}`;
+      storageBucketUsed = targetBucketId;
+      fileUrl = `${APPWRITE_CONFIG.endpoint}/storage/buckets/${targetBucketId}/files/${uploaded.$id}/view?project=${APPWRITE_CONFIG.projectId}`;
     } catch (storageErr: any) {
       console.warn(
         "Aviso ao enviar para Appwrite Storage (usando fallback local):",
@@ -108,15 +174,16 @@ export async function handleOrderExecutionMediaUpload(req: Request) {
       );
     }
 
+    const subFolder = isCutFile ? "cut-files" : "orders";
     try {
-      const uploadsDir = path.join(process.cwd(), "public", "uploads", "orders");
+      const uploadsDir = path.join(process.cwd(), "public", "uploads", subFolder);
       if (!fs.existsSync(uploadsDir)) {
         fs.mkdirSync(uploadsDir, { recursive: true });
       }
       const localFilePath = path.join(uploadsDir, safeFileName);
       fs.writeFileSync(localFilePath, buffer);
       if (!fileUrl) {
-        fileUrl = `/uploads/orders/${safeFileName}`;
+        fileUrl = `/uploads/${subFolder}/${safeFileName}`;
       }
     } catch (localErr) {
       console.warn("Aviso ao salvar cópia local do anexo:", localErr);
@@ -124,28 +191,42 @@ export async function handleOrderExecutionMediaUpload(req: Request) {
 
     if (!fileUrl) {
       return NextResponse.json(
-        { ok: false, error: "Não foi possível armazenar o arquivo de mídia." },
+        { ok: false, error: "Não foi possível armazenar o arquivo enviado." },
         { status: 500 }
       );
     }
+
+    const downloadParams = new URLSearchParams();
+    if (storageBucketUsed) downloadParams.set("bucket", storageBucketUsed);
+    downloadParams.set("fileId", fileId);
+    downloadParams.set("name", rawName);
+    downloadParams.set("local", `${subFolder}/${safeFileName}`);
+    const downloadUrl = `/api/production/cut-files/download?${downloadParams.toString()}`;
 
     return NextResponse.json({
       ok: true,
       attachment: {
         id: fileId,
         type: mediaType,
+        category: isCutFile ? "cut_file" : "bench_media",
+        extension: ext.replace(".", "").toUpperCase() || "ARQ",
+        bucketId: storageBucketUsed || undefined,
+        storageFileId: storageBucketUsed ? fileId : undefined,
+        localFileName: `${subFolder}/${safeFileName}`,
         url: fileUrl,
+        downloadUrl,
         fileName: rawName,
-        mimeType: file.type || (isVideo ? "video/mp4" : "image/png"),
+        mimeType: file.type || "application/octet-stream",
         sizeBytes: file.size || buffer.length,
         caption: caption || rawName,
+        uploadedBy,
         createdAt: new Date().toISOString(),
       },
     });
   } catch (error: any) {
-    console.error("Erro no upload de mídia da Ordem de Execução:", error);
+    console.error("Erro no upload de arquivo/mídia da Ordem de Execução:", error);
     return NextResponse.json(
-      { ok: false, error: "Falha ao processar upload de mídia: " + (error?.message || "Erro interno") },
+      { ok: false, error: "Falha ao processar upload: " + (error?.message || "Erro interno") },
       { status: 500 }
     );
   }

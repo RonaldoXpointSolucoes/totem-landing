@@ -455,6 +455,59 @@ export default function ProductionPwaPage() {
     setTimeout(() => setFeedbackMsg(null), 3200);
   };
 
+  const handleUploadCutFiles = async (orderId: string, files: FileList | File[]) => {
+    const targetOrder = orders.find((o) => o.$id === orderId);
+    const fileArr = Array.from(files || []);
+    if (!targetOrder || fileArr.length === 0) return;
+
+    const uploaded: any[] = [];
+    for (const file of fileArr) {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("fileCategory", "cut_file");
+      fd.append("orderNumber", targetOrder.order_number || "OP");
+      fd.append("operatorName", operatorName || "Marcenaria CNC");
+      fd.append("caption", file.name);
+      const res = await fetch("/api/production/media", { method: "POST", body: fd });
+      const json = await res.json();
+      if (json.ok && json.attachment) {
+        uploaded.push(json.attachment);
+      }
+    }
+
+    if (uploaded.length === 0) {
+      setFeedbackMsg({
+        type: "error",
+        text: "Não foi possível enviar o arquivo de corte. Tente novamente.",
+      });
+      setTimeout(() => setFeedbackMsg(null), 4000);
+      return;
+    }
+
+    const prevCutFiles = Array.isArray(targetOrder.delivery_address?.executionOrder?.cutFiles)
+      ? targetOrder.delivery_address!.executionOrder!.cutFiles
+      : [];
+    const nextCutFiles = [...uploaded, ...prevCutFiles];
+
+    const resPatch = await fetch(`/api/production/orders/${orderId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        executionOrderPatch: { cutFiles: nextCutFiles },
+        operatorName,
+      }),
+    });
+    const jsonPatch = await resPatch.json();
+    if (jsonPatch.ok && jsonPatch.order) {
+      setOrders((curr) => curr.map((o) => (o.$id === orderId ? jsonPatch.order : o)));
+      setFeedbackMsg({
+        type: "ok",
+        text: `📐 ${uploaded.length} arquivo(s) de corte salvo(s) no card #${targetOrder.order_number}!`,
+      });
+      setTimeout(() => setFeedbackMsg(null), 3500);
+    }
+  };
+
   const handleSaveColumns = async (
     nextColumns: ProductionStageColumnDef[],
     nextBoardTitle?: string
@@ -1079,6 +1132,7 @@ export default function ProductionPwaPage() {
             onMoveStage={handleMoveStage}
             onSaveMetadata={handleSaveMetadata}
             onQuickEditItemSpecs={handleQuickEditItemSpecs}
+            onUploadCutFiles={handleUploadCutFiles}
             onTimerAction={handleTimerAction}
             onUpdateAssignees={handleUpdateAssignees}
             onSaveTeamMembers={handleSaveTeamMembers}

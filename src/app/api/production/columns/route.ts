@@ -13,6 +13,8 @@ import {
 } from "@/lib/production/productionStages";
 import { listAllOrdersAdmin, updateOrderAdmin } from "@/lib/appwrite/server";
 import { getAllLocalOrders, updateLocalOrderAdmin } from "@/lib/orders/orderStore";
+import { createProductionAuditEntry } from "@/lib/production/productionAudit";
+import { appendProductionAuditLogs } from "@/lib/production/productionAuditServer";
 import { logEcosystemEvent } from "@/lib/logging/ecosystemLogger";
 
 function safeParseAddr(raw: unknown): Record<string, any> {
@@ -66,14 +68,14 @@ export async function PUT(req: Request) {
     );
 
     try {
-      logEcosystemEvent({
-        category: "orders",
-        level: "info",
-        action: body?.resetDefault ? "Listas Produção Restauradas" : "Listas Produção Atualizadas",
-        target: "PWA /producao",
-        details: `Fluxo atualizado com ${saved.columns.length} listas por ${session.operatorLabel}.`,
-        actor: session.operatorLabel || "Marcenaria",
-      });
+      await appendProductionAuditLogs([
+        createProductionAuditEntry({
+          actor: session.operatorLabel || "Marcenaria",
+          scope: "board",
+          action: body?.resetDefault ? "Listas Produção Restauradas" : "Listas Produção Atualizadas",
+          details: `Estrutura do quadro atualizada (${saved.columns.length} listas • título "${saved.boardTitle}").`,
+        }),
+      ]);
     } catch {}
 
     return NextResponse.json({
@@ -139,14 +141,15 @@ export async function POST(req: Request) {
     );
 
     try {
-      logEcosystemEvent({
-        category: "orders",
-        level: "info",
-        action: "Nova Lista Criada",
-        target: newCol.title,
-        details: `Lista "${newCol.title}" (${newCol.key}) adicionada na posição ${insertIdx + 1}.`,
-        actor: session.operatorLabel || "Marcenaria",
-      });
+      await appendProductionAuditLogs([
+        createProductionAuditEntry({
+          actor: session.operatorLabel || "Marcenaria",
+          scope: "board",
+          action: "Nova Lista Criada",
+          details: `Lista "${newCol.title}" (${newCol.key}) adicionada na posição ${insertIdx + 1}.`,
+          changes: [{ field: "columns", label: "Nova Lista", from: "—", to: newCol.title }],
+        }),
+      ]);
     } catch {}
 
     return NextResponse.json({
@@ -228,6 +231,46 @@ export async function PATCH(req: Request) {
       nextCols,
       session.operatorLabel || "Marcenaria / Gestão"
     );
+
+    try {
+      const colChanges: Array<{ field: string; label: string; from?: string; to?: string }> = [];
+      if (existing.title !== updatedCol.title) {
+        colChanges.push({ field: "title", label: "Nome da Lista", from: existing.title, to: updatedCol.title });
+      }
+      if (Boolean(existing.collapsed) !== Boolean(updatedCol.collapsed)) {
+        colChanges.push({
+          field: "collapsed",
+          label: "Visualização",
+          from: existing.collapsed ? "Dobrada" : "Expandida",
+          to: updatedCol.collapsed ? "Dobrada" : "Expandida",
+        });
+      }
+      if (targetIdx !== idx) {
+        colChanges.push({
+          field: "position",
+          label: "Posição",
+          from: `${idx + 1}ª`,
+          to: `${targetIdx + 1}ª`,
+        });
+      }
+      if (colChanges.length === 0) {
+        colChanges.push({ field: "column", label: "Lista", from: existing.title, to: updatedCol.title });
+      }
+      await appendProductionAuditLogs([
+        createProductionAuditEntry({
+          actor: session.operatorLabel || "Marcenaria",
+          scope: "board",
+          action:
+            Boolean(existing.collapsed) !== Boolean(updatedCol.collapsed) && colChanges.length === 1
+              ? updatedCol.collapsed
+                ? `Lista Dobrada: ${updatedCol.shortTitle}`
+                : `Lista Expandida: ${updatedCol.shortTitle}`
+              : `Lista Editada: ${updatedCol.title}`,
+          details: colChanges.map((c) => `${c.label}: ${c.from || "—"} → ${c.to || "—"}`).join(" • "),
+          changes: colChanges,
+        }),
+      ]);
+    } catch {}
 
     return NextResponse.json({
       ok: true,
@@ -325,11 +368,27 @@ export async function DELETE(req: Request) {
       }
     }
 
+    const removedCol = currentCols[idx];
     const nextCols = currentCols.filter((c) => c.key !== key);
     const saved = await saveProductionColumns(
       nextCols,
       session.operatorLabel || "Marcenaria / Gestão"
     );
+
+    try {
+      await appendProductionAuditLogs([
+        createProductionAuditEntry({
+          actor: session.operatorLabel || "Marcenaria",
+          scope: "board",
+          action: `Lista Excluída: ${removedCol.title}`,
+          details:
+            affected.length > 0
+              ? `Lista removida e ${affected.length} card(s) migrado(s).`
+              : `Lista vazia "${removedCol.title}" removida.`,
+          changes: [{ field: "columns", label: "Lista Removida", from: removedCol.title, to: "Removida" }],
+        }),
+      ]);
+    } catch {}
 
     return NextResponse.json({
       ok: true,

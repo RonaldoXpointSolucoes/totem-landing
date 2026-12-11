@@ -35,6 +35,18 @@ export interface ProductionAttachmentPreview {
   type: "image" | "video" | "document";
 }
 
+export interface ProductionCutFilePreview {
+  id: string;
+  fileName: string;
+  extension: string;
+  sizeBytes?: number;
+  url: string;
+  downloadUrl: string;
+  caption?: string;
+  uploadedBy?: string;
+  createdAt?: string;
+}
+
 export interface ProductionOrderVisualSummary {
   totalUnits: number;
   isMultiUnit: boolean;
@@ -46,6 +58,8 @@ export interface ProductionOrderVisualSummary {
   customerNotes: string;
   attachmentCount: number;
   attachmentsPreview: ProductionAttachmentPreview[];
+  cutFileCount: number;
+  cutFilesPreview: ProductionCutFilePreview[];
 }
 
 export function cleanDisplayLabel(text?: string | null): string {
@@ -467,9 +481,54 @@ export function extractProductionCardSummary(
 
   const customerNotes = cleanDisplayLabel(addr?.customerNotes || "");
   const attachmentsPreview: ProductionAttachmentPreview[] = [];
+  const cutFilesMap = new Map<string, ProductionCutFilePreview>();
+
+  const pushCutFileCandidate = (cf: any) => {
+    if (!cf || (!cf.url && !cf.downloadUrl && !cf.storageFileId && !cf.localFileName)) return;
+    const rawName = String(cf.fileName || cf.caption || "arquivo-corte.dxf");
+    const ext =
+      String(cf.extension || "").replace(/^\./, "").toUpperCase() ||
+      (rawName.includes(".") ? rawName.split(".").pop()?.toUpperCase() || "ARQ" : "ARQ");
+    const id = String(cf.id || `${rawName}_${cf.createdAt || ""}`);
+    let downloadUrl = String(cf.downloadUrl || "").trim();
+    if (!downloadUrl) {
+      const qs = new URLSearchParams();
+      if (cf.bucketId) qs.set("bucket", String(cf.bucketId));
+      if (cf.storageFileId || cf.id) qs.set("fileId", String(cf.storageFileId || cf.id));
+      qs.set("name", rawName);
+      if (cf.localFileName) qs.set("local", String(cf.localFileName));
+      downloadUrl = qs.has("bucket") || qs.has("local")
+        ? `/api/production/cut-files/download?${qs.toString()}`
+        : String(cf.url || "");
+    }
+    if (order?.$id && downloadUrl.startsWith("/api/production/cut-files/download") && !downloadUrl.includes("orderId=")) {
+      downloadUrl += `&orderId=${encodeURIComponent(String(order.$id))}&orderNumber=${encodeURIComponent(String(order.order_number || ""))}`;
+    }
+    cutFilesMap.set(id, {
+      id,
+      fileName: rawName,
+      extension: ext,
+      sizeBytes: typeof cf.sizeBytes === "number" ? cf.sizeBytes : undefined,
+      url: String(cf.url || downloadUrl),
+      downloadUrl,
+      caption: cf.caption ? String(cf.caption) : undefined,
+      uploadedBy: cf.uploadedBy ? String(cf.uploadedBy) : undefined,
+      createdAt: cf.createdAt ? String(cf.createdAt) : undefined,
+    });
+  };
+
+  if (Array.isArray(addr?.executionOrder?.cutFiles)) {
+    for (const cf of addr.executionOrder.cutFiles) {
+      pushCutFileCandidate(cf);
+    }
+  }
 
   if (Array.isArray(addr?.executionOrder?.attachments)) {
     for (const att of addr.executionOrder.attachments) {
+      if (att?.category === "cut_file" || att?.type === "cut_file") {
+        pushCutFileCandidate(att);
+        continue;
+      }
       if (att?.url) {
         attachmentsPreview.push({
           url: String(att.url),
@@ -603,6 +662,8 @@ export function extractProductionCardSummary(
     addr?.executionOrder?.priority === "urgent" ||
     itemsSummary.some((it) => it.isOutOfStandard || it.monitorRemoved || it.printerRemoved);
 
+  const cutFilesPreview = Array.from(cutFilesMap.values());
+
   return {
     totalUnits,
     isMultiUnit: totalUnits > 1,
@@ -614,5 +675,7 @@ export function extractProductionCardSummary(
     customerNotes,
     attachmentCount: attachmentsPreview.length,
     attachmentsPreview,
+    cutFileCount: cutFilesPreview.length,
+    cutFilesPreview,
   };
 }

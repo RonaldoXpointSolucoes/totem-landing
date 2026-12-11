@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpDown,
   BarChart3,
@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   Flame,
+  History,
   LayoutGrid,
   LayoutList,
   Maximize,
@@ -50,6 +51,7 @@ import { ProductionOrderModal } from "./ProductionOrderModal";
 import { ProductionListManagerModal } from "./ProductionListManagerModal";
 import { ProductionAnalyticsModal } from "./ProductionAnalyticsModal";
 import { ProductionTeamManagerModal } from "./ProductionTeamManagerModal";
+import { ProductionAuditLogModal } from "./ProductionAuditLogModal";
 import {
   ProductionQuickSpecModal,
   ProductionQuickSpecPatch,
@@ -92,6 +94,7 @@ export interface ProductionKanbanBoardProps {
     orderId: string,
     patch: ProductionQuickSpecPatch
   ) => Promise<void>;
+  onUploadCutFiles?: (orderId: string, files: FileList | File[]) => Promise<void>;
   onTimerAction?: (
     orderId: string,
     action: "start" | "pause" | "finish" | "set_start" | "reset",
@@ -174,6 +177,7 @@ export function ProductionKanbanBoard({
   onMoveStage,
   onSaveMetadata,
   onQuickEditItemSpecs,
+  onUploadCutFiles,
   onTimerAction,
   onUpdateAssignees,
   onSaveTeamMembers,
@@ -226,8 +230,19 @@ export function ProductionKanbanBoard({
   >({});
 
   const [draggedOrderId, setDraggedOrderId] = useState<string | null>(null);
+  const draggedOrderIdRef = useRef<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<ProductionStageKey | null>(null);
+  const [dropSlot, setDropSlot] = useState<{
+    stageKey: ProductionStageKey;
+    insertIndex: number;
+  } | null>(null);
   const [draggingColumnKey, setDraggingColumnKey] = useState<string | null>(null);
+  const draggingColumnKeyRef = useRef<string | null>(null);
+  const [columnDropSide, setColumnDropSide] = useState<{
+    targetKey: string;
+    side: "before" | "after";
+  } | null>(null);
+  const boardViewportRef = useRef<HTMLDivElement | null>(null);
   const [celebratingId, setCelebratingId] = useState<string | null>(null);
 
   const [activeModalOrderId, setActiveModalOrderId] = useState<string | null>(null);
@@ -238,9 +253,23 @@ export function ProductionKanbanBoard({
   const [printingOrderId, setPrintingOrderId] = useState<string | null>(null);
   const [zoomPhoto, setZoomPhoto] = useState<{ url: string; title: string } | null>(null);
   const [showAnalyticsModal, setShowAnalyticsModal] = useState(false);
+  const [showLogsModal, setShowLogsModal] = useState(false);
   const [showTeamManager, setShowTeamManager] = useState(false);
   const [showListManager, setShowListManager] = useState(false);
   const [listManagerFocusKey, setListManagerFocusKey] = useState<string | null>(null);
+
+  const isFileTransfer = (e: React.DragEvent) =>
+    Array.from(e.dataTransfer?.types || []).includes("Files");
+
+  const clearAllDragStates = () => {
+    draggedOrderIdRef.current = null;
+    draggingColumnKeyRef.current = null;
+    setDraggedOrderId(null);
+    setDragOverStage(null);
+    setDropSlot(null);
+    setDraggingColumnKey(null);
+    setColumnDropSide(null);
+  };
 
   const workshopIntel = useMemo(
     () => computeWorkshopForecastAndTeamIntel(orders, activeColumns, teamMembers),
@@ -480,14 +509,22 @@ export function ProductionKanbanBoard({
     await onColumnsChange(cloned, boardTitle);
   };
 
-  const handleReorderColumnToTarget = async (sourceKey: string, targetKey: string) => {
+  const handleReorderColumnToTarget = async (
+    sourceKey: string,
+    targetKey: string,
+    side: "before" | "after" = "before"
+  ) => {
     if (!onColumnsChange || !sourceKey || sourceKey === targetKey) return;
     const fromIdx = activeColumns.findIndex((c) => c.key === sourceKey);
-    const toIdx = activeColumns.findIndex((c) => c.key === targetKey);
-    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const rawToIdx = activeColumns.findIndex((c) => c.key === targetKey);
+    if (fromIdx < 0 || rawToIdx < 0) return;
+    const insertAt = side === "after" ? rawToIdx + 1 : rawToIdx;
     const cloned = [...activeColumns];
     const [moved] = cloned.splice(fromIdx, 1);
-    cloned.splice(toIdx, 0, moved);
+    const adj = fromIdx < insertAt ? insertAt - 1 : insertAt;
+    const nextIdx = Math.max(0, Math.min(cloned.length, adj));
+    if (nextIdx === fromIdx) return;
+    cloned.splice(nextIdx, 0, moved);
     await onColumnsChange(cloned, boardTitle);
   };
 
@@ -557,43 +594,63 @@ export function ProductionKanbanBoard({
     await onReorderColumn(stageKey, nextIds);
   };
 
-  const handleDropOnCard = async (
+  const handleDropAtSlot = async (
     e: React.DragEvent<HTMLDivElement>,
     stageKey: ProductionStageKey,
     colOrders: SanitizedProductionOrder[],
-    targetOrderId: string
+    explicitInsertIndex?: number
   ) => {
+    if (isFileTransfer(e)) return;
     const droppedColKey =
-      e.dataTransfer.getData("application/x-production-column") || draggingColumnKey;
+      e.dataTransfer.getData("application/x-production-column") ||
+      draggingColumnKeyRef.current ||
+      draggingColumnKey;
     if (droppedColKey) return;
 
     e.preventDefault();
     e.stopPropagation();
-    setDragOverStage(null);
-    const sourceOrderId = e.dataTransfer.getData("text/plain") || draggedOrderId;
-    setDraggedOrderId(null);
-    if (!sourceOrderId || sourceOrderId === targetOrderId) return;
+
+    const sourceOrderId =
+      e.dataTransfer.getData("application/x-production-order") ||
+      e.dataTransfer.getData("text/plain") ||
+      draggedOrderIdRef.current ||
+      draggedOrderId;
+
+    const resolvedInsertIdx =
+      typeof explicitInsertIndex === "number"
+        ? explicitInsertIndex
+        : dropSlot?.stageKey === stageKey
+        ? dropSlot.insertIndex
+        : colOrders.length;
+
+    clearAllDragStates();
+    if (!sourceOrderId) return;
+
+    const sourceOrder = orders.find((o) => o.$id === sourceOrderId);
+    if (!sourceOrder) return;
 
     const currentIds = colOrders.map((o) => o.$id);
-    const targetIdx = currentIds.indexOf(targetOrderId);
     const sourceIdxInCol = currentIds.indexOf(sourceOrderId);
+    const withoutSource = currentIds.filter((id) => id !== sourceOrderId);
+    const adjustedIndex =
+      sourceIdxInCol >= 0 && sourceIdxInCol < resolvedInsertIdx
+        ? resolvedInsertIdx - 1
+        : resolvedInsertIdx;
+    const targetIdx = Math.max(0, Math.min(withoutSource.length, adjustedIndex));
+    withoutSource.splice(targetIdx, 0, sourceOrderId);
 
-    if (sourceIdxInCol >= 0) {
-      if (!onReorderColumn || targetIdx < 0) return;
-      const nextIds = [...currentIds];
-      const [moved] = nextIds.splice(sourceIdxInCol, 1);
-      nextIds.splice(targetIdx, 0, moved);
-      setColumnSortBy((prev) => ({ ...prev, [stageKey]: "odoo_order" }));
-      await onReorderColumn(stageKey, nextIds);
-      return;
+    setColumnSortBy((prev) => ({ ...prev, [stageKey]: "odoo_order" }));
+
+    if (sourceOrder.production_stage !== stageKey) {
+      if (["ready_collection", "ready_pickup", "dispatched"].includes(stageKey)) {
+        setCelebratingId(sourceOrderId);
+        setTimeout(() => setCelebratingId(null), 1600);
+      }
+      await onMoveStage(sourceOrderId, stageKey);
     }
 
-    await handleMove(sourceOrderId, stageKey);
-    if (onReorderColumn && targetIdx >= 0) {
-      const nextIds = [...currentIds];
-      nextIds.splice(targetIdx, 0, sourceOrderId);
-      setColumnSortBy((prev) => ({ ...prev, [stageKey]: "odoo_order" }));
-      await onReorderColumn(stageKey, nextIds);
+    if (onReorderColumn) {
+      await onReorderColumn(stageKey, withoutSource);
     }
   };
 
@@ -747,6 +804,16 @@ export function ProductionKanbanBoard({
               >
                 <BarChart3 className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Analytics</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowLogsModal(true)}
+                className="min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border bg-slate-900 text-amber-300 border-amber-500/40 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition-all"
+                title="Ver Histórico de Alterações (Logs de Auditoria)"
+              >
+                <History className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Logs</span>
               </button>
 
               {onSaveTeamMembers && (
@@ -927,6 +994,16 @@ export function ProductionKanbanBoard({
               >
                 <BarChart3 className="w-3.5 h-3.5" />
                 <span>Analytics</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowLogsModal(true)}
+                className="min-h-[32px] px-2.5 py-1 rounded-xl bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/45 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                title="Ver Histórico Completo de Logs e Alterações"
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>Logs</span>
               </button>
 
               {onSaveTeamMembers && (
@@ -1194,6 +1271,16 @@ export function ProductionKanbanBoard({
                 <span>Analytics</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => setShowLogsModal(true)}
+                className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border-amber-500/45 inline-flex items-center gap-1 cursor-pointer transition-all"
+                title="Ver Histórico Completo de Logs e Alterações"
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>Logs</span>
+              </button>
+
               {onSaveTeamMembers && (
                 <button
                   type="button"
@@ -1284,7 +1371,18 @@ export function ProductionKanbanBoard({
       )}
 
       {/* QUADRO DE COLUNAS KANBAN */}
-      <div className={boardColumnsViewportClass}>
+      <div
+        ref={boardViewportRef}
+        onDragOver={(e) => {
+          if (isFileTransfer(e)) return;
+          const vp = boardViewportRef.current;
+          if (!vp || (!draggedOrderIdRef.current && !draggingColumnKeyRef.current)) return;
+          const rect = vp.getBoundingClientRect();
+          if (e.clientX < rect.left + 64) vp.scrollLeft -= 18;
+          else if (e.clientX > rect.right - 64) vp.scrollLeft += 18;
+        }}
+        className={boardColumnsViewportClass}
+      >
         {columnsWithData.map(({ stageCol, sortMode, colOrders, totalColUnits }, colIdx) => {
           const isManuallyCollapsed =
             collapsedColumns[stageCol.key] !== undefined
@@ -1295,6 +1393,8 @@ export function ProductionKanbanBoard({
           const isSlimRail = isManuallyCollapsed || isTvEmptyRail;
 
           const isDropTarget = dragOverStage === stageCol.key;
+          const colDropIndicatorSide =
+            columnDropSide?.targetKey === stageCol.key ? columnDropSide.side : null;
           const prevStage = colIdx > 0 ? activeColumns[colIdx - 1] : null;
           const nextStage =
             colIdx < activeColumns.length - 1
@@ -1328,14 +1428,30 @@ export function ProductionKanbanBoard({
               <div
                 key={stageCol.key}
                 onDragOver={(e) => {
+                  if (isFileTransfer(e)) return;
                   e.preventDefault();
+                  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
                   if (dragOverStage !== stageCol.key) setDragOverStage(stageCol.key);
+                  if (!dropSlot || dropSlot.stageKey !== stageCol.key) {
+                    setDropSlot({ stageKey: stageCol.key, insertIndex: 0 });
+                  }
                 }}
-                onDragLeave={() => setDragOverStage(null)}
-                onDrop={(e) => {
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setDragOverStage(null);
+                    setDropSlot(null);
+                  }
+                }}
+                onDrop={async (e) => {
+                  if (isFileTransfer(e)) return;
                   e.preventDefault();
-                  const orderId = e.dataTransfer.getData("text/plain") || draggedOrderId;
-                  if (orderId) handleMove(orderId, stageCol.key);
+                  const orderId =
+                    e.dataTransfer.getData("application/x-production-order") ||
+                    e.dataTransfer.getData("text/plain") ||
+                    draggedOrderIdRef.current ||
+                    draggedOrderId;
+                  clearAllDragStates();
+                  if (orderId) await handleMove(orderId, stageCol.key);
                 }}
                 onClick={() => {
                   if (isManuallyCollapsed) {
@@ -1376,48 +1492,74 @@ export function ProductionKanbanBoard({
             <div
               key={stageCol.key}
               onDragOver={(e) => {
+                if (isFileTransfer(e)) return;
                 e.preventDefault();
+                if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+
+                const activeColDrag = draggingColumnKeyRef.current || draggingColumnKey;
+                if (activeColDrag && activeColDrag !== stageCol.key) {
+                  const colRect = e.currentTarget.getBoundingClientRect();
+                  const side = e.clientX < colRect.left + colRect.width / 2 ? "before" : "after";
+                  if (
+                    !columnDropSide ||
+                    columnDropSide.targetKey !== stageCol.key ||
+                    columnDropSide.side !== side
+                  ) {
+                    setColumnDropSide({ targetKey: stageCol.key, side });
+                  }
+                  return;
+                }
+
                 if (dragOverStage !== stageCol.key) setDragOverStage(stageCol.key);
               }}
               onDragLeave={(e) => {
                 if (!e.currentTarget.contains(e.relatedTarget as Node)) {
                   setDragOverStage(null);
+                  if (dropSlot?.stageKey === stageCol.key) setDropSlot(null);
+                  if (columnDropSide?.targetKey === stageCol.key) setColumnDropSide(null);
                 }
               }}
               onDrop={async (e) => {
+                if (isFileTransfer(e)) return;
                 e.preventDefault();
-                setDragOverStage(null);
                 const droppedColKey =
-                  e.dataTransfer.getData("application/x-production-column") || draggingColumnKey;
+                  e.dataTransfer.getData("application/x-production-column") ||
+                  draggingColumnKeyRef.current ||
+                  draggingColumnKey;
                 if (droppedColKey) {
-                  setDraggingColumnKey(null);
-                  await handleReorderColumnToTarget(droppedColKey, stageCol.key);
+                  const side =
+                    columnDropSide?.targetKey === stageCol.key ? columnDropSide.side : "before";
+                  clearAllDragStates();
+                  await handleReorderColumnToTarget(droppedColKey, stageCol.key, side);
                   return;
                 }
-                const orderId = e.dataTransfer.getData("text/plain") || draggedOrderId;
-                if (orderId) handleMove(orderId, stageCol.key);
+                const insertIdx =
+                  dropSlot?.stageKey === stageCol.key ? dropSlot.insertIndex : colOrders.length;
+                await handleDropAtSlot(e, stageCol.key, colOrders, insertIdx);
               }}
               className={`${visibilityClass} shrink-0 rounded-2xl bg-slate-950/90 border-2 border-t-4 ${
                 stageCol.borderTopClass
-              } flex flex-col md:h-full transition-all duration-200 shadow-xl ${
-                isDropTarget
-                  ? "border-cyan-400 ring-4 ring-cyan-500/25 scale-[1.01]"
+              } flex flex-col md:h-full transition-all duration-150 shadow-xl ${
+                colDropIndicatorSide === "before"
+                  ? "border-l-4 border-l-cyan-400 ring-4 ring-cyan-500/25"
+                  : colDropIndicatorSide === "after"
+                  ? "border-r-4 border-r-cyan-400 ring-4 ring-cyan-500/25"
+                  : isDropTarget
+                  ? "border-cyan-400 ring-4 ring-cyan-500/25"
                   : "border-slate-800/90"
-              } ${draggingColumnKey === stageCol.key ? "opacity-60" : ""}`}
+              } ${draggingColumnKey === stageCol.key ? "opacity-50 scale-[0.98]" : ""}`}
             >
               {/* Cabeçalho da Coluna em 2 linhas nítidas (nunca trunca título) */}
               <div
                 draggable={!tvMode && Boolean(onColumnsChange)}
                 onDragStart={(e) => {
                   if (tvMode || !onColumnsChange) return;
+                  draggingColumnKeyRef.current = stageCol.key;
                   setDraggingColumnKey(stageCol.key);
                   e.dataTransfer.setData("application/x-production-column", stageCol.key);
                   e.dataTransfer.effectAllowed = "move";
                 }}
-                onDragEnd={() => {
-                  setDraggingColumnKey(null);
-                  setDragOverStage(null);
-                }}
+                onDragEnd={clearAllDragStates}
                 title={!tvMode && onColumnsChange ? "Arraste o topo da lista para reordenar" : undefined}
                 className={`p-2.5 sm:px-3 sm:py-2.5 rounded-t-xl bg-gradient-to-b ${stageCol.headerGradientClass} border-b border-slate-800 space-y-1.5 shrink-0 ${
                   !tvMode && onColumnsChange ? "cursor-grab active:cursor-grabbing" : ""
@@ -1575,88 +1717,203 @@ export function ProductionKanbanBoard({
                 </div>
               </div>
 
-              {/* Lista de Cards com Scroll Interno Isolado (grid dentro de wrapper evita crush vertical) */}
-              <div className="p-2.5 overflow-y-auto flex-1 min-h-0">
+              {/* Lista de Cards com Scroll Interno Isolado + Auto-scroll e Marcador de Inserção Preciso */}
+              <div
+                onDragOver={(e) => {
+                  if (isFileTransfer(e)) return;
+                  const activeColDrag = draggingColumnKeyRef.current || draggingColumnKey;
+                  if (activeColDrag) return;
+                  e.preventDefault();
+                  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+
+                  const contRect = e.currentTarget.getBoundingClientRect();
+                  if (e.clientY < contRect.top + 48) e.currentTarget.scrollTop -= 14;
+                  else if (e.clientY > contRect.bottom - 48) e.currentTarget.scrollTop += 14;
+
+                  if (dragOverStage !== stageCol.key) setDragOverStage(stageCol.key);
+
+                  // Se o ponteiro estiver sobre o fundo vazio abaixo dos cards, aponta para o final da lista
+                  if (e.target === e.currentTarget || e.target === e.currentTarget.firstElementChild) {
+                    const tailIdx = colOrders.length;
+                    if (
+                      !dropSlot ||
+                      dropSlot.stageKey !== stageCol.key ||
+                      dropSlot.insertIndex !== tailIdx
+                    ) {
+                      setDropSlot({ stageKey: stageCol.key, insertIndex: tailIdx });
+                    }
+                  }
+                }}
+                onDrop={async (e) => {
+                  if (isFileTransfer(e)) return;
+                  const activeColDrag = draggingColumnKeyRef.current || draggingColumnKey;
+                  if (activeColDrag) return;
+                  const targetInsert =
+                    dropSlot?.stageKey === stageCol.key ? dropSlot.insertIndex : colOrders.length;
+                  await handleDropAtSlot(e, stageCol.key, colOrders, targetInsert);
+                }}
+                className="p-2.5 overflow-y-auto flex-1 min-h-0"
+              >
                 {colOrders.length === 0 ? (
                   <div
-                    className={`py-10 px-4 rounded-xl border-2 border-dashed text-center ${
+                    onDragOver={(e) => {
+                      if (isFileTransfer(e)) return;
+                      e.preventDefault();
+                      if (dragOverStage !== stageCol.key) setDragOverStage(stageCol.key);
+                      if (!dropSlot || dropSlot.stageKey !== stageCol.key || dropSlot.insertIndex !== 0) {
+                        setDropSlot({ stageKey: stageCol.key, insertIndex: 0 });
+                      }
+                    }}
+                    className={`py-10 px-4 rounded-xl border-2 border-dashed text-center transition-all ${
                       isDropTarget
-                        ? "border-cyan-400 bg-cyan-500/15 text-cyan-200"
+                        ? "border-cyan-400 bg-cyan-500/20 text-cyan-200 ring-2 ring-cyan-400/30"
                         : "border-slate-800 text-slate-500"
                     }`}
                   >
                     <p className="text-xs font-bold">
                       {isDropTarget
-                        ? `📥 Solte para mover para ${stageCol.shortTitle}`
+                        ? `📥 Soltar aqui • 1ª posição de "${stageCol.shortTitle}"`
                         : "Nenhum pedido nesta etapa"}
                     </p>
                   </div>
                 ) : (
                   <div className={tvCardsGridClass}>
-                    {colOrders.map((ord) => {
+                    {colOrders.map((ord, idx) => {
                       const effectiveCardCompact =
                         cardCompactOverrides[ord.$id] !== undefined
                           ? cardCompactOverrides[ord.$id]
                           : isColumnCompact;
+
+                      const sourceIdxInThisCol = draggedOrderId
+                        ? colOrders.findIndex((o) => o.$id === draggedOrderId)
+                        : -1;
+                      const isRedundantSlot =
+                        sourceIdxInThisCol >= 0 &&
+                        dropSlot?.stageKey === stageCol.key &&
+                        (dropSlot.insertIndex === sourceIdxInThisCol ||
+                          dropSlot.insertIndex === sourceIdxInThisCol + 1);
+                      const showSlotBefore =
+                        Boolean(draggedOrderId) &&
+                        !draggingColumnKey &&
+                        dropSlot?.stageKey === stageCol.key &&
+                        dropSlot.insertIndex === idx &&
+                        !isRedundantSlot;
+                      const showSlotAtEnd =
+                        idx === colOrders.length - 1 &&
+                        Boolean(draggedOrderId) &&
+                        !draggingColumnKey &&
+                        dropSlot?.stageKey === stageCol.key &&
+                        dropSlot.insertIndex >= colOrders.length &&
+                        !isRedundantSlot;
+
+                      const previewPosBefore =
+                        sourceIdxInThisCol >= 0 && sourceIdxInThisCol < idx ? idx : idx + 1;
+                      const previewPosEnd =
+                        sourceIdxInThisCol >= 0 ? colOrders.length : colOrders.length + 1;
+
                       return (
-                        <ProductionKanbanCard
-                          key={ord.$id}
-                          order={ord}
-                          prevStage={prevStage}
-                          nextStage={nextStage}
-                          forecast={workshopIntel.forecastByOrderId[ord.$id]}
-                          compactMode={effectiveCardCompact}
-                          onToggleCompactCard={(id) =>
-                            setCardCompactOverrides((prev) => {
-                              const curr =
-                                prev[id] !== undefined ? prev[id] : isColumnCompact;
-                              return { ...prev, [id]: !curr };
-                            })
-                          }
-                          tvMacro={tvMode && tvMacro}
-                          isDragging={draggedOrderId === ord.$id}
-                          isCelebrating={celebratingId === ord.$id}
-                          onDragStart={(e, orderId) => {
-                            setDraggedOrderId(orderId);
-                            e.dataTransfer.setData("text/plain", orderId);
-                            e.dataTransfer.effectAllowed = "move";
-                          }}
-                          onDragEnd={() => {
-                            setDraggedOrderId(null);
-                            setDragOverStage(null);
-                          }}
-                          onOpenModal={(o) => setActiveModalOrderId(o.$id)}
-                          onOpenPrintOp={(o) => setPrintingOrderId(o.$id)}
-                          onMoveStage={handleMove}
-                          onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
-                          onQuickEditSpec={
-                            onQuickEditItemSpecs
-                              ? (o, tab) => setQuickEditState({ orderId: o.$id, tab })
-                              : undefined
-                          }
-                          onDragOverCard={(e) => {
-                            e.preventDefault();
-                            if (dragOverStage !== stageCol.key) setDragOverStage(stageCol.key);
-                          }}
-                          onDropOnCard={(e, targetOrderId) =>
-                            handleDropOnCard(e, stageCol.key, colOrders, targetOrderId)
-                          }
-                          onMoveWithinColumn={
-                            onReorderColumn
-                              ? (orderId, delta) =>
-                                  handleMoveWithinColumn(stageCol.key, colOrders, orderId, delta)
-                              : undefined
-                          }
-                          onTimerAction={
-                            onTimerAction
-                              ? (orderId, action, member) =>
-                                  onTimerAction(orderId, action, {
-                                    memberId: member?.id,
-                                    memberName: member?.name || operatorDefaultName,
-                                  })
-                              : undefined
-                          }
-                        />
+                        <React.Fragment key={ord.$id}>
+                          {showSlotBefore && (
+                            <div className="pointer-events-none my-1 rounded-xl border-2 border-dashed border-cyan-400 bg-cyan-500/20 px-3 py-2 flex items-center justify-center gap-2 text-[11px] font-black text-cyan-200 shadow-[0_0_18px_rgba(34,211,238,0.28)]">
+                              <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
+                              <span>
+                                ↓ Soltar aqui • {previewPosBefore}º lugar em "{stageCol.shortTitle}"
+                              </span>
+                            </div>
+                          )}
+
+                          <ProductionKanbanCard
+                            order={ord}
+                            prevStage={prevStage}
+                            nextStage={nextStage}
+                            forecast={workshopIntel.forecastByOrderId[ord.$id]}
+                            compactMode={effectiveCardCompact}
+                            onToggleCompactCard={(id) =>
+                              setCardCompactOverrides((prev) => {
+                                const curr =
+                                  prev[id] !== undefined ? prev[id] : isColumnCompact;
+                                return { ...prev, [id]: !curr };
+                              })
+                            }
+                            tvMacro={tvMode && tvMacro}
+                            isDragging={draggedOrderId === ord.$id}
+                            isCelebrating={celebratingId === ord.$id}
+                            onDragStart={(e, orderId) => {
+                              draggedOrderIdRef.current = orderId;
+                              setDraggedOrderId(orderId);
+                              e.dataTransfer.setData("text/plain", orderId);
+                              e.dataTransfer.setData("application/x-production-order", orderId);
+                              e.dataTransfer.effectAllowed = "move";
+                            }}
+                            onDragEnd={clearAllDragStates}
+                            onOpenModal={(o) => setActiveModalOrderId(o.$id)}
+                            onOpenPrintOp={(o) => setPrintingOrderId(o.$id)}
+                            onMoveStage={handleMove}
+                            onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
+                            onQuickEditSpec={
+                              onQuickEditItemSpecs
+                                ? (o, tab) => setQuickEditState({ orderId: o.$id, tab })
+                                : undefined
+                            }
+                            onUploadCutFiles={onUploadCutFiles}
+                            onDragOverCard={(e) => {
+                              if (isFileTransfer(e)) return;
+                              const activeColDrag =
+                                draggingColumnKeyRef.current || draggingColumnKey;
+                              if (activeColDrag) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
+                              const nextInsertIdx = ratio >= 0.5 ? idx + 1 : idx;
+
+                              if (dragOverStage !== stageCol.key) setDragOverStage(stageCol.key);
+                              if (
+                                !dropSlot ||
+                                dropSlot.stageKey !== stageCol.key ||
+                                dropSlot.insertIndex !== nextInsertIdx
+                              ) {
+                                setDropSlot({
+                                  stageKey: stageCol.key,
+                                  insertIndex: nextInsertIdx,
+                                });
+                              }
+                            }}
+                            onDropOnCard={(e) => {
+                              if (isFileTransfer(e)) return;
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
+                              const exactInsert = ratio >= 0.5 ? idx + 1 : idx;
+                              handleDropAtSlot(e, stageCol.key, colOrders, exactInsert);
+                            }}
+                            onMoveWithinColumn={
+                              onReorderColumn
+                                ? (orderId, delta) =>
+                                    handleMoveWithinColumn(stageCol.key, colOrders, orderId, delta)
+                                : undefined
+                            }
+                            onTimerAction={
+                              onTimerAction
+                                ? (orderId, action, member) =>
+                                    onTimerAction(orderId, action, {
+                                      memberId: member?.id,
+                                      memberName: member?.name || operatorDefaultName,
+                                    })
+                                : undefined
+                            }
+                          />
+
+                          {showSlotAtEnd && (
+                            <div className="pointer-events-none my-1 rounded-xl border-2 border-dashed border-cyan-400 bg-cyan-500/20 px-3 py-2 flex items-center justify-center gap-2 text-[11px] font-black text-cyan-200 shadow-[0_0_18px_rgba(34,211,238,0.28)]">
+                              <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
+                              <span>
+                                ↓ Soltar aqui • {previewPosEnd}º lugar (final de "{stageCol.shortTitle}")
+                              </span>
+                            </div>
+                          )}
+                        </React.Fragment>
                       );
                     })}
                   </div>
@@ -1775,6 +2032,14 @@ export function ProductionKanbanBoard({
           onSaveItemSpecs={onQuickEditItemSpecs}
           onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
           onOpenFullOrder={(o) => setActiveModalOrderId(o.$id)}
+        />
+      )}
+
+      {/* Modal de Histórico Geral de Logs (Auditoria Completa) */}
+      {showLogsModal && (
+        <ProductionAuditLogModal
+          onClose={() => setShowLogsModal(false)}
+          onSelectOrderId={(oid) => setActiveModalOrderId(oid)}
         />
       )}
 

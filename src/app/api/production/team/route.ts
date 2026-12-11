@@ -8,6 +8,8 @@ import {
   buildTeamMemberFromInput,
   normalizeProductionTeamMembers,
 } from "@/lib/production/productionTeam";
+import { createProductionAuditEntry } from "@/lib/production/productionAudit";
+import { appendProductionAuditLogs } from "@/lib/production/productionAuditServer";
 import { logEcosystemEvent } from "@/lib/logging/ecosystemLogger";
 
 export async function GET() {
@@ -44,14 +46,14 @@ export async function PUT(req: Request) {
     );
 
     try {
-      logEcosystemEvent({
-        category: "orders",
-        level: "info",
-        action: "Equipe de Produção Atualizada",
-        target: "PWA /producao",
-        details: `Equipe atualizada com ${saved.teamMembers.length} membro(s) por ${session.operatorLabel}.`,
-        actor: session.operatorLabel || "Marcenaria",
-      });
+      await appendProductionAuditLogs([
+        createProductionAuditEntry({
+          actor: session.operatorLabel || "Marcenaria",
+          scope: "team",
+          action: "Equipe de Produção Atualizada",
+          details: `Cadastro da equipe salvo com ${saved.teamMembers.length} membro(s).`,
+        }),
+      ]);
     } catch {}
 
     return NextResponse.json({
@@ -103,6 +105,18 @@ export async function POST(req: Request) {
       [...current, created],
       session.operatorLabel || "Marcenaria / Gestão"
     );
+
+    try {
+      await appendProductionAuditLogs([
+        createProductionAuditEntry({
+          actor: session.operatorLabel || "Marcenaria",
+          scope: "team",
+          action: `Novo Membro Cadastrado: ${created.name}`,
+          details: `Operador "${created.name}" (${created.role || "Marcenaria"}) adicionado à equipe.`,
+          changes: [{ field: "teamMembers", label: "Novo Operador", from: "—", to: created.name }],
+        }),
+      ]);
+    } catch {}
 
     return NextResponse.json({
       ok: true,
@@ -156,6 +170,18 @@ export async function PATCH(req: Request) {
       session.operatorLabel || "Marcenaria / Gestão"
     );
 
+    try {
+      await appendProductionAuditLogs([
+        createProductionAuditEntry({
+          actor: session.operatorLabel || "Marcenaria",
+          scope: "team",
+          action: `Membro Atualizado: ${updatedMember.name}`,
+          details: `Dados de ${updatedMember.name} (${updatedMember.role || "Equipe"}) editados.`,
+          changes: [{ field: "teamMembers", label: "Operador", from: current[idx].name, to: updatedMember.name }],
+        }),
+      ]);
+    } catch {}
+
     return NextResponse.json({
       ok: true,
       member: updatedMember,
@@ -183,11 +209,24 @@ export async function DELETE(req: Request) {
     const id = String(body?.id || "").trim();
     const config = await loadProductionWorkshopConfig({ forceRefresh: true });
     const current = normalizeProductionTeamMembers(config.teamMembers);
+    const removed = current.find((m) => m.id === id);
     const next = current.filter((m) => m.id !== id);
     const saved = await saveProductionTeamMembers(
       next,
       session.operatorLabel || "Marcenaria / Gestão"
     );
+
+    try {
+      await appendProductionAuditLogs([
+        createProductionAuditEntry({
+          actor: session.operatorLabel || "Marcenaria",
+          scope: "team",
+          action: `Membro Removido: ${removed?.name || id}`,
+          details: `Operador "${removed?.name || id}" removido da lista de equipe.`,
+          changes: [{ field: "teamMembers", label: "Removido", from: removed?.name || id, to: "Removido" }],
+        }),
+      ]);
+    } catch {}
 
     return NextResponse.json({
       ok: true,

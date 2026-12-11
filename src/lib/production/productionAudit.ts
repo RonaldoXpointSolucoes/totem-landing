@@ -1,0 +1,300 @@
+export type ProductionAuditScope = "card" | "cut_file" | "board" | "team" | "sync";
+
+export interface ProductionAuditFieldChange {
+  field: string;
+  label: string;
+  from?: string;
+  to?: string;
+}
+
+export interface ProductionAuditEntry {
+  id: string;
+  at: string;
+  actor: string;
+  scope: ProductionAuditScope;
+  action: string;
+  orderId?: string;
+  orderNumber?: string;
+  customerName?: string;
+  details: string;
+  changes?: ProductionAuditFieldChange[];
+}
+
+export function createProductionAuditEntry(
+  input: Omit<ProductionAuditEntry, "id" | "at"> & { id?: string; at?: string }
+): ProductionAuditEntry {
+  return {
+    id: input.id || `aud_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    at: input.at || new Date().toISOString(),
+    actor: String(input.actor || "Marcenaria CNC").trim().slice(0, 64),
+    scope: input.scope,
+    action: String(input.action || "Alteração Registrada").trim().slice(0, 96),
+    ...(input.orderId ? { orderId: String(input.orderId) } : {}),
+    ...(input.orderNumber ? { orderNumber: String(input.orderNumber) } : {}),
+    ...(input.customerName ? { customerName: String(input.customerName).slice(0, 128) } : {}),
+    details: String(input.details || "").trim().slice(0, 600),
+    ...(Array.isArray(input.changes) && input.changes.length > 0
+      ? {
+          changes: input.changes.slice(0, 12).map((c) => ({
+            field: String(c.field || ""),
+            label: String(c.label || ""),
+            ...(c.from !== undefined ? { from: String(c.from).slice(0, 160) } : {}),
+            ...(c.to !== undefined ? { to: String(c.to).slice(0, 160) } : {}),
+          })),
+        }
+      : {}),
+  };
+}
+
+export function appendCardAuditEntriesToExec(
+  existingExec: Record<string, any> | null | undefined,
+  entries: ProductionAuditEntry[]
+): ProductionAuditEntry[] {
+  const current: ProductionAuditEntry[] = Array.isArray(existingExec?.auditLog)
+    ? existingExec.auditLog.filter((e: any) => e && typeof e === "object" && e.id)
+    : [];
+  if (!Array.isArray(entries) || entries.length === 0) return current;
+
+  const seenIds = new Set(current.map((c) => String(c.id)));
+  const fresh = entries.filter((e) => !seenIds.has(String(e.id)));
+  return [...fresh, ...current].slice(0, 120);
+}
+
+export function formatFileBytesShort(bytes?: number | null): string {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function buildOrderMutationAuditEntries(params: {
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  actor: string;
+  prevStageTitle?: string;
+  nextStageTitle?: string;
+  stageChanged?: boolean;
+  prevItems?: any[];
+  nextItems?: any[];
+  prevExec?: Record<string, any> | null;
+  nextExec?: Record<string, any> | null;
+  timerAction?: string;
+}): ProductionAuditEntry[] {
+  const {
+    orderId,
+    orderNumber,
+    customerName,
+    actor,
+    prevStageTitle,
+    nextStageTitle,
+    stageChanged,
+    prevItems,
+    nextItems,
+    prevExec,
+    nextExec,
+    timerAction,
+  } = params;
+
+  const entries: ProductionAuditEntry[] = [];
+  const baseMeta = { orderId, orderNumber, customerName, actor };
+
+  if (stageChanged && nextStageTitle) {
+    entries.push(
+      createProductionAuditEntry({
+        ...baseMeta,
+        scope: "card",
+        action: "Card Movido de Lista",
+        details: `Movido de "${prevStageTitle || "Anterior"}" para "${nextStageTitle}".`,
+        changes: [
+          {
+            field: "productionStage",
+            label: "Lista / Etapa",
+            from: prevStageTitle || "—",
+            to: nextStageTitle,
+          },
+        ],
+      })
+    );
+  }
+
+  // Especificações de item (Foto/Gabinete, Cor, Tela/Monitor, Impressora, Leitor)
+  if (Array.isArray(prevItems) && Array.isArray(nextItems) && nextItems[0]) {
+    const p0 = prevItems[0] || {};
+    const n0 = nextItems[0] || {};
+    const specDiffs: ProductionAuditFieldChange[] = [];
+    if (String(p0.cabinet_name || "") !== String(n0.cabinet_name || "")) {
+      specDiffs.push({ field: "cabinet", label: "Gabinete", from: p0.cabinet_name || "—", to: n0.cabinet_name || "—" });
+    }
+    if (String(p0.color_name || "") !== String(n0.color_name || "")) {
+      specDiffs.push({ field: "color", label: "Cor", from: p0.color_name || "—", to: n0.color_name || "—" });
+    }
+    if (String(p0.monitor_name || "") !== String(n0.monitor_name || "")) {
+      specDiffs.push({ field: "monitor", label: "Tela / Monitor", from: p0.monitor_name || "—", to: n0.monitor_name || "—" });
+    }
+    if (String(p0.printer_name || "") !== String(n0.printer_name || "")) {
+      specDiffs.push({ field: "printer", label: "Impressora", from: p0.printer_name || "—", to: n0.printer_name || "—" });
+    }
+    if (String(p0.reader_name || "") !== String(n0.reader_name || "")) {
+      specDiffs.push({ field: "reader", label: "Leitor / Acess.", from: p0.reader_name || "—", to: n0.reader_name || "—" });
+    }
+    if (specDiffs.length > 0) {
+      entries.push(
+        createProductionAuditEntry({
+          ...baseMeta,
+          scope: "card",
+          action: "Especificação Técnica Alterada",
+          details: specDiffs.map((d) => `${d.label}: ${d.to}`).join(" • "),
+          changes: specDiffs,
+        })
+      );
+    }
+  }
+
+  const prevE = prevExec || {};
+  const nextE = nextExec || {};
+
+  // Arquivos de corte CNC (cutFiles)
+  const prevCuts: any[] = Array.isArray(prevE.cutFiles) ? prevE.cutFiles : [];
+  const nextCuts: any[] = Array.isArray(nextE.cutFiles) ? nextE.cutFiles : [];
+  const prevCutIds = new Set(prevCuts.map((c) => String(c.id || c.fileName)));
+  const nextCutIds = new Set(nextCuts.map((c) => String(c.id || c.fileName)));
+  const addedCuts = nextCuts.filter((c) => !prevCutIds.has(String(c.id || c.fileName)));
+  const removedCuts = prevCuts.filter((c) => !nextCutIds.has(String(c.id || c.fileName)));
+  for (const f of addedCuts) {
+    entries.push(
+      createProductionAuditEntry({
+        ...baseMeta,
+        scope: "cut_file",
+        action: "Arquivo de Corte Anexado",
+        details: `Subiu "${f.fileName || f.caption || "arquivo"}"${
+          f.sizeBytes ? ` (${formatFileBytesShort(f.sizeBytes)})` : ""
+        }.`,
+        changes: [{ field: "cutFiles", label: "Arquivo de Corte", from: "—", to: f.fileName || "Anexado" }],
+      })
+    );
+  }
+  for (const f of removedCuts) {
+    entries.push(
+      createProductionAuditEntry({
+        ...baseMeta,
+        scope: "cut_file",
+        action: "Arquivo de Corte Removido",
+        details: `Removeu "${f.fileName || f.caption || "arquivo"}" do card.`,
+        changes: [{ field: "cutFiles", label: "Arquivo Removido", from: f.fileName || "Arquivo", to: "Removido" }],
+      })
+    );
+  }
+
+  // Fotos / Vídeos da bancada
+  const prevAtt: any[] = Array.isArray(prevE.attachments) ? prevE.attachments : [];
+  const nextAtt: any[] = Array.isArray(nextE.attachments) ? nextE.attachments : [];
+  if (nextAtt.length !== prevAtt.length) {
+    entries.push(
+      createProductionAuditEntry({
+        ...baseMeta,
+        scope: "card",
+        action: nextAtt.length > prevAtt.length ? "Anexo / Foto Adicionado" : "Anexo / Foto Removido",
+        details: `Total de anexos da bancada alterado de ${prevAtt.length} para ${nextAtt.length}.`,
+        changes: [{ field: "attachments", label: "Anexos", from: String(prevAtt.length), to: String(nextAtt.length) }],
+      })
+    );
+  }
+
+  // Cronômetro
+  if (timerAction) {
+    const labelMap: Record<string, string> = {
+      start: "Cronômetro Iniciado",
+      pause: "Cronômetro Pausado",
+      finish: "Tempo de Bancada Finalizado",
+      set_start: "Data/Hora de Início Ajustada",
+      reset: "Cronômetro Zerado",
+    };
+    entries.push(
+      createProductionAuditEntry({
+        ...baseMeta,
+        scope: "card",
+        action: labelMap[timerAction] || "Cronômetro Atualizado",
+        details: `Ação "${labelMap[timerAction] || timerAction}" registrada no temporizador.`,
+      })
+    );
+  }
+
+  // Membros atribuídos
+  const prevMembers = Array.isArray(prevE.assignedMembers)
+    ? prevE.assignedMembers.map((m: any) => m.name).join(", ")
+    : "";
+  const nextMembers = Array.isArray(nextE.assignedMembers)
+    ? nextE.assignedMembers.map((m: any) => m.name).join(", ")
+    : "";
+  if (prevMembers !== nextMembers && nextE.assignedMembers !== undefined) {
+    entries.push(
+      createProductionAuditEntry({
+        ...baseMeta,
+        scope: "team",
+        action: "Responsáveis do Card Alterados",
+        details: `Equipe atribuída atualizada para: ${nextMembers || "Sem operador"}.`,
+        changes: [{ field: "assignedMembers", label: "Equipe no Card", from: prevMembers || "Nenhum", to: nextMembers || "Nenhum" }],
+      })
+    );
+  }
+
+  // Outros campos da O.S. (prioridade, prazo, técnico, resumo, atraso, checklist, comentários)
+  const metaDiffs: ProductionAuditFieldChange[] = [];
+  const prevPrio = prevE.priority || prevE.trelloCard?.priority || "normal";
+  const nextPrio = nextE.priority || nextE.trelloCard?.priority || "normal";
+  if (prevPrio !== nextPrio) {
+    metaDiffs.push({ field: "priority", label: "Prioridade", from: prevPrio, to: nextPrio });
+  }
+  const prevDue = prevE.deadlineDate || prevE.trelloCard?.dueDate || "";
+  const nextDue = nextE.deadlineDate || nextE.trelloCard?.dueDate || "";
+  if (prevDue !== nextDue) {
+    metaDiffs.push({ field: "deadlineDate", label: "Prazo", from: prevDue || "—", to: nextDue || "—" });
+  }
+  if (String(prevE.plainSummary || "") !== String(nextE.plainSummary || "")) {
+    metaDiffs.push({ field: "plainSummary", label: "Instruções O.S.", from: prevE.plainSummary ? "Anterior" : "Vazio", to: nextE.plainSummary || "Vazio" });
+  }
+  if (String(prevE.delayCause || "none") !== String(nextE.delayCause || "none")) {
+    metaDiffs.push({ field: "delayCause", label: "Causa de Gargalo", from: String(prevE.delayCause || "none"), to: String(nextE.delayCause || "none") });
+  }
+  const prevChkDone = Array.isArray(prevE.trelloCard?.checklist)
+    ? prevE.trelloCard.checklist.filter((c: any) => c.done).length
+    : 0;
+  const nextChkDone = Array.isArray(nextE.trelloCard?.checklist)
+    ? nextE.trelloCard.checklist.filter((c: any) => c.done).length
+    : 0;
+  const prevChkTotal = Array.isArray(prevE.trelloCard?.checklist) ? prevE.trelloCard.checklist.length : 0;
+  const nextChkTotal = Array.isArray(nextE.trelloCard?.checklist) ? nextE.trelloCard.checklist.length : 0;
+  if (prevChkDone !== nextChkDone || prevChkTotal !== nextChkTotal) {
+    metaDiffs.push({
+      field: "checklist",
+      label: "Checklist",
+      from: `${prevChkDone}/${prevChkTotal}`,
+      to: `${nextChkDone}/${nextChkTotal}`,
+    });
+  }
+  const prevCmt = Array.isArray(prevE.trelloCard?.comments) ? prevE.trelloCard.comments.length : 0;
+  const nextCmt = Array.isArray(nextE.trelloCard?.comments) ? nextE.trelloCard.comments.length : 0;
+  if (nextCmt > prevCmt) {
+    const newest = nextE.trelloCard?.comments?.[0]?.text || "";
+    metaDiffs.push({ field: "comments", label: "Novo Comentário", from: `${prevCmt}`, to: String(newest).slice(0, 120) });
+  } else if (nextCmt < prevCmt) {
+    metaDiffs.push({ field: "comments", label: "Comentários", from: `${prevCmt}`, to: `${nextCmt}` });
+  }
+
+  if (metaDiffs.length > 0) {
+    entries.push(
+      createProductionAuditEntry({
+        ...baseMeta,
+        scope: "card",
+        action: "Dados da O.S. Atualizados",
+        details: metaDiffs.map((d) => `${d.label}: ${d.to}`).join(" • "),
+        changes: metaDiffs,
+      })
+    );
+  }
+
+  return entries;
+}
+

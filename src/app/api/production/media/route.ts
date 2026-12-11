@@ -11,5 +11,7 @@ export async function POST(req: Request) {
     );
   }
 
-  return handleOrderExecutionMediaUpload(req);
+  return handleOrderExecutionMediaUpload(req, {
+    actorName: session.operatorLabel || "Marcenaria CNC",
+  });
 }

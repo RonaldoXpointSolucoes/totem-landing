@@ -29,6 +29,8 @@ import {
   applyStageTransitionTelemetry,
 } from "@/lib/production/productionTelemetryServer";
 import { mergeProductionExecutionPatch } from "@/lib/production/sanitizeOrderForProduction";
+import { createProductionAuditEntry } from "@/lib/production/productionAudit";
+import { appendProductionAuditLogs } from "@/lib/production/productionAuditServer";
 import { logEcosystemEvent } from "@/lib/logging/ecosystemLogger";
 import {
   OdooTaskRecord,
@@ -658,14 +660,25 @@ export async function syncProductionBoardWithOdoo(options?: {
   invalidateOrdersAdminCache();
 
   try {
-    logEcosystemEvent({
-      category: "orders",
-      level: "info",
-      action: "Sincronização Odoo Concluída",
-      target: "Projeto 62 (TOTEM / GABINETES)",
-      details: `Movidos: ${movedDetails.length}, Reordenados: ${reorderedCount}, Criados: ${createdDetails.length}, Despachados: ${dispatchedDetails.length}.`,
-      actor,
-    });
+    if (movedDetails.length > 0 || createdDetails.length > 0 || dispatchedDetails.length > 0 || reorderedCount > 0) {
+      await appendProductionAuditLogs([
+        createProductionAuditEntry({
+          actor,
+          scope: "sync",
+          action: "Sincronização Odoo Concluída",
+          details: `Movidos: ${movedDetails.length}, Reordenados: ${reorderedCount}, Criados: ${createdDetails.length}, Despachados: ${dispatchedDetails.length} (dados locais preservados).`,
+        }),
+      ]);
+    } else {
+      logEcosystemEvent({
+        category: "orders",
+        level: "info",
+        action: "Sincronização Odoo Concluída",
+        target: "Projeto 62 (TOTEM / GABINETES)",
+        details: `Nenhuma alteração pendente do Odoo (Movidos: 0, Criados: 0, Despachados: 0).`,
+        actor,
+      });
+    }
   } catch {}
 
   return {
@@ -917,6 +930,7 @@ export async function reorderProductionColumnAndOdoo(params: {
         odooSequence: idx,
         odooStageId: targetOdooStageId,
         odooSyncedAt: new Date().toISOString(),
+        localDataProtected: true,
       },
     });
 
@@ -948,5 +962,21 @@ export async function reorderProductionColumnAndOdoo(params: {
   }
 
   invalidateOrdersAdminCache();
+
+  try {
+    const colTitle = activeCols.find((c) => c.key === params.stageKey)?.title || params.stageKey;
+    if (updatedCount > 0) {
+      await appendProductionAuditLogs([
+        createProductionAuditEntry({
+          actor,
+          scope: "board",
+          action: "Fila Reordenada",
+          details: `Ordem de ${updatedCount} card(s) atualizada em "${colTitle}".`,
+          changes: [{ field: "sortOrder", label: "Lista Reordenada", from: "Anterior", to: `${colTitle} (${updatedCount} cards)` }],
+        }),
+      ]);
+    }
+  } catch {}
+
   return { ok: true, updatedCount, odooUpdatedCount };
 }
