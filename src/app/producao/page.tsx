@@ -26,11 +26,16 @@ import {
   Zap,
 } from "lucide-react";
 import { siteConfig } from "@/config/site";
-import { SanitizedProductionOrder } from "@/lib/production/sanitizeOrderForProduction";
+import {
+  SanitizedProductionOrder,
+  scrubFactorySensitiveText,
+} from "@/lib/production/sanitizeOrderForProduction";
 import {
   PRODUCTION_STAGE_COLUMNS,
   ProductionStageColumnDef,
   ProductionStageKey,
+  filterFactoryVisibleColumns,
+  isFactoryHiddenStage,
 } from "@/lib/production/productionStages";
 import {
   ProductionCardAssignee,
@@ -49,7 +54,7 @@ export default function ProductionPwaPage() {
   const [canOpenAdmin, setCanOpenAdmin] = useState(false);
   const [boardTitle, setBoardTitle] = useState("Linha de Produção — Marcenaria CNC");
   const [columns, setColumns] = useState<ProductionStageColumnDef[]>(() =>
-    PRODUCTION_STAGE_COLUMNS.map((c) => ({ ...c }))
+    filterFactoryVisibleColumns(PRODUCTION_STAGE_COLUMNS)
   );
   const [teamMembers, setTeamMembers] = useState<ProductionTeamMember[]>([]);
 
@@ -179,14 +184,21 @@ export default function ProductionPwaPage() {
       const json = await res.json();
       if (!json.ok) return;
 
-      const list: SanitizedProductionOrder[] = json.orders || [];
+      const rawList: SanitizedProductionOrder[] = json.orders || [];
+      const list = rawList.filter(
+        (o) =>
+          !isFactoryHiddenStage(o.production_stage) &&
+          !isFactoryHiddenStage(o.delivery_address?.executionOrder?.productionStage)
+      );
       setCanOpenAdmin(Boolean(json.canOpenAdmin));
       const nextBoardTitle = json.boardTitle || boardTitle;
       if (json.boardTitle) setBoardTitle(json.boardTitle);
       const nextCols =
-        Array.isArray(json.columns) && json.columns.length > 0 ? json.columns : columns;
+        Array.isArray(json.columns) && json.columns.length > 0
+          ? filterFactoryVisibleColumns(json.columns)
+          : columns;
       if (Array.isArray(json.columns) && json.columns.length > 0) {
-        setColumns(json.columns);
+        setColumns(nextCols);
       }
       const nextTeam = Array.isArray(json.teamMembers) ? json.teamMembers : teamMembers;
       if (Array.isArray(json.teamMembers)) {
@@ -232,7 +244,9 @@ export default function ProductionPwaPage() {
         } catch {}
         try {
           const queueCount = list.filter(
-            (o) => o.production_stage === "pre_production" || o.production_stage === "design"
+            (o) =>
+              o.production_stage === "pre_production" ||
+              o.production_stage === "pre_production_paulo"
           ).length;
           if ("setAppBadge" in navigator) {
             if (queueCount > 0) (navigator as any).setAppBadge(queueCount).catch(() => {});
@@ -259,8 +273,28 @@ export default function ProductionPwaPage() {
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
-          setOrders(parsed);
-          parsed.forEach((o: SanitizedProductionOrder) => {
+          const cleanedCached = parsed
+            .filter(
+              (o: SanitizedProductionOrder) =>
+                o &&
+                !isFactoryHiddenStage(o.production_stage) &&
+                !isFactoryHiddenStage(o.delivery_address?.executionOrder?.productionStage)
+            )
+            .map((o: SanitizedProductionOrder) => ({
+              ...o,
+              customer_name:
+                scrubFactorySensitiveText(o.customer_name) || "Cliente não informado",
+              delivery_address: o.delivery_address
+                ? {
+                    ...o.delivery_address,
+                    customerNotes: o.delivery_address.customerNotes
+                      ? scrubFactorySensitiveText(o.delivery_address.customerNotes) || null
+                      : null,
+                  }
+                : null,
+            }));
+          setOrders(cleanedCached);
+          cleanedCached.forEach((o: SanitizedProductionOrder) => {
             if (o.$id) knownIdsRef.current.add(o.$id);
           });
         }
@@ -406,22 +440,29 @@ export default function ProductionPwaPage() {
     payload: {
       trelloCard?: Record<string, any>;
       executionOrderPatch?: Record<string, any>;
+      cardFieldsPatch?: Record<string, any>;
+      itemsPatch?: any[];
+      itemSpecPatch?: Record<string, any>;
     }
   ) => {
-    try {
-      const res = await fetch(`/api/production/orders/${orderId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...payload,
-          operatorName,
-        }),
-      });
-      const json = await res.json();
-      if (json.ok && json.order) {
-        setOrders((curr) => curr.map((o) => (o.$id === orderId ? json.order : o)));
-      }
-    } catch {}
+    const res = await fetch(`/api/production/orders/${orderId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...payload,
+        operatorName,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      const msg = json?.error || "Não foi possível salvar os dados do card.";
+      setFeedbackMsg({ type: "error", text: msg });
+      setTimeout(() => setFeedbackMsg(null), 4500);
+      throw new Error(msg);
+    }
+    if (json.order) {
+      setOrders((curr) => curr.map((o) => (o.$id === orderId ? json.order : o)));
+    }
   };
 
   const handleQuickEditItemSpecs = async (

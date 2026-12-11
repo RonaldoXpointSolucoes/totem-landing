@@ -46,6 +46,11 @@ body {
 }
 
 /* Glassmorphism helpers */
+.writing-mode-vertical {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+}
+
 .glass-panel {
   background: rgba(15, 20, 32, 0.7);
   backdrop-filter: blur(16px);

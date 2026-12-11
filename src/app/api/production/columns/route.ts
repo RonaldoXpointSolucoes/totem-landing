@@ -8,6 +8,8 @@ import {
   PRODUCTION_STAGE_COLUMNS,
   ProductionStageColumnDef,
   buildStageColumnFromInput,
+  filterFactoryVisibleColumns,
+  isFactoryHiddenStage,
   normalizeProductionColumns,
   resolveOrderProductionStage,
 } from "@/lib/production/productionStages";
@@ -41,12 +43,13 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     boardTitle: config.boardTitle,
-    columns: config.columns,
+    columns: filterFactoryVisibleColumns(config.columns),
   });
 }
 
 /**
- * PUT: Salva o array completo de colunas (edição em lote, reordenação completa ou restauração do padrão).
+ * PUT: Salva o array completo de colunas (edição em lote, reordenação completa ou restauração do padrão),
+ * preservando no banco as colunas internas do Escritório/Odoo (Negociando e Projetar) ocultas na Fábrica.
  */
 export async function PUT(req: Request) {
   const session = await getProductionSessionFromCookies();
@@ -59,13 +62,32 @@ export async function PUT(req: Request) {
 
   try {
     const body = await req.json();
-    const rawCols = body?.resetDefault ? PRODUCTION_STAGE_COLUMNS : body?.columns;
-    const nextCols = normalizeProductionColumns(rawCols);
+    const currentConfig = await loadProductionWorkshopConfig({ forceRefresh: true });
+    const currentAllCols = normalizeProductionColumns(currentConfig.columns);
+    const preservedHiddenCols = currentAllCols.filter((c) => isFactoryHiddenStage(c));
+    const defaultHiddenCols = PRODUCTION_STAGE_COLUMNS.filter((c) =>
+      isFactoryHiddenStage(c)
+    ).map((c) => ({ ...c }));
+    const effectiveHiddenCols =
+      preservedHiddenCols.length > 0 ? preservedHiddenCols : defaultHiddenCols;
+
+    let nextColsToSave: ProductionStageColumnDef[];
+    if (body?.resetDefault) {
+      nextColsToSave = PRODUCTION_STAGE_COLUMNS.map((c) => ({ ...c }));
+    } else {
+      const incomingVisible = normalizeProductionColumns(body?.columns).filter(
+        (c) => !isFactoryHiddenStage(c)
+      );
+      nextColsToSave = [...effectiveHiddenCols, ...incomingVisible];
+    }
+
     const saved = await saveProductionColumns(
-      nextCols,
+      nextColsToSave,
       session.operatorLabel || "Marcenaria / Gestão",
       typeof body?.boardTitle === "string" ? body.boardTitle : undefined
     );
+
+    const visibleSaved = filterFactoryVisibleColumns(saved.columns);
 
     try {
       await appendProductionAuditLogs([
@@ -73,7 +95,7 @@ export async function PUT(req: Request) {
           actor: session.operatorLabel || "Marcenaria",
           scope: "board",
           action: body?.resetDefault ? "Listas Produção Restauradas" : "Listas Produção Atualizadas",
-          details: `Estrutura do quadro atualizada (${saved.columns.length} listas • título "${saved.boardTitle}").`,
+          details: `Estrutura do quadro atualizada (${visibleSaved.length} listas visíveis na fábrica • título "${saved.boardTitle}").`,
         }),
       ]);
     } catch {}
@@ -81,7 +103,7 @@ export async function PUT(req: Request) {
     return NextResponse.json({
       ok: true,
       boardTitle: saved.boardTitle,
-      columns: saved.columns,
+      columns: visibleSaved,
     });
   } catch (error: any) {
     return NextResponse.json(
@@ -107,6 +129,8 @@ export async function POST(req: Request) {
     const body = await req.json();
     const config = await loadProductionWorkshopConfig({ forceRefresh: true });
     const currentCols = normalizeProductionColumns(config.columns);
+    const hiddenCols = currentCols.filter((c) => isFactoryHiddenStage(c));
+    const visibleCols = currentCols.filter((c) => !isFactoryHiddenStage(c));
 
     const candidate = buildStageColumnFromInput({
       key: body?.key,
@@ -119,6 +143,16 @@ export async function POST(req: Request) {
       linkedOrderStatus: body?.linkedOrderStatus,
     });
 
+    if (isFactoryHiddenStage(candidate)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'Os nomes "Negociando" e "Projetar" são reservados ao Kanban do Escritório.',
+        },
+        { status: 400 }
+      );
+    }
+
     // Garante key única caso exista outra lista com slug parecido
     let uniqueKey = candidate.key;
     let suffix = 2;
@@ -128,12 +162,13 @@ export async function POST(req: Request) {
     const newCol: ProductionStageColumnDef = { ...candidate, key: uniqueKey };
 
     const insertIdx =
-      typeof body?.position === "number" && body.position >= 0 && body.position <= currentCols.length
+      typeof body?.position === "number" && body.position >= 0 && body.position <= visibleCols.length
         ? Math.floor(body.position)
-        : currentCols.length;
+        : visibleCols.length;
 
-    const nextCols = [...currentCols];
-    nextCols.splice(insertIdx, 0, newCol);
+    const nextVisible = [...visibleCols];
+    nextVisible.splice(insertIdx, 0, newCol);
+    const nextCols = [...hiddenCols, ...nextVisible];
 
     const saved = await saveProductionColumns(
       nextCols,
@@ -155,7 +190,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       ok: true,
       column: newCol,
-      columns: saved.columns,
+      columns: filterFactoryVisibleColumns(saved.columns),
     });
   } catch (error: any) {
     return NextResponse.json(
@@ -182,7 +217,9 @@ export async function PATCH(req: Request) {
     const key = String(body?.key || "").trim();
     const config = await loadProductionWorkshopConfig({ forceRefresh: true });
     const currentCols = normalizeProductionColumns(config.columns);
-    const idx = currentCols.findIndex((c) => c.key === key);
+    const hiddenCols = currentCols.filter((c) => isFactoryHiddenStage(c));
+    const visibleCols = currentCols.filter((c) => !isFactoryHiddenStage(c));
+    const idx = visibleCols.findIndex((c) => c.key === key);
 
     if (idx < 0) {
       return NextResponse.json(
@@ -191,7 +228,7 @@ export async function PATCH(req: Request) {
       );
     }
 
-    const existing = currentCols[idx];
+    const existing = visibleCols[idx];
     const updatedCol = buildStageColumnFromInput({
       key: existing.key,
       title: typeof body?.title === "string" && body.title.trim() ? body.title : existing.title,
@@ -211,22 +248,23 @@ export async function PATCH(req: Request) {
       collapsed: typeof body?.collapsed === "boolean" ? body.collapsed : existing.collapsed,
     });
 
-    const nextCols = [...currentCols];
-    nextCols[idx] = updatedCol;
+    const nextVisible = [...visibleCols];
+    nextVisible[idx] = updatedCol;
 
-    // Reordenação por delta (-1 esquerda / +1 direita) ou targetIndex explícito
+    // Reordenação por delta (-1 esquerda / +1 direita) ou targetIndex explícito dentro das listas visíveis
     let targetIdx = idx;
     if (body?.direction === "left" || body?.direction === "up") targetIdx = Math.max(0, idx - 1);
     else if (body?.direction === "right" || body?.direction === "down")
-      targetIdx = Math.min(nextCols.length - 1, idx + 1);
+      targetIdx = Math.min(nextVisible.length - 1, idx + 1);
     else if (typeof body?.targetIndex === "number")
-      targetIdx = Math.max(0, Math.min(nextCols.length - 1, Math.floor(body.targetIndex)));
+      targetIdx = Math.max(0, Math.min(nextVisible.length - 1, Math.floor(body.targetIndex)));
 
     if (targetIdx !== idx) {
-      const [moved] = nextCols.splice(idx, 1);
-      nextCols.splice(targetIdx, 0, moved);
+      const [moved] = nextVisible.splice(idx, 1);
+      nextVisible.splice(targetIdx, 0, moved);
     }
 
+    const nextCols = [...hiddenCols, ...nextVisible];
     const saved = await saveProductionColumns(
       nextCols,
       session.operatorLabel || "Marcenaria / Gestão"
@@ -275,7 +313,7 @@ export async function PATCH(req: Request) {
     return NextResponse.json({
       ok: true,
       column: updatedCol,
-      columns: saved.columns,
+      columns: filterFactoryVisibleColumns(saved.columns),
     });
   } catch (error: any) {
     return NextResponse.json(
@@ -304,8 +342,15 @@ export async function DELETE(req: Request) {
 
     const config = await loadProductionWorkshopConfig({ forceRefresh: true });
     const currentCols = normalizeProductionColumns(config.columns);
+    if (isFactoryHiddenStage(key)) {
+      return NextResponse.json(
+        { ok: false, error: "Esta lista pertence ao Escritório e não pode ser removida pela Fábrica." },
+        { status: 403 }
+      );
+    }
+    const visibleCols = currentCols.filter((c) => !isFactoryHiddenStage(c));
 
-    if (currentCols.length <= 2) {
+    if (visibleCols.length <= 2) {
       return NextResponse.json(
         { ok: false, error: "Mantenha pelo menos 2 listas ativas no quadro de produção." },
         { status: 400 }
@@ -393,7 +438,7 @@ export async function DELETE(req: Request) {
     return NextResponse.json({
       ok: true,
       migratedOrders: affected.length,
-      columns: saved.columns,
+      columns: filterFactoryVisibleColumns(saved.columns),
     });
   } catch (error: any) {
     return NextResponse.json(

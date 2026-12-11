@@ -3680,6 +3680,7 @@ export default function AdminPage() {
                 }
                 onOpenRemarketingForOrder={(orderNumber) => setSelectedOrderForRemarketing(orderNumber)}
                 onDeleteOrder={(order) => setDeletingOrder(order)}
+                onRefreshOrders={() => loadOrders(statusFilter, { silent: true })}
               />
             ) : filteredOrders.length === 0 ? (
               <div className="py-16 text-center bg-slate-900/40 border border-slate-800/80 rounded-2xl p-6">

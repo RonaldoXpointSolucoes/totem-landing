@@ -160,6 +160,8 @@ export async function PATCH(
     if (
       nextStage ||
       body?.itemSpecPatch ||
+      body?.itemsPatch ||
+      body?.cardFieldsPatch ||
       body?.executionOrderPatch ||
       body?.trelloCard ||
       body?.assignedMembers ||
@@ -167,6 +169,81 @@ export async function PATCH(
     ) {
       extraExecPatch.localDataProtected = true;
       extraExecPatch.productionUpdatedAt = nowIso;
+    }
+
+    let nextCustomerName: string | undefined;
+    let nextShippingMethodObj: Record<string, any> | undefined;
+
+    // Edição completa dos campos cadastrais, logísticos e notas do card
+    if (body?.cardFieldsPatch && typeof body.cardFieldsPatch === "object") {
+      const cf = body.cardFieldsPatch as Record<string, any>;
+      telemetryAddr = { ...telemetryAddr };
+
+      if (cf.customerName !== undefined) {
+        const cleanCust = String(cf.customerName || "").trim().slice(0, 128);
+        if (cleanCust) {
+          nextCustomerName = cleanCust;
+        }
+      }
+
+      if (cf.originalEntryDate !== undefined) {
+        const rawEntry = String(cf.originalEntryDate || "").trim();
+        telemetryAddr.originalEntryDate = rawEntry || null;
+      }
+
+      if (cf.customerNotes !== undefined) {
+        telemetryAddr.customerNotes = String(cf.customerNotes || "").trim();
+      }
+
+      if (cf.technicalSummary !== undefined) {
+        const cleanTech = String(cf.technicalSummary || "").trim();
+        extraExecPatch.technicalSummary = cleanTech;
+        extraExecPatch.plainSummary = cleanTech;
+        extraExecPatch.technicalHtml = "";
+      }
+
+      if (cf.deliveryAddress && typeof cf.deliveryAddress === "object") {
+        const da = cf.deliveryAddress as Record<string, any>;
+        if (da.cep !== undefined) telemetryAddr.cep = String(da.cep || "").trim().slice(0, 20);
+        if (da.street !== undefined) telemetryAddr.street = String(da.street || "").trim().slice(0, 160);
+        if (da.number !== undefined) telemetryAddr.number = String(da.number || "").trim().slice(0, 32);
+        if (da.complement !== undefined)
+          telemetryAddr.complement = String(da.complement || "").trim().slice(0, 140);
+        if (da.neighborhood !== undefined)
+          telemetryAddr.neighborhood = String(da.neighborhood || "").trim().slice(0, 120);
+        if (da.city !== undefined) telemetryAddr.city = String(da.city || "").trim().slice(0, 120);
+        if (da.state !== undefined)
+          telemetryAddr.state = String(da.state || "").trim().toUpperCase().slice(0, 4);
+      }
+
+      if (cf.shippingMethod && typeof cf.shippingMethod === "object") {
+        const sm = cf.shippingMethod as Record<string, any>;
+        const prevShip =
+          telemetryAddr.shippingMethod || baseOrder.shipping_method || {};
+        const shipName = String(sm.name ?? prevShip.name ?? "A Definir")
+          .trim()
+          .slice(0, 120) || "A Definir";
+        const isPickupName = /retirada|f[áa]brica|local/i.test(shipName);
+        const shipId = sm.id
+          ? String(sm.id).trim()
+          : isPickupName
+          ? "retirada_fabrica"
+          : /sedex/i.test(shipName)
+          ? "correios_sedex"
+          : /pac\b|correios/i.test(shipName)
+          ? "correios_pac"
+          : prevShip.id || "transportadora";
+        const mergedShip = {
+          ...prevShip,
+          id: shipId,
+          name: shipName,
+          ...(sm.carrier !== undefined
+            ? { carrier: String(sm.carrier || "").trim().slice(0, 80) }
+            : {}),
+        };
+        telemetryAddr.shippingMethod = mergedShip;
+        nextShippingMethodObj = mergedShip;
+      }
     }
 
     // Edição rápida de especificações do card (Foto/Gabinete/Cor, Monitor/Tela, Impressora, Leitor)
@@ -408,6 +485,369 @@ export async function PATCH(
       extraExecPatch.localDataProtected = true;
     }
 
+    // Edição completa em lote de todos os itens e fichas técnicas do card (itemsPatch)
+    if (Array.isArray(body?.itemsPatch) && body.itemsPatch.length > 0) {
+      const {
+        getEffectiveKitItems,
+        resolveKitEquipmentSummary,
+        buildOrderDeliveryChecklist,
+      } = await import("@/modules/catalog/kitDefaults");
+
+      const prevItemsList: any[] = Array.isArray(baseOrder.items) ? baseOrder.items : [];
+      let prevSheetsList: any[] = Array.isArray(baseOrder.manufacturing_sheets)
+        ? baseOrder.manufacturing_sheets.map((s: any) =>
+            s && typeof s === "object" ? { ...s } : {}
+          )
+        : [];
+      if (prevSheetsList.length === 0 && baseOrder.manufacturing_sheet_json) {
+        try {
+          const parsedSheet = JSON.parse(String(baseOrder.manufacturing_sheet_json));
+          prevSheetsList = Array.isArray(parsedSheet)
+            ? parsedSheet
+            : parsedSheet && typeof parsedSheet === "object"
+            ? [parsedSheet]
+            : [];
+        } catch {
+          prevSheetsList = [];
+        }
+      }
+
+      const nextItemsBuilt: any[] = [];
+      const nextSheetsBuilt: any[] = [];
+
+      for (let idx = 0; idx < body.itemsPatch.length; idx++) {
+        const draft = body.itemsPatch[idx] || {};
+        const prevItem =
+          (draft.$id
+            ? prevItemsList.find((p: any) => p?.$id && String(p.$id) === String(draft.$id))
+            : null) ||
+          prevItemsList[idx] ||
+          {};
+        const prevSheet = prevSheetsList[idx] || prevSheetsList[0] || {};
+
+        const qty = Math.max(1, Math.min(999, Math.round(Number(draft.quantity) || Number(prevItem.quantity) || 1)));
+        const unitPriceCents = Number(prevItem.unit_price_cents) || 0;
+        const subtotalCents =
+          unitPriceCents > 0
+            ? unitPriceCents * qty
+            : Number(prevItem.subtotal_cents) || 0;
+
+        const cabinetName =
+          String(draft.cabinetName ?? prevItem.cabinet_name ?? prevSheet.cabinetModelName ?? "Gabinete de Parede")
+            .trim()
+            .slice(0, 128) || "Gabinete de Parede";
+        const colorName =
+          String(draft.colorName ?? prevItem.color_name ?? prevSheet.colorName ?? "Branco TX")
+            .trim()
+            .slice(0, 64) || "Branco TX";
+
+        const cabinetOrColorChanged =
+          cabinetName !== String(prevItem.cabinet_name || "") ||
+          colorName !== String(prevItem.color_name || "");
+
+        const prevKitSnap = Array.isArray(prevSheet.kitItemsSnapshot)
+          ? prevSheet.kitItemsSnapshot
+          : Array.isArray(prevItem.kit_items_snapshot)
+          ? prevItem.kit_items_snapshot
+          : null;
+        const prevResolved = resolveKitEquipmentSummary({
+          kitItemsSnapshot: prevKitSnap,
+          monitorName: prevItem.monitor_name,
+          printerName: prevItem.printer_name,
+          readerName: prevItem.reader_name,
+        });
+
+        let isKit = prevResolved.isKit;
+        let hasMonitorInKit = prevResolved.hasMonitorInKit;
+        let hasPrinterInKit = prevResolved.hasPrinterInKit;
+
+        if (draft.supplyMode === "cabinet_only") {
+          isKit = false;
+          hasMonitorInKit = false;
+          hasPrinterInKit = false;
+        } else if (draft.supplyMode === "full_kit") {
+          isKit = true;
+          hasMonitorInKit = true;
+          hasPrinterInKit = true;
+        } else if (draft.supplyMode === "kit_no_monitor") {
+          isKit = true;
+          hasMonitorInKit = false;
+          hasPrinterInKit = true;
+        } else if (draft.supplyMode === "kit_no_printer") {
+          isKit = true;
+          hasMonitorInKit = true;
+          hasPrinterInKit = false;
+        } else {
+          if (typeof draft.isKit === "boolean") isKit = draft.isKit;
+          if (typeof draft.hasMonitorInKit === "boolean") hasMonitorInKit = draft.hasMonitorInKit;
+          if (typeof draft.hasPrinterInKit === "boolean") hasPrinterInKit = draft.hasPrinterInKit;
+        }
+
+        const rawMonInput =
+          draft.monitorName !== undefined
+            ? String(draft.monitorName || "").trim().slice(0, 128)
+            : String(
+                (typeof prevSheet.screenSpecs === "object"
+                  ? prevSheet.screenSpecs?.monitorName
+                  : prevSheet.screenSpecs) ||
+                  prevItem.monitor_name ||
+                  "Tela a Confirmar"
+              )
+                .trim()
+                .slice(0, 128);
+
+        const rawPrtInput =
+          draft.printerName !== undefined
+            ? String(draft.printerName || "").trim().slice(0, 128)
+            : String(
+                (typeof prevSheet.printerSpecs === "object"
+                  ? prevSheet.printerSpecs?.printerName
+                  : prevSheet.printerSpecs) ||
+                  prevItem.printer_name ||
+                  "Sem Impressora"
+              )
+                .trim()
+                .slice(0, 128);
+
+        const rawRdrInput =
+          draft.readerName !== undefined
+            ? String(draft.readerName || "").trim().slice(0, 128) || "Sem leitor / Padrão"
+            : String(prevItem.reader_name || prevSheet.scannerSpecs || "Sem leitor / Padrão")
+                .trim()
+                .slice(0, 128);
+
+        const wantsNoScreen =
+          /^sem\s+(monitor|tela)/i.test(rawMonInput) ||
+          rawMonInput.toLowerCase().includes("não enviar") ||
+          rawMonInput.toLowerCase().includes("nao enviar") ||
+          rawMonInput.toLowerCase() === "nenhum";
+
+        const wantsNoPrinter =
+          /^sem\s+impressora/i.test(rawPrtInput) ||
+          /^s\/\s*impr/i.test(rawPrtInput) ||
+          rawPrtInput.toLowerCase().includes("não inclusa") ||
+          rawPrtInput.toLowerCase().includes("liso");
+
+        let kitSnapOut: any[] | undefined;
+        let finalMonitorField = rawMonInput || "Tela a Confirmar";
+        let finalPrinterField = rawPrtInput || "Sem Impressora";
+
+        if (isKit) {
+          const baseSnap = (
+            Array.isArray(prevKitSnap) && prevKitSnap.length > 0
+              ? prevKitSnap
+              : getEffectiveKitItems(null)
+          ).map((s: any) => ({ ...s }));
+
+          const monIdx = baseSnap.findIndex(
+            (s: any) =>
+              s?.category === "monitor" ||
+              s?.id === "kit-monitor-touch" ||
+              String(s?.id || "").startsWith("kit-monitor")
+          );
+          if (!hasMonitorInKit || wantsNoScreen) {
+            if (monIdx >= 0) baseSnap[monIdx] = { ...baseSnap[monIdx], selected: false };
+            finalMonitorField =
+              !wantsNoScreen && rawMonInput
+                ? `${rawMonInput} (Furação CNC p/ Monitor do Cliente • S/ Monitor no Kit)`.slice(0, 128)
+                : "SEM TELA NO KIT (Não enviar monitor)";
+          } else {
+            const cleanMon = rawMonInput.replace(/^Kit de Montagem\s*[—-]\s*/i, "").trim() || 'Aitek 24"';
+            if (monIdx >= 0) baseSnap[monIdx] = { ...baseSnap[monIdx], selected: true, name: cleanMon };
+            finalMonitorField = `Kit de Montagem — ${cleanMon}`.slice(0, 128);
+          }
+
+          const prtIdx = baseSnap.findIndex(
+            (s: any) => s?.category === "printer" || s?.id === "KIT-IMP-001"
+          );
+          if (!hasPrinterInKit || wantsNoPrinter) {
+            if (prtIdx >= 0) baseSnap[prtIdx] = { ...baseSnap[prtIdx], selected: false };
+            finalPrinterField =
+              !wantsNoPrinter && rawPrtInput
+                ? `${rawPrtInput} (Suporte CNC p/ Impressora do Cliente • S/ Impressora no Kit)`.slice(0, 128)
+                : "Sem Impressora (Gabinete Liso)";
+          } else {
+            const cleanPrt = rawPrtInput.replace(/\s*\(Kit\)\s*$/i, "").trim() || "Epson TM-T20X";
+            if (prtIdx >= 0) baseSnap[prtIdx] = { ...baseSnap[prtIdx], selected: true, name: cleanPrt };
+            finalPrinterField = `${cleanPrt} (Kit)`.slice(0, 128);
+          }
+
+          kitSnapOut = baseSnap;
+        } else {
+          finalMonitorField = rawMonInput
+            .replace(/^Kit de Montagem\s*[—-]\s*/i, "")
+            .trim()
+            .slice(0, 128) || "Tela a Confirmar";
+          finalPrinterField = rawPrtInput
+            .replace(/\s*\(Kit\)\s*$/i, "")
+            .trim()
+            .slice(0, 128) || "Sem Impressora";
+          kitSnapOut = undefined;
+        }
+
+        const includeAssembly =
+          typeof draft.includeAssemblyService === "boolean"
+            ? draft.includeAssemblyService
+            : Boolean(
+                prevSheet.includeAssemblyService ||
+                  String(prevSheet.assemblyService || "").includes("Montagem Especializada")
+              );
+
+        const prevDims =
+          prevSheet.dimensionsMm && typeof prevSheet.dimensionsMm === "object"
+            ? prevSheet.dimensionsMm
+            : {};
+        const draftDims =
+          draft.dimensionsMm && typeof draft.dimensionsMm === "object"
+            ? draft.dimensionsMm
+            : null;
+        const nextDims = {
+          ...prevDims,
+          ...(draftDims
+            ? {
+                heightMm:
+                  draftDims.heightMm !== undefined && String(draftDims.heightMm).trim() !== ""
+                    ? Number(draftDims.heightMm) || String(draftDims.heightMm).trim()
+                    : "",
+                widthMm:
+                  draftDims.widthMm !== undefined && String(draftDims.widthMm).trim() !== ""
+                    ? Number(draftDims.widthMm) || String(draftDims.widthMm).trim()
+                    : "",
+                depthMm:
+                  draftDims.depthMm !== undefined && String(draftDims.depthMm).trim() !== ""
+                    ? Number(draftDims.depthMm) || String(draftDims.depthMm).trim()
+                    : "",
+              }
+            : {}),
+          ...(cabinetOrColorChanged ? { images: [] } : {}),
+        };
+
+        const prevScreenObj =
+          prevSheet.screenSpecs && typeof prevSheet.screenSpecs === "object"
+            ? prevSheet.screenSpecs
+            : {};
+        const nextScreenCutout =
+          draft.screenCutoutMm !== undefined
+            ? String(draft.screenCutoutMm || "").trim().slice(0, 160)
+            : String(prevScreenObj.screenCutoutMm || "");
+
+        const prevPrinterObj =
+          prevSheet.printerSpecs && typeof prevSheet.printerSpecs === "object"
+            ? prevSheet.printerSpecs
+            : {};
+        const nextSlotOpening =
+          draft.slotOpeningMm !== undefined
+            ? String(draft.slotOpeningMm || "").trim().slice(0, 160)
+            : String(prevPrinterObj.slotOpeningMm || "");
+
+        const nextSecurityLock =
+          draft.securityLock !== undefined
+            ? String(draft.securityLock || "").trim().slice(0, 140)
+            : String(prevSheet.securityLock || "");
+
+        const nextItemNote =
+          draft.itemNote !== undefined
+            ? String(draft.itemNote || "").trim().slice(0, 600)
+            : String(
+                prevSheet.customizationNotes ||
+                  prevSheet.customerNotes ||
+                  prevSheet.customNotes ||
+                  ""
+              );
+
+        const finalDeliveryChecklist = Array.isArray(draft.deliveryChecklist)
+          ? draft.deliveryChecklist.map((c: any, ci: number) => ({
+              id: String(c?.id || `chk_del_${idx}_${ci}`),
+              name: String(c?.name || "Item").trim().slice(0, 140),
+              category: String(c?.category || "custom"),
+              included: Boolean(c?.included),
+              quantity: Math.max(1, Number(c?.quantity) || 1),
+              badgeLabel: String(c?.badgeLabel || (c?.included ? "ENVIAR" : "NÃO ENVIAR")),
+              ...(c?.notes ? { notes: String(c.notes).slice(0, 160) } : {}),
+            }))
+          : buildOrderDeliveryChecklist({
+              cabinetName,
+              colorName,
+              quantity: qty,
+              kitItemsSnapshot: kitSnapOut || null,
+              monitorName: finalMonitorField,
+              printerName: finalPrinterField,
+              readerName: rawRdrInput,
+              includeAssemblyService: includeAssembly,
+            });
+
+        const nextSheet = {
+          ...prevSheet,
+          itemIndex: idx,
+          cabinetModelName: cabinetName,
+          colorName,
+          dimensionsMm: nextDims,
+          isKit,
+          kitItemsSnapshot: kitSnapOut,
+          includeAssemblyService: includeAssembly,
+          assemblyService: includeAssembly
+            ? "Montagem Especializada Completa (Entregar 100% Montado)"
+            : "",
+          screenSpecs: {
+            ...prevScreenObj,
+            monitorName: rawMonInput || "Tela a Confirmar",
+            screenCutoutMm: nextScreenCutout,
+          },
+          printerSpecs: {
+            ...prevPrinterObj,
+            printerName: rawPrtInput || "Sem Impressora",
+            slotOpeningMm: nextSlotOpening,
+          },
+          scannerSpecs: rawRdrInput,
+          securityLock: nextSecurityLock,
+          customizationNotes: nextItemNote,
+          customerNotes: "",
+          customNotes: "",
+          deliveryChecklist: finalDeliveryChecklist,
+        };
+
+        const nextItem = {
+          ...prevItem,
+          ...(prevItem.$id && !String(prevItem.$id).startsWith("item_")
+            ? { $id: prevItem.$id }
+            : {}),
+          cabinet_name: cabinetName,
+          color_name: colorName,
+          monitor_name: finalMonitorField,
+          printer_name: finalPrinterField,
+          reader_name: rawRdrInput,
+          quantity: qty,
+          unit_price_cents: unitPriceCents,
+          subtotal_cents: subtotalCents,
+          is_kit: isKit,
+          has_monitor_in_kit: isKit ? hasMonitorInKit && !wantsNoScreen : false,
+          has_printer_in_kit: isKit ? hasPrinterInKit && !wantsNoPrinter : false,
+          ...(kitSnapOut ? { kit_items_snapshot: kitSnapOut } : {}),
+          delivery_checklist: finalDeliveryChecklist,
+        };
+
+        nextItemsBuilt.push(nextItem);
+        nextSheetsBuilt.push(nextSheet);
+      }
+
+      updatedItemsForAppwrite = nextItemsBuilt.map((it: any) => ({
+        ...(it.$id && !String(it.$id).startsWith("item_") ? { $id: it.$id } : {}),
+        cabinet_name: String(it.cabinet_name || "Gabinete Padrão").slice(0, 128),
+        color_name: String(it.color_name || "Branco TX").slice(0, 64),
+        monitor_name: String(it.monitor_name || "Nenhum").slice(0, 128),
+        printer_name: String(it.printer_name || "Sem Impressora").slice(0, 128),
+        reader_name: String(it.reader_name || "Padrão").slice(0, 128),
+        unit_price_cents: Number(it.unit_price_cents) || 0,
+        quantity: Math.max(1, Number(it.quantity) || 1),
+        subtotal_cents: Number(it.subtotal_cents) || 0,
+      }));
+      updatedItemsForLocal = nextItemsBuilt;
+      updatedSheetsArray = nextSheetsBuilt;
+      updatedSheetJson = JSON.stringify(nextSheetsBuilt);
+      extraExecPatch.localSpecsEditedAt = nowIso;
+      extraExecPatch.localDataProtected = true;
+    }
+
     if (Array.isArray(body?.assignedMembers)) {
       const cleanedMembers = sanitizeCardAssignees(body.assignedMembers);
       extraExecPatch.assignedMembers = cleanedMembers;
@@ -496,16 +936,23 @@ export async function PATCH(
       ? (activeColumns || []).find((c) => c.key === nextStage)?.title || nextStage
       : prevStageTitle;
 
+    const effectiveCustomerName = String(
+      nextCustomerName || baseOrder.customer_name || "Cliente"
+    );
+
     const auditEntries = buildOrderMutationAuditEntries({
       orderId: String(baseOrder.$id || id),
       orderNumber: String(baseOrder.order_number || id),
-      customerName: String(baseOrder.customer_name || "Cliente"),
+      customerName: effectiveCustomerName,
+      prevCustomerName: String(baseOrder.customer_name || "Cliente"),
       actor: operatorName,
       prevStageTitle,
       nextStageTitle,
       stageChanged: Boolean(nextStage && nextStage !== prevStageKeyBefore),
       prevItems: Array.isArray(baseOrder.items) ? baseOrder.items : [],
       nextItems: updatedItemsForLocal || (Array.isArray(baseOrder.items) ? baseOrder.items : []),
+      prevAddr: existingAddr,
+      nextAddr: mergedAddr,
       prevExec: existingAddr?.executionOrder || {},
       nextExec: mergedAddr?.executionOrder || {},
       timerAction: body?.timerAction?.action ? String(body.timerAction.action) : undefined,
@@ -523,6 +970,7 @@ export async function PATCH(
     if (appwriteRes?.order?.$id) {
       await updateOrderAdmin(appwriteRes.order.$id, {
         ...(nextStatus !== baseOrder.status ? { status: nextStatus } : {}),
+        ...(nextCustomerName ? { customer_name: nextCustomerName } : {}),
         ...(updatedItemsForAppwrite ? { items: updatedItemsForAppwrite } : {}),
         ...(updatedSheetJson ? { manufacturing_sheet_json: updatedSheetJson } : {}),
         delivery_address_json: serializedAddr,
@@ -532,6 +980,16 @@ export async function PATCH(
     const orderNumber = String(baseOrder.order_number || id);
     updateLocalOrderAdmin(orderNumber, {
       ...(nextStatus !== baseOrder.status ? { status: nextStatus as any } : {}),
+      ...(nextCustomerName && localMatch?.customer
+        ? {
+            customer: {
+              ...localMatch.customer,
+              name: nextCustomerName,
+            },
+          }
+        : {}),
+      ...(nextShippingMethodObj ? { shippingMethod: nextShippingMethodObj as any } : {}),
+      ...(updatedSheetsArray ? { manufacturingSheets: updatedSheetsArray as any } : {}),
       ...(updatedItemsForLocal
         ? {
             items: updatedItemsForLocal.map((it: any) => ({
@@ -557,6 +1015,8 @@ export async function PATCH(
     const updatedMergedOrder = {
       ...baseOrder,
       status: nextStatus,
+      customer_name: effectiveCustomerName,
+      ...(nextShippingMethodObj ? { shipping_method: nextShippingMethodObj } : {}),
       ...(updatedItemsForLocal ? { items: updatedItemsForLocal } : {}),
       ...(updatedSheetJson ? { manufacturing_sheet_json: updatedSheetJson } : {}),
       ...(updatedSheetsArray ? { manufacturing_sheets: updatedSheetsArray } : {}),

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import {
   Columns3,
   Clock,
@@ -11,10 +11,12 @@ import {
   AlertTriangle,
   AlertCircle,
   MessageCircle,
+  Monitor,
   Printer,
   Eye,
   Edit2,
   Plus,
+  Save,
   Trash2,
   Tag,
   CheckSquare,
@@ -376,6 +378,7 @@ export interface OrdersTrelloKanbanBoardProps {
   onSendPaidConfirmation: (order: any, forceResend?: boolean) => void;
   onOpenRemarketingForOrder: (orderNumber: string) => void;
   onDeleteOrder: (order: any) => void;
+  onRefreshOrders?: () => Promise<void> | void;
 }
 
 export function OrdersTrelloKanbanBoard({
@@ -396,6 +399,7 @@ export function OrdersTrelloKanbanBoard({
   onSendPaidConfirmation,
   onOpenRemarketingForOrder,
   onDeleteOrder,
+  onRefreshOrders,
 }: OrdersTrelloKanbanBoardProps) {
   // Estados do Quadro Kanban Trello
   const [draggedOrderId, setDraggedOrderId] = useState<string | null>(null);
@@ -641,6 +645,188 @@ export function OrdersTrelloKanbanBoard({
     [orders, activeTrelloCardOrderId]
   );
 
+  // Estados de Edição Direta de Todos os Campos dentro do Modal do Card (Escritório)
+  const [inlineCustomerName, setInlineCustomerName] = useState("");
+  const [inlineCustomerWhatsapp, setInlineCustomerWhatsapp] = useState("");
+  const [inlineCustomerEmail, setInlineCustomerEmail] = useState("");
+  const [inlineCustomerDoc, setInlineCustomerDoc] = useState("");
+  const [inlinePaymentMethod, setInlinePaymentMethod] = useState<"pix" | "credit_card">("pix");
+  const [inlineShippingName, setInlineShippingName] = useState("");
+  const [inlineShippingReais, setInlineShippingReais] = useState("0");
+  const [inlineTotalReais, setInlineTotalReais] = useState("0");
+  const [inlineCep, setInlineCep] = useState("");
+  const [inlineStreet, setInlineStreet] = useState("");
+  const [inlineNumber, setInlineNumber] = useState("");
+  const [inlineComplement, setInlineComplement] = useState("");
+  const [inlineNeighborhood, setInlineNeighborhood] = useState("");
+  const [inlineCity, setInlineCity] = useState("");
+  const [inlineState, setInlineState] = useState("");
+  const [inlineCustomerNotes, setInlineCustomerNotes] = useState("");
+  const [inlineItems, setInlineItems] = useState<any[]>([]);
+  const [inlineDirty, setInlineDirty] = useState(false);
+  const [isSavingInlineOrder, setIsSavingInlineOrder] = useState(false);
+  const [inlineSaveToast, setInlineSaveToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!activeModalOrder) return;
+    const addr = getOrderAddress(activeModalOrder) || {};
+    const ship = getOrderShipping(activeModalOrder) || {};
+    const sheets = getOrderSheets(activeModalOrder) || [];
+    setInlineCustomerName(String(activeModalOrder.customer_name || ""));
+    setInlineCustomerWhatsapp(String(activeModalOrder.customer_whatsapp || ""));
+    setInlineCustomerEmail(String(activeModalOrder.customer_email || ""));
+    setInlineCustomerDoc(String(activeModalOrder.customer_document || ""));
+    setInlinePaymentMethod(getOrderPaymentMethod(activeModalOrder));
+    setInlineShippingName(String(ship.name || ""));
+    setInlineShippingReais(((Number(activeModalOrder.shipping_cents) || 0) / 100).toFixed(2));
+    setInlineTotalReais(((Number(activeModalOrder.total_cents) || 0) / 100).toFixed(2));
+    setInlineCep(String(addr.cep || ""));
+    setInlineStreet(String(addr.street || ""));
+    setInlineNumber(String(addr.number || ""));
+    setInlineComplement(String(addr.complement || ""));
+    setInlineNeighborhood(String(addr.neighborhood || ""));
+    setInlineCity(String(addr.city || ""));
+    setInlineState(String(addr.state || ""));
+    setInlineCustomerNotes(String(addr.customerNotes || ""));
+    setInlineItems(
+      (Array.isArray(activeModalOrder.items) ? activeModalOrder.items : []).map(
+        (it: any, idx: number) => {
+          const sh = sheets[idx] || sheets[0] || {};
+          return {
+            $id: it.$id,
+            quantity: Math.max(1, Number(it.quantity) || 1),
+            cabinet_name: String(it.cabinet_name || "Gabinete de Parede"),
+            color_name: String(it.color_name || "Branco TX"),
+            monitor_name: String(it.monitor_name || "Tela a Confirmar"),
+            printer_name: String(it.printer_name || "Sem Impressora"),
+            reader_name: String(it.reader_name || "Sem leitor / Padrão"),
+            unitPriceReais: ((Number(it.unit_price_cents) || 0) / 100).toFixed(2),
+            itemNote: String(sh.customizationNotes || sh.customerNotes || ""),
+          };
+        }
+      )
+    );
+    setInlineDirty(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeModalOrder?.$id]);
+
+  const handleSaveInlineAdminCard = async () => {
+    if (!activeModalOrder) return;
+    setIsSavingInlineOrder(true);
+    try {
+      const prevAddr = getOrderAddress(activeModalOrder) || {};
+      const prevShip = getOrderShipping(activeModalOrder) || {};
+      const prevSheets = getOrderSheets(activeModalOrder) || [];
+
+      const parseBrlToCents = (val: string) => {
+        const normalized = String(val || "0")
+          .replace(/[^\d,.-]/g, "")
+          .replace(/\.(?=\d{3}(?:[.,]|$))/g, "")
+          .replace(",", ".");
+        const num = Number(normalized);
+        return Number.isFinite(num) ? Math.max(0, Math.round(num * 100)) : 0;
+      };
+
+      const shippingCents = parseBrlToCents(inlineShippingReais);
+      const nextItemsPayload = inlineItems.map((it) => {
+        const qty = Math.max(1, Number(it.quantity) || 1);
+        const unitCents = parseBrlToCents(it.unitPriceReais);
+        return {
+          ...(it.$id ? { $id: it.$id } : {}),
+          cabinet_name: String(it.cabinet_name || "Gabinete de Parede").trim(),
+          color_name: String(it.color_name || "Branco TX").trim(),
+          monitor_name: String(it.monitor_name || "Nenhum").trim(),
+          printer_name: String(it.printer_name || "Sem Impressora").trim(),
+          reader_name: String(it.reader_name || "Sem leitor").trim(),
+          quantity: qty,
+          unit_price_cents: unitCents,
+          subtotal_cents: unitCents * qty,
+        };
+      });
+
+      const itemsSubtotalCents = nextItemsPayload.reduce(
+        (acc, it) => acc + (Number(it.subtotal_cents) || 0),
+        0
+      );
+      const explicitTotalCents = parseBrlToCents(inlineTotalReais);
+      const totalCents =
+        explicitTotalCents > 0 ? explicitTotalCents : itemsSubtotalCents + shippingCents;
+
+      const nextSheets = inlineItems.map((it, idx) => {
+        const baseSheet = prevSheets[idx] || prevSheets[0] || {};
+        return {
+          ...baseSheet,
+          itemIndex: idx,
+          cabinetModelName: it.cabinet_name,
+          colorName: it.color_name,
+          screenSpecs:
+            typeof baseSheet.screenSpecs === "object" && baseSheet.screenSpecs
+              ? { ...baseSheet.screenSpecs, monitorName: it.monitor_name }
+              : it.monitor_name,
+          printerSpecs:
+            typeof baseSheet.printerSpecs === "object" && baseSheet.printerSpecs
+              ? { ...baseSheet.printerSpecs, printerName: it.printer_name }
+              : it.printer_name,
+          scannerSpecs: it.reader_name,
+          customizationNotes: it.itemNote,
+        };
+      });
+
+      const nextAddr = {
+        ...prevAddr,
+        cep: inlineCep.trim(),
+        street: inlineStreet.trim(),
+        number: inlineNumber.trim(),
+        complement: inlineComplement.trim(),
+        neighborhood: inlineNeighborhood.trim(),
+        city: inlineCity.trim(),
+        state: inlineState.trim().toUpperCase(),
+        customerNotes: inlineCustomerNotes.trim(),
+        paymentMethod: inlinePaymentMethod,
+        shippingMethod: {
+          ...prevShip,
+          name: inlineShippingName.trim() || prevShip.name || "A Definir",
+          priceCents: shippingCents,
+        },
+        executionOrder: {
+          ...(prevAddr.executionOrder || {}),
+          localDataProtected: true,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+
+      const res = await fetch(`/api/admin/orders/${activeModalOrder.$id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          order_number: activeModalOrder.order_number,
+          customer_name: inlineCustomerName.trim() || activeModalOrder.customer_name,
+          customer_whatsapp: inlineCustomerWhatsapp.trim(),
+          customer_email: inlineCustomerEmail.trim(),
+          customer_document: inlineCustomerDoc.trim(),
+          payment_method: inlinePaymentMethod,
+          subtotal_cents: itemsSubtotalCents,
+          shipping_cents: shippingCents,
+          total_cents: totalCents,
+          delivery_address_json: JSON.stringify(nextAddr),
+          manufacturing_sheet_json: JSON.stringify(nextSheets),
+          items: nextItemsPayload,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok && json.ok) {
+        setInlineDirty(false);
+        setInlineSaveToast("✅ Campos do card salvos!");
+        setTimeout(() => setInlineSaveToast(null), 2600);
+        if (onRefreshOrders) {
+          await onRefreshOrders();
+        }
+      }
+    } finally {
+      setIsSavingInlineOrder(false);
+    }
+  };
+
   const visibleColumns = useMemo(() => {
     return KANBAN_STAGE_COLUMNS.filter((col) => {
       if (showAllEmptyColumns || col.alwaysVisible) return true;
@@ -859,7 +1045,7 @@ export function OrdersTrelloKanbanBoard({
           const isOverWip = colOrders.length > stageCol.defaultWipLimit;
           const isDropTarget = dragOverStageKey === stageCol.key;
 
-          // MODO COLUNA MINIMIZADA (ESTILO TRELLO)
+          // MODO COLUNA MINIMIZADA (ESTILO TRELLO — TRILHO VERTICAL COM TÍTULO GIRADO 90°)
           if (isCollapsed) {
             return (
               <div
@@ -878,19 +1064,40 @@ export function OrdersTrelloKanbanBoard({
                   setCollapsedColumns((prev) => ({ ...prev, [stageCol.key]: false }))
                 }
                 title={`Clique para expandir a coluna "${stageCol.title}" (${colOrders.length} pedidos)`}
-                className={`w-12 shrink-0 rounded-2xl bg-slate-900/90 border-2 border-t-4 ${
+                className={`group w-[52px] shrink-0 overflow-hidden rounded-2xl bg-slate-900/95 backdrop-blur-md border-2 border-t-4 ${
                   stageCol.borderAccent
                 } ${
-                  isDropTarget ? "border-indigo-400 bg-indigo-950/40 scale-105" : "border-slate-800/90"
-                } py-4 px-2 flex flex-col items-center justify-between gap-4 cursor-pointer hover:bg-slate-800/80 transition-all min-h-[420px]`}
+                  isDropTarget
+                    ? "border-indigo-400 bg-indigo-950/40 scale-[1.03] ring-4 ring-indigo-500/20"
+                    : "border-slate-800/90 hover:border-indigo-500/50"
+                } py-3.5 px-1.5 flex flex-col items-center justify-between gap-3 cursor-pointer hover:bg-slate-800/80 active:scale-[0.99] transition-all shadow-md min-h-[460px]`}
               >
-                <span className={`px-2 py-0.5 rounded-full text-xs font-black border ${stageCol.badgeBg}`}>
-                  {colOrders.length}
-                </span>
-                <div className="writing-mode-vertical transform -rotate-180 text-xs font-black text-slate-200 tracking-wider uppercase whitespace-nowrap">
-                  {stageCol.title}
+                <div className="flex flex-col items-center gap-2 shrink-0">
+                  <span
+                    className={`min-w-[28px] text-center px-2 py-0.5 rounded-full text-xs font-black border shadow-xs ${stageCol.badgeBg}`}
+                  >
+                    {colOrders.length}
+                  </span>
+                  <span
+                    className="opacity-85 shrink-0 inline-flex"
+                    style={{ color: stageCol.accentColor }}
+                  >
+                    <StageIcon className="w-3.5 h-3.5" />
+                  </span>
                 </div>
-                <ChevronRight className="w-4 h-4 text-slate-400" />
+
+                <div className="flex-1 w-full flex items-center justify-center overflow-hidden py-2">
+                  <span
+                    style={{ writingMode: "vertical-rl", textOrientation: "mixed" }}
+                    className="writing-mode-vertical [writing-mode:vertical-rl] rotate-180 text-[11px] font-black text-slate-200 tracking-[0.14em] uppercase whitespace-nowrap select-none leading-none"
+                  >
+                    {stageCol.title}
+                  </span>
+                </div>
+
+                <span className="w-7 h-7 rounded-xl bg-slate-800/90 border border-slate-700/80 text-slate-300 group-hover:text-indigo-400 group-hover:translate-x-0.5 flex items-center justify-center transition-all shrink-0">
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </span>
               </div>
             );
           }
@@ -916,7 +1123,7 @@ export function OrdersTrelloKanbanBoard({
                   handleDropOrMoveToStage(orderId, stageCol.key);
                 }
               }}
-              className={`w-[325px] sm:w-[345px] shrink-0 rounded-2xl bg-slate-950/90 border-2 border-t-4 ${
+              className={`w-[88vw] max-w-[340px] sm:w-[356px] sm:max-w-none shrink-0 rounded-2xl bg-slate-950/90 backdrop-blur-md border-2 border-t-4 ${
                 stageCol.borderAccent
               } flex flex-col transition-all duration-200 shadow-xl ${
                 isDropTarget
@@ -924,71 +1131,93 @@ export function OrdersTrelloKanbanBoard({
                   : "border-slate-800/90"
               }`}
             >
-              {/* CABEÇALHO DA COLUNA TRELLO */}
+              {/* CABEÇALHO DA COLUNA TRELLO EM 2 FAIXAS HIERÁRQUICAS (TÍTULO COMPLETO ATÉ 2 LINHAS) */}
               <div
-                className={`p-3 rounded-t-xl bg-gradient-to-b ${stageCol.headerBg} border-b border-slate-800/90 space-y-1.5`}
+                className={`p-3.5 rounded-t-xl bg-gradient-to-b ${stageCol.headerBg} border-b border-slate-800/90 space-y-2.5`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <StageIcon className="w-4 h-4 shrink-0 text-white" />
-                    <h3 className="font-black text-white text-xs sm:text-sm tracking-tight truncate">
-                      {stageCol.title}
-                    </h3>
+                {/* Faixa 1: Ícone + Título Completo (até 2 linhas, sem cortar!) + Contador/WIP + Botão Dobrar */}
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <div
+                      className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border shadow-xs mt-0.5"
+                      style={{
+                        backgroundColor: `${stageCol.accentColor}1f`,
+                        borderColor: `${stageCol.accentColor}4d`,
+                        color: stageCol.accentColor,
+                      }}
+                    >
+                      <StageIcon className="w-4 h-4 shrink-0" />
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <h3
+                        className="font-black text-white text-[13px] sm:text-[14px] leading-tight tracking-tight line-clamp-2 break-words"
+                        title={stageCol.title}
+                      >
+                        {stageCol.title}
+                      </h3>
+                      <p
+                        className="text-[10px] text-slate-400 leading-snug line-clamp-1 mt-0.5"
+                        title={stageCol.subtitle}
+                      >
+                        {stageCol.subtitle}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Contador + WIP + Botão Dobrar */}
+                  <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-black border shrink-0 ${stageCol.badgeBg}`}
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-black border shrink-0 ${stageCol.badgeBg}`}
                     >
                       {colOrders.length}
                     </span>
                     {isOverWip && (
                       <span
-                        className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[9px] font-black animate-pulse"
+                        className="px-1.5 py-0.5 rounded-md bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[9px] font-black animate-pulse"
                         title={`Acima do limite WIP recomendado (${stageCol.defaultWipLimit})`}
                       >
                         WIP!
                       </span>
                     )}
-                  </div>
-
-                  {/* Controles da Coluna: Ordenação + Minimizar */}
-                  <div className="flex items-center gap-1 shrink-0">
-                    <div className="relative flex items-center">
-                      <ArrowUpDown className="w-3 h-3 text-slate-400 pointer-events-none absolute left-1.5" />
-                      <select
-                        value={sortMode}
-                        onChange={(e) =>
-                          setColumnSortBy((prev) => ({
-                            ...prev,
-                            [stageCol.key]: e.target.value as any,
-                          }))
-                        }
-                        title="Ordenar cards desta coluna"
-                        className="pl-5 pr-1 py-0.5 rounded-lg bg-slate-900/90 border border-slate-700/80 text-[10px] font-bold text-slate-300 focus:outline-none cursor-pointer"
-                      >
-                        <option value="newest">Recentes</option>
-                        <option value="oldest">Mais Antigos (FIFO)</option>
-                        <option value="urgent_first">Urgentes 1º</option>
-                        <option value="value_desc">Maior Valor</option>
-                      </select>
-                    </div>
-
                     <button
                       type="button"
                       onClick={() =>
                         setCollapsedColumns((prev) => ({ ...prev, [stageCol.key]: true }))
                       }
-                      title="Minimizar esta coluna"
-                      className="p-1 rounded-lg bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                      title={`Dobrar / minimizar a coluna "${stageCol.title}"`}
+                      className="w-7 h-7 rounded-xl bg-slate-900/85 hover:bg-slate-800 border border-slate-700/70 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-all"
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between text-[10px] text-slate-400">
-                  <span className="truncate">{stageCol.subtitle}</span>
-                  <span className="font-mono font-bold text-slate-200 shrink-0">
+                {/* Faixa 2: Valor Acumulado da Coluna + Seletor de Ordenação (sem espremer o título!) */}
+                <div className="pt-2 border-t border-slate-800/60 flex items-center justify-between gap-2">
+                  <span className="px-2 py-0.5 rounded-lg bg-slate-900/80 border border-slate-800/80 font-mono font-extrabold text-[11px] text-slate-200 shrink-0">
                     {formatBRL(colTotalCents)}
                   </span>
+
+                  <div className="relative flex items-center">
+                    <ArrowUpDown className="w-3 h-3 text-slate-400 pointer-events-none absolute left-2" />
+                    <select
+                      value={sortMode}
+                      onChange={(e) =>
+                        setColumnSortBy((prev) => ({
+                          ...prev,
+                          [stageCol.key]: e.target.value as any,
+                        }))
+                      }
+                      title="Ordenar cards desta coluna"
+                      className="pl-6 pr-2 py-1 rounded-lg bg-slate-900/90 border border-slate-700/80 text-[10px] font-bold text-slate-300 focus:outline-none focus:border-indigo-400 cursor-pointer transition-colors"
+                    >
+                      <option value="newest">Recentes</option>
+                      <option value="oldest">Mais Antigos (FIFO)</option>
+                      <option value="urgent_first">Urgentes 1º</option>
+                      <option value="value_desc">Maior Valor</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -1491,7 +1720,7 @@ export function OrdersTrelloKanbanBoard({
 
               {/* Cabeçalho do Card Trello */}
               <div className="px-5 py-4 border-b border-slate-800 bg-slate-950 flex items-start justify-between gap-3">
-                <div className="space-y-1">
+                <div className="space-y-1.5 flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="px-2.5 py-0.5 rounded-lg bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 font-mono font-black text-xs">
                       {activeModalOrder.order_number}
@@ -1503,38 +1732,537 @@ export function OrdersTrelloKanbanBoard({
                           ?.title || activeModalOrder.status}
                       </strong>
                     </span>
-                    {isSavingCardMeta && (
+                    {(isSavingCardMeta || isSavingInlineOrder) && (
                       <span className="text-[10px] text-emerald-400 font-bold animate-pulse">
                         • Salvando no Appwrite...
                       </span>
                     )}
+                    {inlineSaveToast && (
+                      <span className="px-2 py-0.5 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-[10px] text-emerald-300 font-black">
+                        {inlineSaveToast}
+                      </span>
+                    )}
                   </div>
-                  <h2 className="text-lg sm:text-xl font-black text-white">
-                    {activeModalOrder.customer_name}
-                  </h2>
+                  <input
+                    type="text"
+                    value={inlineCustomerName}
+                    onChange={(e) => {
+                      setInlineCustomerName(e.target.value);
+                      setInlineDirty(true);
+                    }}
+                    placeholder="Nome do Cliente / Card..."
+                    className="w-full max-w-xl px-2.5 py-1 rounded-xl bg-slate-900 border border-slate-700 focus:border-indigo-400 text-lg sm:text-xl font-black text-white focus:outline-none"
+                  />
                   <p className="text-xs text-slate-400">
-                    📍 {addr?.street ? `${addr.street}, nº ${addr.number || "S/N"} — ` : ""}
-                    {addr?.city || "—"}/{addr?.state || "SP"} • Envio:{" "}
-                    <strong className="text-cyan-300">{shipping.name}</strong> • Total:{" "}
+                    📍 {inlineStreet ? `${inlineStreet}, nº ${inlineNumber || "S/N"} — ` : ""}
+                    {inlineCity || "—"}/{inlineState || "SP"} • Envio:{" "}
+                    <strong className="text-cyan-300">{inlineShippingName || shipping.name}</strong> • Total:{" "}
                     <strong className={isPaid ? "text-emerald-400" : "text-amber-400"}>
-                      {formatBRL(activeModalOrder.total_cents)}
+                      R$ {inlineTotalReais}
                     </strong>
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setActiveTrelloCardOrderId(null)}
-                  className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-rose-500/20 hover:text-rose-300 text-slate-400 flex items-center justify-center font-bold cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveInlineAdminCard()}
+                    disabled={isSavingInlineOrder}
+                    className={`px-3.5 py-2 rounded-xl font-black text-xs inline-flex items-center gap-1.5 cursor-pointer shadow ${
+                      inlineDirty
+                        ? "bg-amber-500 hover:bg-amber-400 text-slate-950 ring-2 ring-amber-300"
+                        : "bg-indigo-600 hover:bg-indigo-500 text-white"
+                    }`}
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>{isSavingInlineOrder ? "Salvando..." : "Salvar Campos"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTrelloCardOrderId(null)}
+                    className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-rose-500/20 hover:text-rose-300 text-slate-400 flex items-center justify-center font-bold cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               {/* Corpo do Modal Trello: 2 Colunas (Esquerda: Conteúdo | Direita: Ferramentas do Trello) */}
               <div className="flex-1 overflow-y-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
                 {/* COLUNA PRINCIPAL (8 COLS) */}
                 <div className="lg:col-span-8 space-y-5">
+                  {/* 0. EDIÇÃO SIMPLES E DIRETA DE TODOS OS CAMPOS DO CARD (CLIENTE, CONTATO, VALORES, ENDEREÇO E ITENS) */}
+                  <div className="p-4 rounded-2xl bg-slate-950 border border-indigo-500/35 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-black text-indigo-300 uppercase text-[11px] tracking-wider flex items-center gap-1.5">
+                        <Edit2 className="w-3.5 h-3.5" />
+                        <span>Dados do Pedido, Contato, Valores & Itens (Edição Direta)</span>
+                      </span>
+                      {inlineDirty && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveInlineAdminCard()}
+                          disabled={isSavingInlineOrder}
+                          className="px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Save className="w-3 h-3" />
+                          <span>{isSavingInlineOrder ? "Salvando..." : "Salvar Alterações"}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Contato & Financeiro (Visível apenas aqui no Escritório!) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                          WhatsApp / Telefone
+                        </label>
+                        <input
+                          type="text"
+                          value={inlineCustomerWhatsapp}
+                          onChange={(e) => {
+                            setInlineCustomerWhatsapp(e.target.value);
+                            setInlineDirty(true);
+                          }}
+                          placeholder="(11) 99999-9999"
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-bold text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                          E-mail do Cliente
+                        </label>
+                        <input
+                          type="email"
+                          value={inlineCustomerEmail}
+                          onChange={(e) => {
+                            setInlineCustomerEmail(e.target.value);
+                            setInlineDirty(true);
+                          }}
+                          placeholder="cliente@empresa.com"
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                          CPF / CNPJ
+                        </label>
+                        <input
+                          type="text"
+                          value={inlineCustomerDoc}
+                          onChange={(e) => {
+                            setInlineCustomerDoc(e.target.value);
+                            setInlineDirty(true);
+                          }}
+                          placeholder="000.000.000-00"
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                          Modalidade Entrega
+                        </label>
+                        <input
+                          type="text"
+                          value={inlineShippingName}
+                          onChange={(e) => {
+                            setInlineShippingName(e.target.value);
+                            setInlineDirty(true);
+                          }}
+                          placeholder="SEDEX / Retirada..."
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-cyan-200 font-bold text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                          Frete (R$)
+                        </label>
+                        <input
+                          type="text"
+                          value={inlineShippingReais}
+                          onChange={(e) => {
+                            setInlineShippingReais(e.target.value);
+                            setInlineDirty(true);
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono font-bold text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                          Valor Total (R$)
+                        </label>
+                        <input
+                          type="text"
+                          value={inlineTotalReais}
+                          onChange={(e) => {
+                            setInlineTotalReais(e.target.value);
+                            setInlineDirty(true);
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-emerald-500/50 text-emerald-300 font-mono font-black text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                          Forma de Pagto
+                        </label>
+                        <select
+                          value={inlinePaymentMethod}
+                          onChange={(e) => {
+                            setInlinePaymentMethod(
+                              e.target.value === "credit_card" ? "credit_card" : "pix"
+                            );
+                            setInlineDirty(true);
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-bold text-xs cursor-pointer"
+                        >
+                          <option value="pix">PIX</option>
+                          <option value="credit_card">Cartão</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Endereço Completo */}
+                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                          CEP
+                        </label>
+                        <input
+                          type="text"
+                          value={inlineCep}
+                          onChange={(e) => {
+                            setInlineCep(e.target.value);
+                            setInlineDirty(true);
+                          }}
+                          placeholder="00000-000"
+                          className="w-full px-2 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono text-xs"
+                        />
+                      </div>
+                      <div className="col-span-2 sm:col-span-3">
+                        <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                          Rua / Logradouro
+                        </label>
+                        <input
+                          type="text"
+                          value={inlineStreet}
+                          onChange={(e) => {
+                            setInlineStreet(e.target.value);
+                            setInlineDirty(true);
+                          }}
+                          placeholder="Rua, Avenida..."
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                          Número
+                        </label>
+                        <input
+                          type="text"
+                          value={inlineNumber}
+                          onChange={(e) => {
+                            setInlineNumber(e.target.value);
+                            setInlineDirty(true);
+                          }}
+                          placeholder="Nº"
+                          className="w-full px-2 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                          UF
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={2}
+                          value={inlineState}
+                          onChange={(e) => {
+                            setInlineState(e.target.value.toUpperCase());
+                            setInlineDirty(true);
+                          }}
+                          placeholder="SP"
+                          className="w-full px-2 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono text-center text-xs uppercase"
+                        />
+                      </div>
+                      <div className="col-span-2">
+                        <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                          Bairro
+                        </label>
+                        <input
+                          type="text"
+                          value={inlineNeighborhood}
+                          onChange={(e) => {
+                            setInlineNeighborhood(e.target.value);
+                            setInlineDirty(true);
+                          }}
+                          placeholder="Bairro"
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                        />
+                      </div>
+                      <div className="col-span-2">
+                        <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                          Cidade
+                        </label>
+                        <input
+                          type="text"
+                          value={inlineCity}
+                          onChange={(e) => {
+                            setInlineCity(e.target.value);
+                            setInlineDirty(true);
+                          }}
+                          placeholder="Cidade"
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                        />
+                      </div>
+                      <div className="col-span-2">
+                        <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                          Complemento
+                        </label>
+                        <input
+                          type="text"
+                          value={inlineComplement}
+                          onChange={(e) => {
+                            setInlineComplement(e.target.value);
+                            setInlineDirty(true);
+                          }}
+                          placeholder="Sala, Bloco..."
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Observação do Pedido */}
+                    <div>
+                      <label className="block text-[10px] font-bold text-amber-300 mb-0.5">
+                        Observação / Alerta do Pedido
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={inlineCustomerNotes}
+                        onChange={(e) => {
+                          setInlineCustomerNotes(e.target.value);
+                          setInlineDirty(true);
+                        }}
+                        placeholder="Observações importantes para produção/expedição..."
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs resize-y"
+                      />
+                    </div>
+
+                    {/* Itens do Pedido (Edição Rápida) */}
+                    <div className="space-y-2 pt-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-black uppercase text-cyan-300">
+                          Itens & Especificações ({inlineItems.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInlineItems((curr) => [
+                              ...curr,
+                              {
+                                quantity: 1,
+                                cabinet_name: "Gabinete de Parede",
+                                color_name: "Branco TX",
+                                monitor_name: "Tela a Confirmar",
+                                printer_name: "Sem Impressora",
+                                reader_name: "Sem leitor / Padrão",
+                                unitPriceReais: "0.00",
+                                itemNote: "",
+                              },
+                            ]);
+                            setInlineDirty(true);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-200 font-bold text-[10px] cursor-pointer"
+                        >
+                          + Adicionar Item
+                        </button>
+                      </div>
+
+                      {inlineItems.map((it, idx) => (
+                        <div
+                          key={it.$id || `adm_it_${idx}`}
+                          className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 space-y-2"
+                        >
+                          <div className="grid grid-cols-2 sm:grid-cols-12 gap-2">
+                            <div className="sm:col-span-2">
+                              <label className="block text-[9px] font-bold text-slate-400">
+                                Qtd.
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                value={it.quantity}
+                                onChange={(e) => {
+                                  const q = Math.max(1, Number(e.target.value) || 1);
+                                  setInlineItems((curr) =>
+                                    curr.map((row, ri) =>
+                                      ri === idx ? { ...row, quantity: q } : row
+                                    )
+                                  );
+                                  setInlineDirty(true);
+                                }}
+                                className="w-full px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-white font-black text-xs text-center"
+                              />
+                            </div>
+                            <div className="sm:col-span-4">
+                              <label className="block text-[9px] font-bold text-slate-400">
+                                Modelo Gabinete
+                              </label>
+                              <input
+                                type="text"
+                                value={it.cabinet_name}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setInlineItems((curr) =>
+                                    curr.map((row, ri) =>
+                                      ri === idx ? { ...row, cabinet_name: val } : row
+                                    )
+                                  );
+                                  setInlineDirty(true);
+                                }}
+                                className="w-full px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-white font-bold text-xs"
+                              />
+                            </div>
+                            <div className="sm:col-span-3">
+                              <label className="block text-[9px] font-bold text-slate-400">
+                                Cor
+                              </label>
+                              <input
+                                type="text"
+                                value={it.color_name}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setInlineItems((curr) =>
+                                    curr.map((row, ri) =>
+                                      ri === idx ? { ...row, color_name: val } : row
+                                    )
+                                  );
+                                  setInlineDirty(true);
+                                }}
+                                className="w-full px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-white font-bold text-xs"
+                              />
+                            </div>
+                            <div className="sm:col-span-3">
+                              <label className="block text-[9px] font-bold text-slate-400">
+                                Valor Unit. (R$)
+                              </label>
+                              <input
+                                type="text"
+                                value={it.unitPriceReais}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setInlineItems((curr) =>
+                                    curr.map((row, ri) =>
+                                      ri === idx ? { ...row, unitPriceReais: val } : row
+                                    )
+                                  );
+                                  setInlineDirty(true);
+                                }}
+                                className="w-full px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-emerald-300 font-mono font-bold text-xs"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <div>
+                              <label className="block text-[9px] font-bold text-cyan-400">
+                                <Monitor className="w-2.5 h-2.5 inline mr-1" />
+                                Tela / Monitor
+                              </label>
+                              <input
+                                type="text"
+                                value={it.monitor_name}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setInlineItems((curr) =>
+                                    curr.map((row, ri) =>
+                                      ri === idx ? { ...row, monitor_name: val } : row
+                                    )
+                                  );
+                                  setInlineDirty(true);
+                                }}
+                                className="w-full px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[9px] font-bold text-emerald-400">
+                                <Printer className="w-2.5 h-2.5 inline mr-1" />
+                                Impressora
+                              </label>
+                              <input
+                                type="text"
+                                value={it.printer_name}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setInlineItems((curr) =>
+                                    curr.map((row, ri) =>
+                                      ri === idx ? { ...row, printer_name: val } : row
+                                    )
+                                  );
+                                  setInlineDirty(true);
+                                }}
+                                className="w-full px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[9px] font-bold text-purple-300">
+                                Leitor / Pinpad
+                              </label>
+                              <input
+                                type="text"
+                                value={it.reader_name}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setInlineItems((curr) =>
+                                    curr.map((row, ri) =>
+                                      ri === idx ? { ...row, reader_name: val } : row
+                                    )
+                                  );
+                                  setInlineDirty(true);
+                                }}
+                                className="w-full px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={it.itemNote}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setInlineItems((curr) =>
+                                  curr.map((row, ri) =>
+                                    ri === idx ? { ...row, itemNote: val } : row
+                                  )
+                                );
+                                setInlineDirty(true);
+                              }}
+                              placeholder="Nota técnica específica deste item..."
+                              className="flex-1 px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-amber-200 text-xs"
+                            />
+                            {inlineItems.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setInlineItems((curr) => curr.filter((_, ri) => ri !== idx));
+                                  setInlineDirty(true);
+                                }}
+                                className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                                title="Remover item"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
                   {/* 1. ETIQUETAS ATIVAS & METADADOS RÁPIDOS */}
                   <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">

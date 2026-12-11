@@ -20,6 +20,7 @@ import {
   STAGE_COLOR_PRESETS,
   StageColorPresetId,
   buildStageColumnFromInput,
+  filterFactoryVisibleColumns,
 } from "@/lib/production/productionStages";
 
 export interface ProductionListManagerModalProps {
@@ -54,7 +55,7 @@ export function ProductionListManagerModal({
   onDeleteColumn,
 }: ProductionListManagerModalProps) {
   const [draftCols, setDraftCols] = useState<ProductionStageColumnDef[]>(() =>
-    columns.map((c) => ({ ...c }))
+    filterFactoryVisibleColumns(columns)
   );
   const [draftTitle, setDraftTitle] = useState(boardTitle);
   const [editingKey, setEditingKey] = useState<string | null>(initialFocusStageKey);
@@ -260,7 +261,7 @@ export function ProductionListManagerModal({
               <button
                 type="button"
                 onClick={() =>
-                  setDraftCols(PRODUCTION_STAGE_COLUMNS.map((c) => ({ ...c })))
+                  setDraftCols(filterFactoryVisibleColumns(PRODUCTION_STAGE_COLUMNS))
                 }
                 className="min-h-[40px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                 title="Restaurar as 6 listas originais de fábrica"

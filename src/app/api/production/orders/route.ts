@@ -3,6 +3,11 @@ import { getProductionSessionFromCookies } from "@/lib/auth/session";
 import { loadConsolidatedOrders } from "@/lib/orders/loadConsolidatedOrders";
 import { loadProductionWorkshopConfig } from "@/lib/production/productionConfig";
 import {
+  PRODUCTION_STAGE_COLUMNS,
+  filterFactoryVisibleColumns,
+  isFactoryHiddenStage,
+} from "@/lib/production/productionStages";
+import {
   isOrderEligibleForProduction,
   sanitizeOrderForProduction,
   computeProductionStageCounts,
@@ -26,7 +31,11 @@ export async function GET(req: Request) {
       loadProductionWorkshopConfig({ forceRefresh: true }).catch(() => null),
     ]);
 
-    const activeColumns = workshopConfig?.columns;
+    const allColumns =
+      workshopConfig?.columns && workshopConfig.columns.length > 0
+        ? workshopConfig.columns
+        : PRODUCTION_STAGE_COLUMNS;
+    const visibleColumns = filterFactoryVisibleColumns(allColumns);
 
     const deliveredCount = allConsolidated.filter(
       (o) => String(o?.status || "") === "delivered"
@@ -36,23 +45,31 @@ export async function GET(req: Request) {
       isOrderEligibleForProduction(o, { includeDelivered })
     );
 
-    const sanitizedOrders = eligible.map((o) =>
-      sanitizeOrderForProduction(o, activeColumns)
+    const sanitizedAll = eligible.map((o) =>
+      sanitizeOrderForProduction(o, allColumns)
     );
-    const stageCounts = computeProductionStageCounts(sanitizedOrders, activeColumns);
+    const visibleOrders = sanitizedAll.filter((ord) => {
+      if (isFactoryHiddenStage(ord.production_stage)) return false;
+      const explicitStage = ord.delivery_address?.executionOrder?.productionStage;
+      if (explicitStage && isFactoryHiddenStage(String(explicitStage))) return false;
+      const colMatch = allColumns.find((c) => c.key === ord.production_stage);
+      if (colMatch && isFactoryHiddenStage(colMatch)) return false;
+      return true;
+    });
+    const stageCounts = computeProductionStageCounts(visibleOrders, visibleColumns);
 
     return NextResponse.json({
       ok: true,
-      total: sanitizedOrders.length,
+      total: visibleOrders.length,
       deliveredCount,
       stageCounts,
-      columns: activeColumns || undefined,
+      columns: visibleColumns,
       teamMembers: workshopConfig?.teamMembers || [],
       boardTitle: workshopConfig?.boardTitle || "Linha de Produção — Marcenaria CNC",
       canOpenAdmin: session.role === "admin",
       role: session.role,
       operatorLabel: session.operatorLabel,
-      orders: sanitizedOrders,
+      orders: visibleOrders,
     });
   } catch (error: any) {
     return NextResponse.json(

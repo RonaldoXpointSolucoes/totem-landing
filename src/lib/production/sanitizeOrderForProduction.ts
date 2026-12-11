@@ -91,12 +91,173 @@ function stripSensitiveKeysDeep(input: unknown): any {
     return input;
   }
   const forbiddenKeyRegex =
-    /^(priceCents|unit_price_cents|subtotal_cents|shipping_cents|total_cents|discount_cents|discountCents|couponCode|coupon_code|additionalCharges|payment|paymentMethod|payment_method|paymentHistory|payment_history|gateway_diagnosis|lastGatewayDiag|last_gateway_diag|customer_payment_url|customer_document|customer_email|customer_whatsapp|pixCode|pix_code|secretPrice|amountCents)$/i;
+    /^(priceCents|unit_price_cents|subtotal_cents|shipping_cents|total_cents|discount_cents|discountCents|paid_cents|paidCents|amount_paid|amountPaid|valor_pago|valorPago|totalPaid|sinalCents|remainingCents|couponCode|coupon_code|additionalCharges|payment|payments|paymentMethod|payment_method|paymentHistory|payment_history|paymentStatus|payment_status|gateway_diagnosis|lastGatewayDiag|last_gateway_diag|customer_payment_url|paymentUrl|payment_url|checkoutUrl|customer_document|customerDocument|cpf|cnpj|cpfCnpj|customer_email|customerEmail|customer_whatsapp|customerWhatsapp|customer_phone|customerPhone|phone|mobile|telefone|celular|whatsapp|partnerPhone|partnerMobile|pixCode|pix_code|pixQrCode|secretPrice|amountCents|amount_cents)$/i;
 
   const out: Record<string, any> = {};
   for (const [k, v] of Object.entries(input as Record<string, any>)) {
     if (forbiddenKeyRegex.test(k)) continue;
     out[k] = stripSensitiveKeysDeep(v);
+  }
+  return out;
+}
+
+/**
+ * Remove telefones de contato de clientes (WhatsApp, celular, fixo, links wa.me/tel:)
+ * e valores pagos / monetários (R$, sinal, total pago, parcelas, frete em R$) de textos livres
+ * exibidos no Kanban da Fábrica, preservando medidas CNC (mm, pol), CEPs, datas e códigos de hardware.
+ */
+export function scrubFactorySensitiveText(raw: unknown): string {
+  if (raw === null || raw === undefined) return "";
+  let text = String(raw);
+  if (!text.trim()) return "";
+
+  // 1. Links diretos de WhatsApp e tel:
+  text = text.replace(
+    /https?:\/\/(?:wa\.me|api\.whatsapp\.com|web\.whatsapp\.com)\/[^\s<>"')]+/gi,
+    ""
+  );
+  text = text.replace(/\btel:\+?[\d\s().-]+/gi, "");
+
+  // 2. Telefones rotulados (Tel, Telefone, WhatsApp, Zap, Celular, Fone, Contato)
+  text = text.replace(
+    /\b(?:tel(?:efone)?|cel(?:ular)?|whats(?:app)?|zap|fone|contato\s*(?:tel(?:efone)?|whats(?:app)?|celular|cliente)?)\s*[:=.-]?\s*(?:\+?\d{1,3}[\s.-]*)?(?:\(?\d{2,3}\)?[\s.-]*)?\d{4,5}[\s.-]*\d{4}\b/gi,
+    ""
+  );
+
+  // 3. Telefones brasileiros com DDD formatado: (11) 99999-8888, +55 42 99126-6074, 11 3456-7890
+  text = text.replace(
+    /(?<![\d/A-Za-z#-])(?:\+?55[\s.-]*)?(?:\([1-9]\d\)[\s.-]*|[1-9]\d[\s.-]+)(?:9[\s.-]?\d{4}|[2-9]\d{3})[\s.-]+\d{4}\b/g,
+    ""
+  );
+  text = text.replace(
+    /(?<![\d/A-Za-z#-])(?:\+?55[\s.-]*)?\([1-9]\d\)\s*(?:9\d{4}|[2-9]\d{3})-?\d{4}\b/g,
+    ""
+  );
+
+  // 4. Telefones brasileiros contíguos (10 a 13 dígitos: DDD + celular 9 dígitos ou fixo 8 dígitos)
+  text = text.replace(
+    /(?<![\d/A-Za-z#-])(?:\+?55)?[1-9]\d(?:9\d{8}|[2-5]\d{7})(?![\dA-Za-z-])/g,
+    ""
+  );
+
+  // 5. Parcelamentos explícitos com centavos (antes das frases rotuladas para não dividir "Parcelado em: 10x de ...")
+  text = text.replace(
+    /(?:\bparcelado\s+em\s*[:=-]?\s*)?\b\d{1,2}\s*x\s*(?:de\s*)?(?:R\$\s*)?\d{1,3}(?:[.\s]\d{3})*,\d{2}\b/gi,
+    ""
+  );
+
+  // 6. Valores seguidos de "reais" (ex: Total de 4.500,00 reais / 3200 reais)
+  text = text.replace(
+    /(?:\b(?:valor|total)\s+de\s+)?\b\d{1,3}(?:\.\d{3})*(?:,\d{2})?\s+reais\b/gi,
+    ""
+  );
+
+  // 7. Frases financeiras rotuladas (Valor pago, Sinal, Total pago, Restante, Entrada, Frete R$, etc.)
+  text = text.replace(
+    /\b(?:valor\s*(?:total|pago|do\s+pedido|l[íi]quido|bruto|final|recebido|restante|pendente|frete|sinal|entrada)?|total\s*(?:pago|geral|do\s+pedido|recebido)|pago\s*(?:no\s+pix|via\s+pix|no\s+cart[ãa]o|em\s+dinheiro|sinal|entrada|total|valor)?|sinal\s*(?:pago|recebido)?|entrada\s*(?:paga|recebida)?|saldo\s*(?:restante|devedor|a\s+pagar)?|restante\s*(?:a\s+pagar|na\s+entrega|na\s+retirada)?|frete\s*(?:pago|cobrado|valor)|parcelado\s+em)\s*[:=-]\s*(?:R\$\s*)?\d{1,3}(?:[.\s]\d{3})*(?:,\d{2})?(?:\s*\([^)\n]{0,40}\))?/gi,
+    ""
+  );
+
+  // 8. Qualquer valor monetário explícito em R$ ou BRL (ex: R$ 4.590,00 / R$4500 / BRL 3.200,00)
+  text = text.replace(
+    /(?:R\$|BRL)\s*\d[\d.,]*(?:\s*(?:mil|reais|pago[s]?|no\s+pix|via\s+pix|no\s+cart[ãa]o|à\s+vista|a\s+vista))?/gi,
+    ""
+  );
+
+  // 9. Rótulos órfãos que ficaram vazios após remoção do número/valor
+  text = text.replace(
+    /(?:^|[\n•|;-])\s*(?:tel(?:efone)?|cel(?:ular)?|whats(?:app)?|zap|fone|valor\s*pago|valor\s*total|sinal\s*pago|total\s*pago)\s*[:=-]?\s*(?=$|[\n•|;-])/gim,
+    ""
+  );
+
+  // Limpeza de parênteses/colchetes vazios e separadores duplicados na mesma linha
+  text = text
+    .replace(/\(\s*[-•|,/]*\s*\)/g, "")
+    .replace(/\[\s*[-•|,/]*\s*\]/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/(?:\s*[•|]\s*){2,}/g, " • ")
+    .replace(/^[ \t]*[•|,-][ \t]*$/gm, "")
+    .replace(/\n{3,}/g, "\n\n");
+
+  return text
+    .split("\n")
+    .map((line) =>
+      line
+        .replace(/^[ \t]*[•|][ \t]*/, (m) => m)
+        .replace(/[ \t]*[•|,-][ \t]*$/, "")
+        .trimEnd()
+    )
+    .join("\n")
+    .trim();
+}
+
+/**
+ * Sanitiza HTML técnico vindo do Odoo removendo âncoras de WhatsApp/tel e aplicando
+ * o filtro de telefones e valores pagos sem quebrar a estrutura visual das instruções CNC.
+ */
+export function scrubFactorySensitiveHtml(rawHtml: unknown): string {
+  if (rawHtml === null || rawHtml === undefined) return "";
+  let html = String(rawHtml);
+  if (!html.trim()) return "";
+
+  // Remove tags <a> que apontam para wa.me, whatsapp ou tel:
+  html = html.replace(
+    /<a\b[^>]*href=["'](?:https?:\/\/(?:wa\.me|api\.whatsapp\.com|web\.whatsapp\.com)|tel:)[^"']*["'][^>]*>[\s\S]*?<\/a>/gi,
+    ""
+  );
+
+  // Aplica scrubbing apenas nos trechos de texto fora das tags HTML para não corromper atributos/classes
+  html = html
+    .split(/(<[^>]+>)/g)
+    .map((segment) => {
+      if (segment.startsWith("<") && segment.endsWith(">")) {
+        return segment;
+      }
+      return scrubFactorySensitiveText(segment);
+    })
+    .join("");
+
+  // Remove parágrafos ou itens de lista que ficaram completamente vazios
+  html = html
+    .replace(/<li>\s*(?:<br\s*\/?>|\s|&nbsp;|[-•:|])*<\/li>/gi, "")
+    .replace(/<p>\s*(?:<br\s*\/?>|\s|&nbsp;|[-•:|])*<\/p>/gi, "");
+
+  return html.trim();
+}
+
+function scrubStringsDeep(input: unknown): any {
+  if (typeof input === "string") {
+    return scrubFactorySensitiveText(input);
+  }
+  if (Array.isArray(input)) {
+    return input.map((v) => scrubStringsDeep(v));
+  }
+  if (!input || typeof input !== "object") {
+    return input;
+  }
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(input as Record<string, any>)) {
+    if (
+      k === "url" ||
+      k === "downloadUrl" ||
+      k === "id" ||
+      k === "$id" ||
+      k === "bucketId" ||
+      k === "storageFileId" ||
+      k === "localFileName" ||
+      k === "createdAt" ||
+      k === "updatedAt" ||
+      k === "at" ||
+      k === "productionStage"
+    ) {
+      out[k] = v;
+      continue;
+    }
+    if (k === "technicalHtml") {
+      out[k] = scrubFactorySensitiveHtml(v);
+      continue;
+    }
+    out[k] = scrubStringsDeep(v);
   }
   return out;
 }
@@ -151,9 +312,15 @@ function sanitizeManufacturingSheet(sheet: any): Record<string, any> {
     scannerSpecs: sheet.scannerSpecs,
     ventilationSpecs: sheet.ventilationSpecs,
     securityLock: sheet.securityLock,
-    customizationNotes: sheet.customizationNotes,
-    customerNotes: sheet.customerNotes,
-    customNotes: sheet.customNotes,
+    customizationNotes: sheet.customizationNotes
+      ? scrubFactorySensitiveText(sheet.customizationNotes)
+      : undefined,
+    customerNotes: sheet.customerNotes
+      ? scrubFactorySensitiveText(sheet.customerNotes)
+      : undefined,
+    customNotes: sheet.customNotes
+      ? scrubFactorySensitiveText(sheet.customNotes)
+      : undefined,
     isCustomMonitor: Boolean(sheet.isCustomMonitor),
     isCustomRequest: Boolean(sheet.isCustomRequest),
     customDimensions: sheet.customDimensions,
@@ -163,7 +330,9 @@ function sanitizeManufacturingSheet(sheet: any): Record<string, any> {
     ...(cleanedKit ? { kitItemsSnapshot: cleanedKit } : {}),
     ...(cleanedChecklist ? { deliveryChecklist: cleanedChecklist } : {}),
     itemAttachments: Array.isArray(sheet.itemAttachments) ? sheet.itemAttachments : undefined,
-    engineeringAnalysis: sheet.engineeringAnalysis,
+    engineeringAnalysis: sheet.engineeringAnalysis
+      ? scrubStringsDeep(sheet.engineeringAnalysis)
+      : undefined,
     status: sheet.status,
   });
 }
@@ -241,7 +410,13 @@ export function sanitizeOrderForProduction(
   });
 
   const sanitizedExec = rawAddr?.executionOrder
-    ? stripSensitiveKeysDeep(rawAddr.executionOrder)
+    ? scrubStringsDeep(stripSensitiveKeysDeep(rawAddr.executionOrder))
+    : null;
+
+  const scrubbedCustomerName =
+    scrubFactorySensitiveText(order?.customer_name) || "Cliente não informado";
+  const scrubbedNotes = rawAddr?.customerNotes
+    ? scrubFactorySensitiveText(rawAddr.customerNotes) || null
     : null;
 
   return {
@@ -254,16 +429,18 @@ export function sanitizeOrderForProduction(
     is_custom_quote:
       String(order?.order_number || "").startsWith("CUST-") ||
       order?.status === "awaiting_custom_analysis",
-    customer_name: String(order?.customer_name || "Cliente não informado"),
+    customer_name: scrubbedCustomerName,
     delivery_address: {
       cep: rawAddr?.cep ? String(rawAddr.cep) : undefined,
       street: rawAddr?.street ? String(rawAddr.street) : undefined,
       number: rawAddr?.number ? String(rawAddr.number) : undefined,
-      complement: rawAddr?.complement ? String(rawAddr.complement) : undefined,
+      complement: rawAddr?.complement
+        ? scrubFactorySensitiveText(rawAddr.complement)
+        : undefined,
       neighborhood: rawAddr?.neighborhood ? String(rawAddr.neighborhood) : undefined,
       city: rawAddr?.city ? String(rawAddr.city) : undefined,
       state: rawAddr?.state ? String(rawAddr.state) : undefined,
-      customerNotes: rawAddr?.customerNotes ? String(rawAddr.customerNotes) : null,
+      customerNotes: scrubbedNotes,
       originalEntryDate: rawAddr?.originalEntryDate
         ? String(rawAddr.originalEntryDate)
         : null,
@@ -272,8 +449,10 @@ export function sanitizeOrderForProduction(
     shipping_method: rawShip
       ? {
           id: rawShip.id ? String(rawShip.id) : undefined,
-          name: String(rawShip.name || "A Definir"),
-          carrier: rawShip.carrier ? String(rawShip.carrier) : undefined,
+          name: scrubFactorySensitiveText(rawShip.name) || "A Definir",
+          carrier: rawShip.carrier
+            ? scrubFactorySensitiveText(rawShip.carrier)
+            : undefined,
           deliveryDaysMin:
             typeof rawShip.deliveryDaysMin === "number" ? rawShip.deliveryDaysMin : undefined,
           deliveryDaysMax:

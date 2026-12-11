@@ -33,13 +33,18 @@ import {
   PRODUCTION_STAGE_COLUMNS,
   ProductionStageColumnDef,
   ProductionStageKey,
+  filterFactoryVisibleColumns,
+  isFactoryHiddenStage,
 } from "@/lib/production/productionStages";
 import {
   ProductionCardAssignee,
   ProductionTeamMember,
   sanitizeCardAssignees,
 } from "@/lib/production/productionTeam";
-import { SanitizedProductionOrder } from "@/lib/production/sanitizeOrderForProduction";
+import {
+  SanitizedProductionOrder,
+  scrubFactorySensitiveText,
+} from "@/lib/production/sanitizeOrderForProduction";
 import { resolveOrderEntryDateIso } from "@/lib/production/productionAnalytics";
 import { computeWorkshopForecastAndTeamIntel } from "@/lib/production/productionForecasting";
 import {
@@ -88,6 +93,9 @@ export interface ProductionKanbanBoardProps {
     payload: {
       trelloCard?: Record<string, any>;
       executionOrderPatch?: Record<string, any>;
+      cardFieldsPatch?: Record<string, any>;
+      itemsPatch?: any[];
+      itemSpecPatch?: Record<string, any>;
     }
   ) => Promise<void>;
   onQuickEditItemSpecs?: (
@@ -135,18 +143,18 @@ function toPrintableData(order: SanitizedProductionOrder): PrintableOrderData {
     $id: order.$id,
     order_number: order.order_number,
     status: order.status,
-    customer_name: order.customer_name,
+    customer_name: scrubFactorySensitiveText(order.customer_name) || "Cliente",
     $createdAt: order.$createdAt,
     items: order.items as any,
     address: {
       cep: addr.cep,
       street: addr.street,
       number: addr.number,
-      complement: addr.complement,
+      complement: addr.complement ? scrubFactorySensitiveText(addr.complement) : undefined,
       neighborhood: addr.neighborhood,
       city: addr.city,
       state: addr.state,
-      customerNotes: addr.customerNotes,
+      customerNotes: addr.customerNotes ? scrubFactorySensitiveText(addr.customerNotes) : null,
       executionOrder: exec as any,
     },
     shipping: order.shipping_method,
@@ -155,7 +163,7 @@ function toPrintableData(order: SanitizedProductionOrder): PrintableOrderData {
 }
 
 export function ProductionKanbanBoard({
-  orders,
+  orders: rawOrders,
   columns,
   teamMembers = [],
   operatorDefaultName,
@@ -189,11 +197,18 @@ export function ProductionKanbanBoard({
   onReorderColumn,
 }: ProductionKanbanBoardProps) {
   const activeColumns = useMemo<ProductionStageColumnDef[]>(
-    () =>
-      columns && columns.length > 0
-        ? columns.map((c) => ({ ...c }))
-        : PRODUCTION_STAGE_COLUMNS.map((c) => ({ ...c })),
+    () => filterFactoryVisibleColumns(columns),
     [columns]
+  );
+
+  const orders = useMemo<SanitizedProductionOrder[]>(
+    () =>
+      rawOrders.filter(
+        (o) =>
+          !isFactoryHiddenStage(o.production_stage) &&
+          !isFactoryHiddenStage(o.delivery_address?.executionOrder?.productionStage)
+      ),
+    [rawOrders]
   );
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -224,7 +239,7 @@ export function ProductionKanbanBoard({
     }
     return initial;
   });
-  const [mobileActiveStage, setMobileActiveStage] = useState<ProductionStageKey>("negotiating");
+  const [mobileActiveStage, setMobileActiveStage] = useState<ProductionStageKey>("pre_production");
   const [columnSortBy, setColumnSortBy] = useState<
     Record<string, "odoo_order" | "fifo" | "newest" | "urgent_first">
   >({});
@@ -1461,17 +1476,22 @@ export function ProductionKanbanBoard({
                   }
                 }}
                 title={`Expandir coluna: ${stageCol.title} (ou arraste um pedido para cá)`}
-                className={`hidden md:flex w-11 shrink-0 rounded-2xl bg-slate-900/95 border-2 border-t-4 ${
+                className={`hidden md:flex w-12 shrink-0 overflow-hidden rounded-2xl bg-slate-900/95 border-2 border-t-4 ${
                   stageCol.borderTopClass
                 } ${
                   isDropTarget ? "border-cyan-400 scale-[1.03] ring-2 ring-cyan-400/30" : "border-slate-800"
                 } py-3 px-1.5 flex-col items-center justify-between gap-3 cursor-pointer h-full min-h-[380px] transition-all hover:border-cyan-500/60 hover:bg-slate-800/70`}
               >
-                <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-black border ${stageCol.badgeClass}`}>
+                <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-black border shrink-0 ${stageCol.badgeClass}`}>
                   {colOrders.length}
                 </span>
-                <div className="transform -rotate-180 [writing-mode:vertical-rl] text-[11px] font-black text-slate-200 uppercase whitespace-nowrap tracking-wide">
-                  {stageCol.shortTitle}
+                <div className="flex-1 w-full flex items-center justify-center overflow-hidden py-1.5">
+                  <span
+                    style={{ writingMode: "vertical-rl", textOrientation: "mixed" }}
+                    className="writing-mode-vertical [writing-mode:vertical-rl] rotate-180 text-[11px] font-black text-slate-200 uppercase whitespace-nowrap tracking-[0.12em] select-none leading-none"
+                  >
+                    {stageCol.shortTitle}
+                  </span>
                 </div>
                 <span
                   className="p-1 rounded-lg bg-slate-800 border border-slate-700 text-cyan-300 inline-flex items-center justify-center"
@@ -1565,12 +1585,13 @@ export function ProductionKanbanBoard({
                   !tvMode && onColumnsChange ? "cursor-grab active:cursor-grabbing" : ""
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-1.5 min-w-0 flex-1">
                     <h3
-                      className={`font-black text-white tracking-tight truncate ${
+                      className={`font-black text-white tracking-tight leading-tight line-clamp-2 break-words ${
                         tvMode && tvMacro ? "text-sm sm:text-base" : "text-xs sm:text-sm"
                       }`}
+                      title={stageCol.title}
                     >
                       {stageCol.title}
                     </h3>

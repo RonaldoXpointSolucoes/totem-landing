@@ -72,12 +72,15 @@ export function buildOrderMutationAuditEntries(params: {
   orderId: string;
   orderNumber: string;
   customerName: string;
+  prevCustomerName?: string;
   actor: string;
   prevStageTitle?: string;
   nextStageTitle?: string;
   stageChanged?: boolean;
   prevItems?: any[];
   nextItems?: any[];
+  prevAddr?: Record<string, any> | null;
+  nextAddr?: Record<string, any> | null;
   prevExec?: Record<string, any> | null;
   nextExec?: Record<string, any> | null;
   timerAction?: string;
@@ -86,12 +89,15 @@ export function buildOrderMutationAuditEntries(params: {
     orderId,
     orderNumber,
     customerName,
+    prevCustomerName,
     actor,
     prevStageTitle,
     nextStageTitle,
     stageChanged,
     prevItems,
     nextItems,
+    prevAddr,
+    nextAddr,
     prevExec,
     nextExec,
     timerAction,
@@ -119,25 +125,106 @@ export function buildOrderMutationAuditEntries(params: {
     );
   }
 
-  // Especificações de item (Foto/Gabinete, Cor, Tela/Monitor, Impressora, Leitor)
-  if (Array.isArray(prevItems) && Array.isArray(nextItems) && nextItems[0]) {
-    const p0 = prevItems[0] || {};
-    const n0 = nextItems[0] || {};
+  // Dados cadastrais, endereço, frete e observação do card
+  const cardDiffs: ProductionAuditFieldChange[] = [];
+  if (
+    prevCustomerName !== undefined &&
+    String(prevCustomerName || "").trim() !== String(customerName || "").trim()
+  ) {
+    cardDiffs.push({
+      field: "customerName",
+      label: "Cliente / Card",
+      from: prevCustomerName || "—",
+      to: customerName || "—",
+    });
+  }
+  if (prevAddr && nextAddr) {
+    if (String(prevAddr.customerNotes || "") !== String(nextAddr.customerNotes || "")) {
+      cardDiffs.push({
+        field: "customerNotes",
+        label: "Observação do Pedido",
+        from: prevAddr.customerNotes ? String(prevAddr.customerNotes).slice(0, 60) : "Vazio",
+        to: nextAddr.customerNotes ? String(nextAddr.customerNotes).slice(0, 60) : "Vazio",
+      });
+    }
+    const prevShipName = String(prevAddr.shippingMethod?.name || "");
+    const nextShipName = String(nextAddr.shippingMethod?.name || "");
+    if (prevShipName !== nextShipName && (prevShipName || nextShipName)) {
+      cardDiffs.push({
+        field: "shippingMethod",
+        label: "Modalidade Entrega",
+        from: prevShipName || "—",
+        to: nextShipName || "—",
+      });
+    }
+    const prevLoc = [prevAddr.street, prevAddr.number, prevAddr.city, prevAddr.state, prevAddr.cep]
+      .filter(Boolean)
+      .join(", ");
+    const nextLoc = [nextAddr.street, nextAddr.number, nextAddr.city, nextAddr.state, nextAddr.cep]
+      .filter(Boolean)
+      .join(", ");
+    if (prevLoc !== nextLoc) {
+      cardDiffs.push({
+        field: "deliveryAddress",
+        label: "Endereço Entrega",
+        from: prevLoc || "—",
+        to: nextLoc || "—",
+      });
+    }
+  }
+  if (cardDiffs.length > 0) {
+    entries.push(
+      createProductionAuditEntry({
+        ...baseMeta,
+        scope: "card",
+        action: "Campos do Card Editados",
+        details: cardDiffs.map((d) => `${d.label}: ${d.to}`).join(" • "),
+        changes: cardDiffs,
+      })
+    );
+  }
+
+  // Especificações de itens (Quantidade, Gabinete, Cor, Tela/Monitor, Impressora, Leitor)
+  if (Array.isArray(prevItems) && Array.isArray(nextItems) && (prevItems.length > 0 || nextItems.length > 0)) {
     const specDiffs: ProductionAuditFieldChange[] = [];
-    if (String(p0.cabinet_name || "") !== String(n0.cabinet_name || "")) {
-      specDiffs.push({ field: "cabinet", label: "Gabinete", from: p0.cabinet_name || "—", to: n0.cabinet_name || "—" });
+    if (prevItems.length !== nextItems.length) {
+      specDiffs.push({
+        field: "itemsCount",
+        label: "Qtd. Itens",
+        from: String(prevItems.length),
+        to: String(nextItems.length),
+      });
     }
-    if (String(p0.color_name || "") !== String(n0.color_name || "")) {
-      specDiffs.push({ field: "color", label: "Cor", from: p0.color_name || "—", to: n0.color_name || "—" });
-    }
-    if (String(p0.monitor_name || "") !== String(n0.monitor_name || "")) {
-      specDiffs.push({ field: "monitor", label: "Tela / Monitor", from: p0.monitor_name || "—", to: n0.monitor_name || "—" });
-    }
-    if (String(p0.printer_name || "") !== String(n0.printer_name || "")) {
-      specDiffs.push({ field: "printer", label: "Impressora", from: p0.printer_name || "—", to: n0.printer_name || "—" });
-    }
-    if (String(p0.reader_name || "") !== String(n0.reader_name || "")) {
-      specDiffs.push({ field: "reader", label: "Leitor / Acess.", from: p0.reader_name || "—", to: n0.reader_name || "—" });
+    const maxLen = Math.max(prevItems.length, nextItems.length);
+    for (let idx = 0; idx < maxLen; idx++) {
+      const p0 = prevItems[idx] || {};
+      const n0 = nextItems[idx] || {};
+      const prefix = maxLen > 1 ? `Item ${idx + 1} ` : "";
+      if (prevItems[idx] && nextItems[idx]) {
+        if (Number(p0.quantity || 1) !== Number(n0.quantity || 1)) {
+          specDiffs.push({
+            field: `qty_${idx}`,
+            label: `${prefix}Unidades`,
+            from: `${p0.quantity || 1}x`,
+            to: `${n0.quantity || 1}x`,
+          });
+        }
+        if (String(p0.cabinet_name || "") !== String(n0.cabinet_name || "")) {
+          specDiffs.push({ field: `cabinet_${idx}`, label: `${prefix}Gabinete`, from: p0.cabinet_name || "—", to: n0.cabinet_name || "—" });
+        }
+        if (String(p0.color_name || "") !== String(n0.color_name || "")) {
+          specDiffs.push({ field: `color_${idx}`, label: `${prefix}Cor`, from: p0.color_name || "—", to: n0.color_name || "—" });
+        }
+        if (String(p0.monitor_name || "") !== String(n0.monitor_name || "")) {
+          specDiffs.push({ field: `monitor_${idx}`, label: `${prefix}Tela / Monitor`, from: p0.monitor_name || "—", to: n0.monitor_name || "—" });
+        }
+        if (String(p0.printer_name || "") !== String(n0.printer_name || "")) {
+          specDiffs.push({ field: `printer_${idx}`, label: `${prefix}Impressora`, from: p0.printer_name || "—", to: n0.printer_name || "—" });
+        }
+        if (String(p0.reader_name || "") !== String(n0.reader_name || "")) {
+          specDiffs.push({ field: `reader_${idx}`, label: `${prefix}Leitor / Acess.`, from: p0.reader_name || "—", to: n0.reader_name || "—" });
+        }
+      }
     }
     if (specDiffs.length > 0) {
       entries.push(
