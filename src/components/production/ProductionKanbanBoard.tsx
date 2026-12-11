@@ -100,6 +100,12 @@ export interface ProductionKanbanBoardProps {
     nextBoardTitle?: string
   ) => Promise<void>;
   onDeleteColumn?: (key: string, moveToStageKey?: string) => Promise<void>;
+  isSyncingOdoo?: boolean;
+  onSyncOdoo?: () => Promise<void>;
+  onReorderColumn?: (
+    stageKey: ProductionStageKey,
+    orderedOrderIds: string[]
+  ) => Promise<void>;
 }
 
 const TV_HIDE_EMPTY_KEY = "totem_production_tv_hide_empty_v1";
@@ -157,6 +163,9 @@ export function ProductionKanbanBoard({
   onSaveTeamMembers,
   onColumnsChange,
   onDeleteColumn,
+  isSyncingOdoo = false,
+  onSyncOdoo,
+  onReorderColumn,
 }: ProductionKanbanBoardProps) {
   const activeColumns = useMemo<ProductionStageColumnDef[]>(
     () =>
@@ -180,9 +189,9 @@ export function ProductionKanbanBoard({
   const [tvExpandedOverrides, setTvExpandedOverrides] = useState<Record<string, boolean>>({});
   const [clockStr, setClockStr] = useState("");
   const [collapsedColumns, setCollapsedColumns] = useState<Record<string, boolean>>({});
-  const [mobileActiveStage, setMobileActiveStage] = useState<ProductionStageKey>("pre_production");
+  const [mobileActiveStage, setMobileActiveStage] = useState<ProductionStageKey>("negotiating");
   const [columnSortBy, setColumnSortBy] = useState<
-    Record<string, "fifo" | "newest" | "urgent_first">
+    Record<string, "odoo_order" | "fifo" | "newest" | "urgent_first">
   >({});
 
   const [draggedOrderId, setDraggedOrderId] = useState<string | null>(null);
@@ -400,15 +409,33 @@ export function ProductionKanbanBoard({
 
   const columnsWithData = useMemo(() => {
     return activeColumns.map((stageCol) => {
-      const sortMode =
-        columnSortBy[stageCol.key] ||
-        (stageCol.key === "pre_production" ? "fifo" : "newest");
+      const sortMode = columnSortBy[stageCol.key] || "odoo_order";
 
       const colOrders = filteredOrders
         .filter((o) => o.production_stage === stageCol.key)
         .sort((a, b) => {
           const aTime = new Date(resolveOrderEntryDateIso(a)).getTime();
           const bTime = new Date(resolveOrderEntryDateIso(b)).getTime();
+          if (sortMode === "odoo_order") {
+            const aSort = a.delivery_address?.executionOrder?.sortOrder;
+            const bSort = b.delivery_address?.executionOrder?.sortOrder;
+            const hasA = typeof aSort === "number" && Number.isFinite(aSort);
+            const hasB = typeof bSort === "number" && Number.isFinite(bSort);
+            if (hasA && hasB && aSort !== bSort) return aSort - bSort;
+            if (hasA !== hasB) return hasA ? -1 : 1;
+            const aPrio =
+              a.delivery_address?.executionOrder?.odooPriority === "1" ||
+              a.delivery_address?.executionOrder?.priority === "urgent"
+                ? 1
+                : 0;
+            const bPrio =
+              b.delivery_address?.executionOrder?.odooPriority === "1" ||
+              b.delivery_address?.executionOrder?.priority === "urgent"
+                ? 1
+                : 0;
+            if (bPrio !== aPrio) return bPrio - aPrio;
+            return bTime - aTime;
+          }
           if (sortMode === "fifo") {
             return aTime - bTime;
           }
@@ -427,6 +454,64 @@ export function ProductionKanbanBoard({
       return { stageCol, sortMode, colOrders, totalColUnits };
     });
   }, [activeColumns, filteredOrders, columnSortBy]);
+
+  const handleMoveWithinColumn = async (
+    stageKey: ProductionStageKey,
+    colOrders: SanitizedProductionOrder[],
+    orderId: string,
+    delta: -1 | 1
+  ) => {
+    if (!onReorderColumn) return;
+    const ids = colOrders.map((o) => o.$id);
+    const idx = ids.indexOf(orderId);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= ids.length) return;
+    const nextIds = [...ids];
+    const [item] = nextIds.splice(idx, 1);
+    nextIds.splice(nextIdx, 0, item);
+    setColumnSortBy((prev) => ({ ...prev, [stageKey]: "odoo_order" }));
+    await onReorderColumn(stageKey, nextIds);
+  };
+
+  const handleDropOnCard = async (
+    e: React.DragEvent<HTMLDivElement>,
+    stageKey: ProductionStageKey,
+    colOrders: SanitizedProductionOrder[],
+    targetOrderId: string
+  ) => {
+    const droppedColKey =
+      e.dataTransfer.getData("application/x-production-column") || draggingColumnKey;
+    if (droppedColKey) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverStage(null);
+    const sourceOrderId = e.dataTransfer.getData("text/plain") || draggedOrderId;
+    setDraggedOrderId(null);
+    if (!sourceOrderId || sourceOrderId === targetOrderId) return;
+
+    const currentIds = colOrders.map((o) => o.$id);
+    const targetIdx = currentIds.indexOf(targetOrderId);
+    const sourceIdxInCol = currentIds.indexOf(sourceOrderId);
+
+    if (sourceIdxInCol >= 0) {
+      if (!onReorderColumn || targetIdx < 0) return;
+      const nextIds = [...currentIds];
+      const [moved] = nextIds.splice(sourceIdxInCol, 1);
+      nextIds.splice(targetIdx, 0, moved);
+      setColumnSortBy((prev) => ({ ...prev, [stageKey]: "odoo_order" }));
+      await onReorderColumn(stageKey, nextIds);
+      return;
+    }
+
+    await handleMove(sourceOrderId, stageKey);
+    if (onReorderColumn && targetIdx >= 0) {
+      const nextIds = [...currentIds];
+      nextIds.splice(targetIdx, 0, sourceOrderId);
+      setColumnSortBy((prev) => ({ ...prev, [stageKey]: "odoo_order" }));
+      await onReorderColumn(stageKey, nextIds);
+    }
+  };
 
   const expandedColumnsCount = useMemo(() => {
     return columnsWithData.filter(({ stageCol, colOrders }) => {
@@ -657,6 +742,19 @@ export function ProductionKanbanBoard({
                 </button>
               )}
 
+              {onSyncOdoo && (
+                <button
+                  type="button"
+                  disabled={isSyncingOdoo}
+                  onClick={onSyncOdoo}
+                  className="min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border bg-violet-600/25 hover:bg-violet-600/40 text-violet-200 border-violet-500/45 inline-flex items-center gap-1 cursor-pointer transition-all disabled:opacity-60"
+                  title="Sincronizar posições, novos cards e despachos com o Odoo (Projeto 62)"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOdoo ? "animate-spin" : ""}`} />
+                  <span className="hidden sm:inline">{isSyncingOdoo ? "Sync..." : "Sync Odoo"}</span>
+                </button>
+              )}
+
               {onRefresh && (
                 <button
                   type="button"
@@ -779,6 +877,19 @@ export function ProductionKanbanBoard({
                 </button>
               )}
 
+              {onSyncOdoo && (
+                <button
+                  type="button"
+                  disabled={isSyncingOdoo}
+                  onClick={onSyncOdoo}
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl bg-violet-600/25 hover:bg-violet-600/40 text-violet-200 border border-violet-500/45 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                  title="Sincronizar posições, novos cards e despachos com o Odoo (Projeto 62)"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOdoo ? "animate-spin" : ""}`} />
+                  <span>{isSyncingOdoo ? "Sync..." : "Sync Odoo"}</span>
+                </button>
+              )}
+
               {onRefresh && (
                 <button
                   type="button"
@@ -787,6 +898,19 @@ export function ProductionKanbanBoard({
                   title="Atualizar pedidos"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-cyan-400" : ""}`} />
+                </button>
+              )}
+
+              {onSyncOdoo && (
+                <button
+                  type="button"
+                  disabled={isSyncingOdoo}
+                  onClick={onSyncOdoo}
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-violet-600/25 hover:bg-violet-600/40 text-violet-200 border-violet-500/45 inline-flex items-center gap-1 cursor-pointer transition-all disabled:opacity-60"
+                  title="Sincronizar posições, novos cards e despachos com o Odoo (Projeto 62)"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOdoo ? "animate-spin" : ""}`} />
+                  <span>{isSyncingOdoo ? "Sync Odoo..." : "Sync Odoo"}</span>
                 </button>
               )}
 
@@ -960,6 +1084,19 @@ export function ProductionKanbanBoard({
                 >
                   <Settings2 className="w-3.5 h-3.5" />
                   <span>Listas</span>
+                </button>
+              )}
+
+              {onSyncOdoo && (
+                <button
+                  type="button"
+                  disabled={isSyncingOdoo}
+                  onClick={onSyncOdoo}
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-violet-600/25 hover:bg-violet-600/40 text-violet-200 border-violet-500/45 inline-flex items-center gap-1 cursor-pointer transition-all disabled:opacity-60"
+                  title="Sincronizar posições, novos cards e despachos com o Odoo (Projeto 62)"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOdoo ? "animate-spin" : ""}`} />
+                  <span>{isSyncingOdoo ? "Sync Odoo..." : "Sync Odoo"}</span>
                 </button>
               )}
 
@@ -1265,6 +1402,7 @@ export function ProductionKanbanBoard({
                         }
                         className="pl-5 pr-1 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-[10px] font-bold text-slate-300 focus:outline-none cursor-pointer"
                       >
+                        <option value="odoo_order">Posição Odoo</option>
                         <option value="fifo">Fila Antigos 1º</option>
                         <option value="newest">Mais Recentes</option>
                         <option value="urgent_first">Atenção CNC 1º</option>
@@ -1328,6 +1466,19 @@ export function ProductionKanbanBoard({
                           onOpenPrintOp={(o) => setPrintingOrderId(o.$id)}
                           onMoveStage={handleMove}
                           onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
+                          onDragOverCard={(e) => {
+                            e.preventDefault();
+                            if (dragOverStage !== stageCol.key) setDragOverStage(stageCol.key);
+                          }}
+                          onDropOnCard={(e, targetOrderId) =>
+                            handleDropOnCard(e, stageCol.key, colOrders, targetOrderId)
+                          }
+                          onMoveWithinColumn={
+                            onReorderColumn
+                              ? (orderId, delta) =>
+                                  handleMoveWithinColumn(stageCol.key, colOrders, orderId, delta)
+                              : undefined
+                          }
                           onTimerAction={
                             onTimerAction
                               ? (orderId, action, member) =>

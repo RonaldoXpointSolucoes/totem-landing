@@ -30,7 +30,9 @@ import {
   mergeServerCatalogKitItems,
   doesKitIncludeMonitor,
   doesKitIncludePrinter,
+  doesKitIncludeReader,
   buildUpsellKitMonitor,
+  buildCustomUpsellKitMonitor,
   EquipmentUpsellPreset,
 } from "@/modules/catalog/kitDefaults";
 import {
@@ -216,20 +218,52 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                 : undefined);
             if (!match) return prev;
             if (isItemKit(prev)) {
-              const merged = mergeServerCatalogKitItems(match, prev.kitItems);
+              const mergedBase = mergeServerCatalogKitItems(match, prev.kitItems, {
+                monitors: freshMonitors,
+                printers: freshPrinters,
+                barcodeReaders: freshReaders,
+              });
+              const isCustomPrev =
+                typeof prev.notes === "string" && prev.notes.includes('"customUpsell":true');
+              const merged: MonitorOption = isCustomPrev
+                ? {
+                    ...mergedBase,
+                    notes: JSON.stringify({
+                      isKit: true,
+                      customUpsell: true,
+                      kitItems: mergedBase.kitItems || [],
+                    }),
+                  }
+                : mergedBase;
               let resolvedCutout = prev.cutoutMonitor || null;
               if (!resolvedCutout && !editingItem && !userSwitchedModeBeforeCatalogRef.current && initialUrlParams) {
                 const cutoutId = initialUrlParams.get("recorteMonitor")?.trim() || "";
                 if (cutoutId) {
                   const foundCutout = freshMonitors.find((m) => m.id === cutoutId && !isItemKit(m));
                   if (foundCutout) {
-                    resolvedCutout = { ...foundCutout, isKit: false, priceAdjustmentCents: 0 };
+                    const keepStructuralPrice =
+                      foundCutout.cabinetImpact?.feeMode === "enlarged_cabinet"
+                        ? Number(foundCutout.priceAdjustmentCents) || 0
+                        : 0;
+                    resolvedCutout = {
+                      ...foundCutout,
+                      isKit: false,
+                      priceAdjustmentCents: keepStructuralPrice,
+                    };
                   }
                 }
               } else if (resolvedCutout && !resolvedCutout.isCustom) {
                 const freshCutout = freshMonitors.find((m) => m.id === resolvedCutout!.id && !isItemKit(m));
                 if (freshCutout) {
-                  resolvedCutout = { ...freshCutout, isKit: false, priceAdjustmentCents: 0 };
+                  const keepStructuralPrice =
+                    freshCutout.cabinetImpact?.feeMode === "enlarged_cabinet"
+                      ? Number(freshCutout.priceAdjustmentCents) || 0
+                      : 0;
+                  resolvedCutout = {
+                    ...freshCutout,
+                    isKit: false,
+                    priceAdjustmentCents: keepStructuralPrice,
+                  };
                 }
               }
               return {
@@ -466,6 +500,11 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
     return doesKitIncludePrinter(activeKitItems);
   }, [isKitSelected, activeKitItems]);
 
+  const hasReaderInKit = useMemo(() => {
+    if (!isKitSelected) return false;
+    return doesKitIncludeReader(activeKitItems);
+  }, [isKitSelected, activeKitItems]);
+
   // Se escolheu o Kit de Montagem mas DESABILITOU o Monitor do Kit, precisa obrigatoriamente informar qual monitor vai usar
   const requiresCutoutMonitorForKit = isKitSelected && !hasMonitorInKit;
   const selectedCutoutMonitor = isKitSelected ? selectedMonitor?.cutoutMonitor || null : null;
@@ -591,7 +630,7 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
     }
   }, [step, selectedModel]);
 
-  const effectiveStandaloneReader = isKitSelected ? null : useReader ? selectedReader : null;
+  const effectiveStandaloneReader = hasReaderInKit ? null : useReader ? selectedReader : null;
 
   // 2. Motor de Cálculo de Preço Reativo e Autoritativo
   const pricing = useMemo(() => {
@@ -813,7 +852,10 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
   };
 
   // Aplica Upsell de Equipamentos no final da rota "Apenas Gabinete" mantendo recortes CNC
-  const handleApplyEquipmentUpsell = (kitOption: MonitorOption, preset: EquipmentUpsellPreset) => {
+  const handleApplyEquipmentUpsell = (
+    kitOption: MonitorOption,
+    preset: Exclude<EquipmentUpsellPreset, "custom">
+  ) => {
     userSwitchedModeBeforeCatalogRef.current = true;
     if (selectedMonitor && !isItemKit(selectedMonitor)) {
       lastCutoutMonitorRef.current = selectedMonitor;
@@ -826,8 +868,10 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
     const upsellKit = buildUpsellKitMonitor(kitOption, preset, baseCutoutMonitor);
     setPurchaseMode("kit");
     setSelectedMonitor(upsellKit);
-    setSelectedReader(null);
-    setUseReader(false);
+    if (doesKitIncludeReader(upsellKit.kitItems || [])) {
+      setSelectedReader(null);
+      setUseReader(false);
+    }
     setReaderConfigured(true);
     if (doesKitIncludePrinter(upsellKit.kitItems || [])) {
       setSelectedPrinter(null);
@@ -835,6 +879,50 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
     trackEvent(ANALYTICS_EVENTS.SELECT_MONITOR, {
       monitorId: upsellKit.id,
       monitorName: `${upsellKit.displayName} (Upsell ${preset})`,
+    });
+  };
+
+  // Aplica 4ª Opção Personalizada (somente itens > R$ 0,00) preservando recortes não comprados
+  const handleApplyCustomUpsell = (
+    kitOption: MonitorOption,
+    selectedItemIds: string[],
+    availableCustomItems: KitSubItem[]
+  ) => {
+    userSwitchedModeBeforeCatalogRef.current = true;
+    if (selectedMonitor && !isItemKit(selectedMonitor)) {
+      lastCutoutMonitorRef.current = selectedMonitor;
+    }
+    const baseCutoutMonitor =
+      selectedMonitor && !isItemKit(selectedMonitor)
+        ? selectedMonitor
+        : lastCutoutMonitorRef.current;
+
+    const customKit = buildCustomUpsellKitMonitor({
+      baseKit: kitOption,
+      selectedItemIds,
+      availableCustomItems,
+      cutoutMonitor: baseCutoutMonitor,
+      catalog: {
+        monitors: catalog.monitors,
+        printers: catalog.printers,
+        barcodeReaders: catalog.readers,
+      },
+    });
+    if (!customKit) return;
+
+    setPurchaseMode("kit");
+    setSelectedMonitor(customKit);
+    if (doesKitIncludePrinter(customKit.kitItems || [])) {
+      setSelectedPrinter(null);
+    }
+    if (doesKitIncludeReader(customKit.kitItems || [])) {
+      setSelectedReader(null);
+      setUseReader(false);
+    }
+    setReaderConfigured(true);
+    trackEvent(ANALYTICS_EVENTS.SELECT_MONITOR, {
+      monitorId: customKit.id,
+      monitorName: `${customKit.displayName} (Upsell Personalizado)`,
     });
   };
 
@@ -1591,16 +1679,18 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                 {selectedMonitor ? (
                   <>
                     <div className="flex justify-between items-center gap-2">
-                      <span className="shrink-0 font-medium">{isKitSelected ? "Kit:" : "Monitor:"}</span>
+                      <span className="shrink-0 font-medium">
+                        {isKitSelected ? "Kit / Adicionais:" : "Seu Monitor (Só Corte):"}
+                      </span>
                       <span className="font-semibold text-[#1d1d1f] dark:text-white text-right leading-tight">
                         {isKitSelected
-                          ? `Kit de Montagem (${activeKitItems.filter((i) => i.selected).length} itens)`
-                          : selectedMonitor.displayName}
+                          ? `Kit / Peças (${activeKitItems.filter((i) => i.selected && (i.priceCents || 0) > 0).length} pagos)`
+                          : `${selectedMonitor.displayName} (NÃO incluso)`}
                       </span>
                     </div>
                     {requiresCutoutMonitorForKit && (
                       <div className="flex justify-between items-center gap-2">
-                        <span className="shrink-0 font-medium">Seu Monitor:</span>
+                        <span className="shrink-0 font-medium">Seu Monitor (Só Corte):</span>
                         <span
                           className={`font-semibold text-right leading-tight ${
                             selectedCutoutMonitor
@@ -1609,7 +1699,7 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                           }`}
                         >
                           {selectedCutoutMonitor
-                            ? `${selectedCutoutMonitor.displayName} (Furação)`
+                            ? `${selectedCutoutMonitor.displayName} (NÃO incluso)`
                             : "Pendente (Obrigatório)"}
                         </span>
                       </div>
@@ -1636,7 +1726,7 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                   </>
                 ) : step === 3 && step3View === "cabinet-monitor" ? (
                   <div className="flex justify-between items-center gap-2">
-                    <span className="shrink-0 font-medium">Monitor:</span>
+                    <span className="shrink-0 font-medium">Seu Monitor (Só Corte):</span>
                     <span className="font-bold text-amber-600 dark:text-amber-400 text-right leading-tight flex items-center gap-1 justify-end">
                       <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
                       Seleção Obrigatória
@@ -1647,7 +1737,9 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                 {(isKitSelected || selectedPrinter) && (
                   <div className="flex justify-between items-center gap-2">
                     <span className="shrink-0 font-medium">
-                      {requiresCutoutPrinterForKit ? "Sua Impressora:" : "Impressora:"}
+                      {!isKitSelected || requiresCutoutPrinterForKit
+                        ? "Sua Impressora (Só Berço):"
+                        : "Impressora:"}
                     </span>
                     <span
                       className={`font-semibold text-right leading-tight ${
@@ -1658,21 +1750,23 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                     >
                       {isKitSelected
                         ? hasPrinterInKit
-                          ? "Inclusa no Kit"
+                          ? "Inclusa no Pedido"
                           : selectedPrinter
-                          ? `${selectedPrinter.displayName} (Recorte)`
+                          ? `${selectedPrinter.displayName} (NÃO inclusa)`
                           : "Pendente (Obrigatório)"
-                        : selectedPrinter?.displayName}
+                        : `${selectedPrinter?.displayName} (NÃO inclusa)`}
                     </span>
                   </div>
                 )}
 
-                {!isKitSelected && readerConfigured && (!useReader || selectedReader) && (
+                {readerConfigured && (!useReader || selectedReader) && (
                   <div className="flex justify-between items-center gap-2">
-                    <span className="shrink-0 font-medium">Leitor 2D:</span>
+                    <span className="shrink-0 font-medium">
+                      {useReader && selectedReader ? "Seu Leitor (Só Janela):" : "Leitor 2D:"}
+                    </span>
                     <span className="font-semibold text-[#1d1d1f] dark:text-white text-right leading-tight">
                       {useReader && selectedReader
-                        ? selectedReader.displayName
+                        ? `${selectedReader.displayName} (NÃO incluso)`
                         : "Sem leitor (Gabinete liso)"}
                     </span>
                   </div>
@@ -1931,7 +2025,7 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                 monitor={selectedMonitor}
                 printer={selectedPrinter}
                 reader={effectiveStandaloneReader}
-                useReader={!isKitSelected && useReader}
+                useReader={!hasReaderInKit && useReader}
                 pricing={pricing}
                 includeAssemblyService={includeAssemblyService}
                 onToggleAssemblyService={setIncludeAssemblyService}
@@ -1952,7 +2046,11 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
                 availableKits={availableKits}
+                availableMonitors={catalog.monitors}
+                catalogPrinters={catalog.printers}
+                catalogReaders={catalog.readers}
                 onApplyEquipmentUpsell={handleApplyEquipmentUpsell}
+                onApplyCustomUpsell={handleApplyCustomUpsell}
                 onRemoveKit={() => handleChooseCabinetMode(true)}
                 onAddToCart={handleAddToCart}
               />

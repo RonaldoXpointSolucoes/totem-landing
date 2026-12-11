@@ -344,34 +344,45 @@ export async function fetchCatalogFromAppwrite() {
         kitItems,
         priceAdjustmentCents,
         cabinetImpact: !isKit ? envelope.cabinetImpact : undefined,
+        saleConfig: !isKit ? envelope.saleConfig || undefined : undefined,
       };
     }).sort((a: any, b: any) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999)),
-    printers: printersRes.documents.map((doc: any) => ({
-      id: doc.$id,
-      brand: doc.brand,
-      model: doc.model,
-      displayName: doc.display_name,
-      paperWidthMm: doc.paper_width_mm,
-      technicalCode: doc.technical_code,
-      notes: doc.notes,
-      active: doc.active,
-      sortOrder: typeof doc.sort_order === "number" ? doc.sort_order : (parseInt(doc.sort_order, 10) || 999),
-      image: doc.image,
-      priceAdjustmentCents: typeof doc.price_adjustment_cents === "number" ? doc.price_adjustment_cents : (parseInt(doc.price_adjustment_cents, 10) || 0),
-    })).sort((a: any, b: any) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999)),
-    barcodeReaders: readersRes.documents.map((doc: any) => ({
-      id: doc.$id,
-      brand: doc.brand,
-      model: doc.model,
-      displayName: doc.display_name,
-      is2D: doc.is_2d,
-      technicalCode: doc.technical_code,
-      notes: doc.notes,
-      active: doc.active,
-      sortOrder: typeof doc.sort_order === "number" ? doc.sort_order : (parseInt(doc.sort_order, 10) || 999),
-      image: doc.image,
-      priceAdjustmentCents: typeof doc.price_adjustment_cents === "number" ? doc.price_adjustment_cents : (parseInt(doc.price_adjustment_cents, 10) || 0),
-    })).sort((a: any, b: any) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999)),
+    printers: printersRes.documents.map((doc: any) => {
+      const priceAdjustmentCents = typeof doc.price_adjustment_cents === "number" ? doc.price_adjustment_cents : (parseInt(doc.price_adjustment_cents, 10) || 0);
+      const envelope = parseMonitorNotesEnvelope(doc.notes, { priceAdjustmentCents });
+      return {
+        id: doc.$id,
+        brand: doc.brand,
+        model: doc.model,
+        displayName: doc.display_name,
+        paperWidthMm: doc.paper_width_mm,
+        technicalCode: doc.technical_code,
+        notes: envelope.plainDescription || undefined,
+        active: doc.active,
+        sortOrder: typeof doc.sort_order === "number" ? doc.sort_order : (parseInt(doc.sort_order, 10) || 999),
+        image: doc.image,
+        priceAdjustmentCents,
+        saleConfig: envelope.saleConfig || undefined,
+      };
+    }).sort((a: any, b: any) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999)),
+    barcodeReaders: readersRes.documents.map((doc: any) => {
+      const priceAdjustmentCents = typeof doc.price_adjustment_cents === "number" ? doc.price_adjustment_cents : (parseInt(doc.price_adjustment_cents, 10) || 0);
+      const envelope = parseMonitorNotesEnvelope(doc.notes, { priceAdjustmentCents });
+      return {
+        id: doc.$id,
+        brand: doc.brand,
+        model: doc.model,
+        displayName: doc.display_name,
+        is2D: doc.is_2d,
+        technicalCode: doc.technical_code,
+        notes: envelope.plainDescription || undefined,
+        active: doc.active,
+        sortOrder: typeof doc.sort_order === "number" ? doc.sort_order : (parseInt(doc.sort_order, 10) || 999),
+        image: doc.image,
+        priceAdjustmentCents,
+        saleConfig: envelope.saleConfig || undefined,
+      };
+    }).sort((a: any, b: any) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999)),
   };
   cachedCatalogData = result;
   cachedCatalogTimestamp = Date.now();
@@ -480,7 +491,7 @@ export async function listAllOrdersAdmin(statusFilter?: string) {
   const dbId = APPWRITE_CONFIG.databaseId;
   const cols = APPWRITE_CONFIG.collections;
 
-  const queries = [Query.orderDesc("$createdAt"), Query.limit(50)];
+  const queries = [Query.orderDesc("$createdAt"), Query.limit(100)];
   if (statusFilter && statusFilter !== "all") {
     queries.push(Query.equal("status", statusFilter));
   }
@@ -497,22 +508,38 @@ export async function listAllOrdersAdmin(statusFilter?: string) {
 
   const orderIds = orderDocs.map((d: any) => d.$id).filter(Boolean);
 
-  // Busca todos os itens e pagamentos vinculados em apenas 2 consultas em lote (elimina N+1)
-  const [allItemsRes, allPaymentsRes] = await Promise.all([
-    db
-      .listDocuments(dbId, cols.orderItems, [
-        Query.equal("order_id", orderIds),
-        Query.limit(300),
-      ])
-      .catch(() => ({ documents: [] as any[] })),
-    db
-      .listDocuments(dbId, cols.payments, [
-        Query.equal("order_id", orderIds),
-        Query.orderDesc("$createdAt"),
-        Query.limit(200),
-      ])
-      .catch(() => ({ documents: [] as any[] })),
+  // Busca todos os itens e pagamentos vinculados em lotes de até 80 IDs
+  const idChunks: string[][] = [];
+  for (let i = 0; i < orderIds.length; i += 80) {
+    idChunks.push(orderIds.slice(i, i + 80));
+  }
+
+  const [itemBatchResults, paymentBatchResults] = await Promise.all([
+    Promise.all(
+      idChunks.map((chunk) =>
+        db
+          .listDocuments(dbId, cols.orderItems, [
+            Query.equal("order_id", chunk),
+            Query.limit(300),
+          ])
+          .catch(() => ({ documents: [] as any[] }))
+      )
+    ),
+    Promise.all(
+      idChunks.map((chunk) =>
+        db
+          .listDocuments(dbId, cols.payments, [
+            Query.equal("order_id", chunk),
+            Query.orderDesc("$createdAt"),
+            Query.limit(200),
+          ])
+          .catch(() => ({ documents: [] as any[] }))
+      )
+    ),
   ]);
+
+  const allItemsRes = { documents: itemBatchResults.flatMap((r) => r.documents || []) };
+  const allPaymentsRes = { documents: paymentBatchResults.flatMap((r) => r.documents || []) };
 
   const itemsByOrderId = new Map<string, any[]>();
   for (const itemDoc of allItemsRes.documents) {

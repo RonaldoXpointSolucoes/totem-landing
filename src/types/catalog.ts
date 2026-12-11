@@ -53,6 +53,17 @@ export interface ColorOption {
   image?: string;
 }
 
+export interface EquipmentSaleConfig {
+  /** Se true, este equipamento homologado fica disponível também para compra avulsa no upsell final, mantendo a furação gratuita (R$ 0) quando usado apenas como referência do cliente. */
+  enabled: boolean;
+  /** Preço real de venda em centavos quando o cliente opta por receber este equipamento físico (deve ser > 0). */
+  salePriceCents: number;
+  /** Quando true, pausa a venda avulsa por falta de estoque sem remover a opção de furação CNC gratuita. */
+  paused?: boolean;
+  /** Motivo exibido quando a venda está pausada (ex: "Sem estoque no momento"). */
+  pausedReason?: string;
+}
+
 export interface KitSubItem {
   id: string;
   name: string;
@@ -72,6 +83,10 @@ export interface KitSubItem {
   warrantyInfo?: string;
   /** Especificações técnicas estruturadas em tópicos curtos */
   specs?: string[];
+  /** Identificador de origem no catálogo quando gerado a partir de equipamento avulso (Dell, Impressora, Leitor) */
+  sourceCatalogId?: string;
+  /** Categoria de origem no catálogo quando for item avulso à venda */
+  sourceCategory?: "monitor" | "printer" | "reader";
 }
 
 export interface EquipmentOption {
@@ -89,6 +104,8 @@ export interface EquipmentOption {
   isKit?: boolean;
   kitItems?: KitSubItem[];
   priceAdjustmentCents?: number;
+  /** Configuração opcional de venda avulsa para equipamentos homologados que também podem ser vendidos separados. */
+  saleConfig?: EquipmentSaleConfig;
 }
 
 export interface CustomMonitorDimensions {

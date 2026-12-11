@@ -148,6 +148,35 @@ export async function PATCH(
               actor: "Admin (Confirmação de Pagamento no Painel)",
             });
           }
+
+          try {
+            const { ensureOdooTaskForOrder, syncOrderChangesToOdoo } = await import(
+              "@/lib/odoo/odooSyncService"
+            );
+            const ensured = await ensureOdooTaskForOrder({
+              orderIdOrNumber: id,
+              actor: "Admin (Painel Escritório)",
+            });
+            if (ensured.odooTaskId) {
+              const targetStageFromStatus =
+                body.status === "in_production"
+                  ? "in_production"
+                  : body.status === "ready"
+                  ? "ready_collection"
+                  : body.status === "shipped" || body.status === "delivered"
+                  ? "dispatched"
+                  : undefined;
+              const detAfter = await getOrderWithDetails(id).catch(() => null);
+              if (detAfter?.order && (targetStageFromStatus || parsedAddrForSync?.executionOrder?.productionStage)) {
+                await syncOrderChangesToOdoo({
+                  order: detAfter.order,
+                  targetStageKey:
+                    parsedAddrForSync?.executionOrder?.productionStage || targetStageFromStatus,
+                  actor: "Admin (Painel Escritório)",
+                });
+              }
+            }
+          } catch {}
         }
       } catch (syncErr) {
         console.warn("Aviso ao sincronizar status de voucher/ads:", syncErr);

@@ -242,10 +242,15 @@ export function calculateTotemPrice(input: PriceCalculationInput): PriceBreakdow
       equipmentAdjustmentCents = calculateKitTotalCents(effectiveItems);
     }
 
-    // Se removeu o monitor do Kit e escolheu um monitor próprio que exige gabinete ampliado (ex: 27"/32"), aplica adicional estrutural
-    if (!doesKitIncludeMonitor(effectiveItems) && input.monitor.cutoutMonitor) {
+    // Se removeu o monitor do Kit (furação própria) OU comprou tela grande avulsa que exige gabinete ampliado (ex: 27"/32"), aplica adicional estrutural
+    if (input.monitor.cutoutMonitor) {
       const cutoutRes = resolveMonitorCabinetImpact(input.monitor.cutoutMonitor);
-      cabinetStructureAdjustmentCents += cutoutRes.cabinetStructureAdjustmentCents;
+      if (
+        !doesKitIncludeMonitor(effectiveItems) ||
+        cutoutRes.impact.feeMode === "enlarged_cabinet"
+      ) {
+        cabinetStructureAdjustmentCents += cutoutRes.cabinetStructureAdjustmentCents;
+      }
     }
   } else if (input.monitor) {
     const monRes = resolveMonitorCabinetImpact(input.monitor);

@@ -1,6 +1,8 @@
 export type DefaultProductionStageKey =
+  | "negotiating"
   | "design"
   | "pre_production"
+  | "pre_production_paulo"
   | "in_production"
   | "ready_collection"
   | "ready_pickup"
@@ -143,14 +145,29 @@ export interface ProductionStageColumnDef {
   headerGradientClass: string;
   wipLimit: number;
   linkedOrderStatus?: LinkedOrderStatus;
+  odooStageId?: number;
 }
 
 export const PRODUCTION_STAGE_COLUMNS: ReadonlyArray<ProductionStageColumnDef> = [
   {
+    key: "negotiating",
+    title: "Negociando (Dani)",
+    shortTitle: "Negociando",
+    subtitle: "Conferência comercial, frontal e especificações pendentes",
+    colorPreset: "amber",
+    accentHex: "#f59e0b",
+    badgeClass: "bg-amber-500/20 text-amber-300 border-amber-500/45",
+    borderTopClass: "border-t-amber-500",
+    headerGradientClass: "from-amber-950/75 via-slate-900 to-slate-900",
+    wipLimit: 10,
+    linkedOrderStatus: "paid",
+    odooStageId: 252,
+  },
+  {
     key: "design",
     title: "Projetar / Análise CNC",
     shortTitle: "Projetar",
-    subtitle: "Projeto técnico, gabarito e medidas especiais",
+    subtitle: "Projetar - Ronaldo • Projeto técnico, gabarito e medidas",
     colorPreset: "orange",
     accentHex: "#f97316",
     badgeClass: "bg-orange-500/20 text-orange-300 border-orange-500/45",
@@ -158,12 +175,13 @@ export const PRODUCTION_STAGE_COLUMNS: ReadonlyArray<ProductionStageColumnDef> =
     headerGradientClass: "from-orange-950/75 via-slate-900 to-slate-900",
     wipLimit: 10,
     linkedOrderStatus: "paid",
+    odooStageId: 285,
   },
   {
     key: "pre_production",
     title: "Pré-produção (Fila)",
     shortTitle: "Pré-produção",
-    subtitle: "Pedidos pagos aguardando chapa na Router CNC",
+    subtitle: "Máquina / Corte (Paulo) • Aguardando chapa na Router CNC",
     colorPreset: "emerald",
     accentHex: "#10b981",
     badgeClass: "bg-emerald-500/20 text-emerald-300 border-emerald-500/45",
@@ -171,19 +189,35 @@ export const PRODUCTION_STAGE_COLUMNS: ReadonlyArray<ProductionStageColumnDef> =
     headerGradientClass: "from-emerald-950/75 via-slate-900 to-slate-900",
     wipLimit: 14,
     linkedOrderStatus: "paid",
+    odooStageId: 316,
+  },
+  {
+    key: "pre_production_paulo",
+    title: "Pré-produção — Paulo",
+    shortTitle: "Pré-prod. Paulo",
+    subtitle: "Pré-produção (Paulo) • Conferência pré-bancada e kit",
+    colorPreset: "teal",
+    accentHex: "#14b8a6",
+    badgeClass: "bg-teal-500/20 text-teal-300 border-teal-500/45",
+    borderTopClass: "border-t-teal-500",
+    headerGradientClass: "from-teal-950/75 via-slate-900 to-slate-900",
+    wipLimit: 10,
+    linkedOrderStatus: "paid",
+    odooStageId: 253,
   },
   {
     key: "in_production",
     title: "Em Produção (CNC)",
     shortTitle: "Em Produção",
-    subtitle: "Corte Router CNC, acabamento, elétrica e kit",
+    subtitle: "Em Produção (Ivan) • Corte CNC, acabamento, elétrica e kit",
     colorPreset: "blue",
     accentHex: "#3b82f6",
     badgeClass: "bg-blue-500/20 text-blue-300 border-blue-500/45",
     borderTopClass: "border-t-blue-500",
     headerGradientClass: "from-blue-950/75 via-slate-900 to-slate-900",
-    wipLimit: 8,
+    wipLimit: 10,
     linkedOrderStatus: "in_production",
+    odooStageId: 255,
   },
   {
     key: "ready_collection",
@@ -197,6 +231,7 @@ export const PRODUCTION_STAGE_COLUMNS: ReadonlyArray<ProductionStageColumnDef> =
     headerGradientClass: "from-purple-950/75 via-slate-900 to-slate-900",
     wipLimit: 12,
     linkedOrderStatus: "ready",
+    odooStageId: 256,
   },
   {
     key: "ready_pickup",
@@ -210,12 +245,13 @@ export const PRODUCTION_STAGE_COLUMNS: ReadonlyArray<ProductionStageColumnDef> =
     headerGradientClass: "from-cyan-950/75 via-slate-900 to-slate-900",
     wipLimit: 12,
     linkedOrderStatus: "ready",
+    odooStageId: 282,
   },
   {
     key: "dispatched",
     title: "Despachado / Entrega",
     shortTitle: "Despachado",
-    subtitle: "Em trânsito ou entregue pelo motorista",
+    subtitle: "Acompanhamento Entrega • Em trânsito ou entregue",
     colorPreset: "indigo",
     accentHex: "#6366f1",
     badgeClass: "bg-indigo-500/20 text-indigo-300 border-indigo-500/45",
@@ -223,6 +259,7 @@ export const PRODUCTION_STAGE_COLUMNS: ReadonlyArray<ProductionStageColumnDef> =
     headerGradientClass: "from-indigo-950/75 via-slate-900 to-slate-900",
     wipLimit: 30,
     linkedOrderStatus: "shipped",
+    odooStageId: 269,
   },
 ];
 
@@ -235,6 +272,7 @@ export function buildStageColumnFromInput(input: {
   accentHex?: string;
   wipLimit?: number;
   linkedOrderStatus?: LinkedOrderStatus;
+  odooStageId?: number;
 }): ProductionStageColumnDef {
   const preset = resolveColorPresetByHexOrId(input.colorPreset || input.accentHex);
   const cleanTitle = String(input.title || "Nova Etapa").trim().slice(0, 60) || "Nova Etapa";
@@ -254,6 +292,7 @@ export function buildStageColumnFromInput(input: {
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, "")
       .slice(0, 48) || `stage_${slugBase || Date.now().toString(36)}`;
+  const numericOdoo = Number(input.odooStageId);
 
   return {
     key,
@@ -267,6 +306,7 @@ export function buildStageColumnFromInput(input: {
     headerGradientClass: preset.headerGradientClass,
     wipLimit: Math.max(1, Math.min(200, Math.round(Number(input.wipLimit) || 10))),
     linkedOrderStatus: input.linkedOrderStatus || "in_production",
+    ...(Number.isInteger(numericOdoo) && numericOdoo > 0 ? { odooStageId: numericOdoo } : {}),
   };
 }
 
@@ -305,6 +345,8 @@ export function normalizeProductionColumns(
       .slice(0, 26);
     const subtitle = String(col.subtitle ?? defaultCol?.subtitle ?? "").trim().slice(0, 110);
 
+    const numericOdoo = Number(col.odooStageId ?? defaultCol?.odooStageId);
+
     out.push({
       key: keyClean,
       title,
@@ -317,6 +359,7 @@ export function normalizeProductionColumns(
       headerGradientClass: preset.headerGradientClass,
       wipLimit: Math.max(1, Math.min(200, Math.round(Number(col.wipLimit ?? defaultCol?.wipLimit) || 10))),
       linkedOrderStatus: validStatus,
+      ...(Number.isInteger(numericOdoo) && numericOdoo > 0 ? { odooStageId: numericOdoo } : {}),
     });
   }
   return out.length > 0 ? out : PRODUCTION_STAGE_COLUMNS.map((c) => ({ ...c }));
@@ -490,7 +533,12 @@ export function validateProductionTransition(
 
   const paid = isOrderPaymentConfirmed(order);
   const firstDesignKey = columns[0]?.key || "design";
-  if (!paid && targetStage !== "design" && targetStage !== firstDesignKey) {
+  if (
+    !paid &&
+    targetStage !== "negotiating" &&
+    targetStage !== "design" &&
+    targetStage !== firstDesignKey
+  ) {
     return {
       ok: false,
       statusCode: 409,
@@ -514,6 +562,11 @@ export function buildStatusUpdateForProductionStage(
   const targetCol = columns.find((c) => c.key === targetStage);
 
   switch (targetStage) {
+    case "negotiating":
+      return {
+        nextStatus: paid ? "paid" : String(order?.status || "awaiting_custom_analysis"),
+        nextProductionStage: "negotiating",
+      };
     case "design":
       return {
         nextStatus: paid ? "paid" : String(order?.status || "awaiting_custom_analysis"),
@@ -521,6 +574,8 @@ export function buildStatusUpdateForProductionStage(
       };
     case "pre_production":
       return { nextStatus: "paid", nextProductionStage: "pre_production" };
+    case "pre_production_paulo":
+      return { nextStatus: "paid", nextProductionStage: "pre_production_paulo" };
     case "in_production":
       return { nextStatus: "in_production", nextProductionStage: "in_production" };
     case "ready_collection":

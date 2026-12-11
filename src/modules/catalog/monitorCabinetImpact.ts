@@ -1,6 +1,23 @@
-import { CabinetModel, MonitorCabinetImpact, MonitorOption } from "@/types/catalog";
+import { CabinetModel, EquipmentSaleConfig, MonitorCabinetImpact, MonitorOption } from "@/types/catalog";
 
 export type { MonitorCabinetImpact };
+
+export function normalizeEquipmentSaleConfig(raw: any): EquipmentSaleConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const enabled = Boolean(raw.enabled);
+  const salePriceCents = Math.max(0, Math.round(Number(raw.salePriceCents) || 0));
+  const paused = Boolean(raw.paused);
+  const pausedReason =
+    typeof raw.pausedReason === "string" ? raw.pausedReason.trim().slice(0, 140) : "";
+
+  if (!enabled) return null;
+  return {
+    enabled: true,
+    salePriceCents,
+    paused,
+    ...(pausedReason ? { pausedReason } : {}),
+  };
+}
 
 export const DEFAULT_MONITOR_CABINET_IMPACT: MonitorCabinetImpact = {
   modifiesCabinetStructure: false,
@@ -140,6 +157,7 @@ export function parseMonitorNotesEnvelope(
 ): {
   plainDescription: string;
   cabinetImpact: MonitorCabinetImpact;
+  saleConfig: EquipmentSaleConfig | null;
   parsedJson: Record<string, any> | null;
 } {
   const priceCents = Math.max(0, Math.round(Number(context?.priceAdjustmentCents) || 0));
@@ -147,6 +165,7 @@ export function parseMonitorNotesEnvelope(
     return {
       plainDescription: "",
       cabinetImpact: normalizeMonitorCabinetImpact(null, priceCents),
+      saleConfig: null,
       parsedJson: null,
     };
   }
@@ -157,6 +176,7 @@ export function parseMonitorNotesEnvelope(
       return {
         plainDescription: trimmed,
         cabinetImpact: normalizeMonitorCabinetImpact(null, priceCents),
+        saleConfig: null,
         parsedJson: null,
       };
     }
@@ -172,6 +192,7 @@ export function parseMonitorNotesEnvelope(
         return {
           plainDescription: plainDesc,
           cabinetImpact: normalizeMonitorCabinetImpact(parsed.cabinetImpact, priceCents),
+          saleConfig: normalizeEquipmentSaleConfig(parsed.saleConfig),
           parsedJson: parsed,
         };
       }
@@ -179,6 +200,7 @@ export function parseMonitorNotesEnvelope(
       return {
         plainDescription: trimmed,
         cabinetImpact: normalizeMonitorCabinetImpact(null, priceCents),
+        saleConfig: null,
         parsedJson: null,
       };
     }
@@ -187,16 +209,18 @@ export function parseMonitorNotesEnvelope(
   return {
     plainDescription: "",
     cabinetImpact: normalizeMonitorCabinetImpact(null, priceCents),
+    saleConfig: null,
     parsedJson: null,
   };
 }
 
 /**
- * Serializa descrição comercial e impacto estrutural em `notes` preservando compatibilidade com `isKit`/`kitItems`.
+ * Serializa descrição comercial, impacto estrutural e configuração opcional de venda avulsa em `notes` preservando compatibilidade com `isKit`/`kitItems`.
  */
 export function serializeMonitorNotesEnvelope(params: {
   plainDescription?: string;
   cabinetImpact?: MonitorCabinetImpact | null;
+  saleConfig?: EquipmentSaleConfig | null;
   existingKitPayload?: {
     isKit?: boolean;
     kitItems?: any[];
@@ -205,6 +229,7 @@ export function serializeMonitorNotesEnvelope(params: {
 }): string {
   const desc = String(params.plainDescription || "").trim();
   const impact = normalizeMonitorCabinetImpact(params.cabinetImpact, 0);
+  const saleConfig = normalizeEquipmentSaleConfig(params.saleConfig);
   const isKit = Boolean(params.existingKitPayload?.isKit);
 
   const hasStructuralImpact =
@@ -218,7 +243,7 @@ export function serializeMonitorNotesEnvelope(params: {
     impact.packageDeltaWidthCm > 0 ||
     impact.packageDeltaDepthCm > 0;
 
-  if (!isKit && !hasStructuralImpact) {
+  if (!isKit && !hasStructuralImpact && !saleConfig) {
     return desc;
   }
 
@@ -232,6 +257,7 @@ export function serializeMonitorNotesEnvelope(params: {
       : {}),
     ...(desc ? { description: desc } : {}),
     ...(hasStructuralImpact ? { cabinetImpact: impact } : {}),
+    ...(saleConfig ? { saleConfig } : {}),
     updatedAt: new Date().toISOString(),
   };
 

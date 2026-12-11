@@ -252,6 +252,29 @@ export async function PATCH(
     };
 
     try {
+      const { syncOrderChangesToOdoo } = await import("@/lib/odoo/odooSyncService");
+      const priorityPatch =
+        extraExecPatch?.priority || extraTrelloPatch?.priority || undefined;
+      const deadlinePatch =
+        extraExecPatch?.deadlineDate !== undefined
+          ? extraExecPatch.deadlineDate
+          : extraTrelloPatch?.dueDate !== undefined
+          ? extraTrelloPatch.dueDate
+          : undefined;
+
+      if (nextStage || priorityPatch || deadlinePatch !== undefined) {
+        await syncOrderChangesToOdoo({
+          order: updatedMergedOrder,
+          targetStageKey: nextStage,
+          priority: priorityPatch === "urgent" ? "urgent" : priorityPatch === "normal" ? "normal" : undefined,
+          deadlineDate: deadlinePatch,
+          columns: activeColumns,
+          actor: operatorName,
+        });
+      }
+    } catch {}
+
+    try {
       logEcosystemEvent({
         category: "orders",
         level: "info",

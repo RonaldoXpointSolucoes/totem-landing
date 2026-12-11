@@ -222,8 +222,10 @@ function resolvePriorHoursForStage(col: ProductionStageColumnDef): {
   parallelStations: number;
 } {
   const k = col.key;
+  if (k === "negotiating") return { hoursPerUnit: 1.5, parallelStations: 1.5 };
   if (k === "design") return { hoursPerUnit: 2.2, parallelStations: 1.4 };
   if (k === "pre_production") return { hoursPerUnit: 1.6, parallelStations: 1.5 };
+  if (k === "pre_production_paulo") return { hoursPerUnit: 1.5, parallelStations: 1.5 };
   if (k === "in_production") return { hoursPerUnit: 6.2, parallelStations: 1.8 };
   if (k === "ready_collection" || k === "ready_pickup") {
     return { hoursPerUnit: 1.0, parallelStations: 2.0 };

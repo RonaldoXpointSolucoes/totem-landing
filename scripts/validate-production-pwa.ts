@@ -31,11 +31,20 @@ import { verifyCandidatePinConstantTime } from "../src/lib/production/production
 function runTask1Tests() {
   console.log("🧪 [Task 1] Validando estágios de produção e extração visual de cards...");
 
-  // 1. As 6 colunas oficiais espelhando o fluxo Odoo
-  assert.equal(PRODUCTION_STAGE_COLUMNS.length, 6);
+  // 1. As 8 colunas oficiais espelhando o fluxo Odoo (Projeto 62)
+  assert.equal(PRODUCTION_STAGE_COLUMNS.length, 8);
   assert.deepEqual(
     PRODUCTION_STAGE_COLUMNS.map((c) => c.key),
-    ["design", "pre_production", "in_production", "ready_collection", "ready_pickup", "dispatched"]
+    [
+      "negotiating",
+      "design",
+      "pre_production",
+      "pre_production_paulo",
+      "in_production",
+      "ready_collection",
+      "ready_pickup",
+      "dispatched",
+    ]
   );
 
   // 2. Resolução automática de Retirada vs Coleta no estágio ready

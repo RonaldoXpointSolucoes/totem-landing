@@ -5,6 +5,8 @@ import {
   isItemKit,
   resolveKitEquipmentSummary,
   mergeServerCatalogKitItems,
+  resolveCatalogSaleSubItems,
+  doesKitIncludeMonitor,
   getEffectiveKitItems,
   buildOrderDeliveryChecklist,
 } from "@/modules/catalog/kitDefaults";
@@ -196,13 +198,84 @@ export async function POST(req: Request) {
               }
             : null)
         : null;
+      const isRawKitSelected = Boolean(rawMonitor && isItemKit(rawMonitor));
+      const fullSaleSources = {
+        monitors: catalogMonitors,
+        printers: catalogPrinters,
+        barcodeReaders: catalogReaders,
+      };
+      if (isRawKitSelected && Array.isArray(rawItem.kitItems)) {
+        const availableSaleAddons = resolveCatalogSaleSubItems(fullSaleSources);
+        const authoritativeKitBase = getEffectiveKitItems(rawMonitor);
+        for (const reqSub of rawItem.kitItems) {
+          if (!reqSub?.selected || !reqSub.id) continue;
+          const reqId = String(reqSub.id).trim();
+          if (reqId.startsWith("sale-")) {
+            const matchedAddon = availableSaleAddons.find((a) => a.id === reqId);
+            if (!matchedAddon || matchedAddon.paused || (matchedAddon.priceCents || 0) <= 0) {
+              return NextResponse.json(
+                {
+                  error:
+                    "Um ou mais equipamentos selecionados estão sem estoque (pausados) ou indisponíveis no catálogo atual. Revise o carrinho.",
+                },
+                { status: 400 }
+              );
+            }
+          } else {
+            const matchedBase = authoritativeKitBase.find((b) => b.id === reqId);
+            if (matchedBase?.paused) {
+              return NextResponse.json(
+                {
+                  error: `O item "${matchedBase.name}" está temporariamente sem estoque. Revise o carrinho antes de continuar.`,
+                },
+                { status: 400 }
+              );
+            }
+          }
+        }
+      }
+
       const mergedKitMonitor: MonitorOption | null =
-        rawMonitor && isItemKit(rawMonitor)
-          ? mergeServerCatalogKitItems(rawMonitor, rawItem.kitItems)
+        isRawKitSelected && rawMonitor
+          ? mergeServerCatalogKitItems(rawMonitor, rawItem.kitItems, fullSaleSources)
           : rawMonitor;
+
+      // Resolver specs físicas / eventual chassi ampliado caso um monitor avulso pago (ex: Dell ou 27") faça parte do Kit
+      let soldStandaloneMonitor: MonitorOption | null = null;
+      if (mergedKitMonitor && isItemKit(mergedKitMonitor)) {
+        const kitMonSub = (mergedKitMonitor.kitItems || []).find(
+          (s) =>
+            s.selected !== false &&
+            !s.paused &&
+            (s.category === "monitor" || s.id.startsWith("sale-monitor-")) &&
+            s.sourceCatalogId
+        );
+        if (kitMonSub?.sourceCatalogId) {
+          soldStandaloneMonitor =
+            (catalogMonitors.find((m: any) => m.id === kitMonSub.sourceCatalogId) as
+              | MonitorOption
+              | undefined) || null;
+        }
+      }
+
       const monitor: MonitorOption | null =
-        mergedKitMonitor && isItemKit(mergedKitMonitor) && resolvedCutoutMonitor
-          ? { ...mergedKitMonitor, cutoutMonitor: resolvedCutoutMonitor }
+        mergedKitMonitor && isItemKit(mergedKitMonitor)
+          ? {
+              ...mergedKitMonitor,
+              ...(soldStandaloneMonitor
+                ? {
+                    sizeInches: soldStandaloneMonitor.sizeInches,
+                    vesaPattern: soldStandaloneMonitor.vesaPattern,
+                    technicalCode: soldStandaloneMonitor.technicalCode,
+                  }
+                : {}),
+              cutoutMonitor: !doesKitIncludeMonitor(mergedKitMonitor.kitItems)
+                ? resolvedCutoutMonitor
+                : soldStandaloneMonitor?.cabinetImpact?.modifiesCabinetStructure &&
+                  soldStandaloneMonitor.cabinetImpact?.feeMode === "enlarged_cabinet"
+                ? { ...soldStandaloneMonitor, isKit: false }
+                : null,
+            }
           : mergedKitMonitor;
       const printer = rawItem.printerId
         ? catalogPrinters.find((p: any) => p.id === rawItem.printerId) || null

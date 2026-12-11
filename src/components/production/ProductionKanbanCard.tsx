@@ -68,6 +68,9 @@ export interface ProductionKanbanCardProps {
     action: "start" | "pause",
     member?: ProductionTeamMember | null
   ) => void;
+  onDragOverCard?: (e: React.DragEvent<HTMLDivElement>, targetOrderId: string) => void;
+  onDropOnCard?: (e: React.DragEvent<HTMLDivElement>, targetOrderId: string) => void;
+  onMoveWithinColumn?: (orderId: string, delta: -1 | 1) => void;
 }
 
 function addBusinessDays(startIso: string, businessDays: number): Date {
@@ -163,6 +166,9 @@ export function ProductionKanbanCard({
   onMoveStage,
   onZoomPhoto,
   onTimerAction,
+  onDragOverCard,
+  onDropOnCard,
+  onMoveWithinColumn,
 }: ProductionKanbanCardProps) {
   const summary = extractProductionCardSummary(order);
   const firstItem = summary.itemsSummary[0];
@@ -198,6 +204,7 @@ export function ProductionKanbanCard({
     : rawTimerStats;
   const stopwatchLabel = formatStopwatchHms(timerStats.activeElapsedMs);
 
+  const odooTaskId = Number(exec?.odooTaskId || 0);
   const shortOrderCode = order.order_number
     ? `#${order.order_number.slice(-8)}`
     : `#${order.$id.slice(0, 8)}`;
@@ -212,6 +219,8 @@ export function ProductionKanbanCard({
         draggable
         onDragStart={(e) => onDragStart(e, order.$id)}
         onDragEnd={onDragEnd}
+        onDragOver={(e) => onDragOverCard?.(e, order.$id)}
+        onDrop={(e) => onDropOnCard?.(e, order.$id)}
         className={`group rounded-2xl bg-slate-900/95 border-2 transition-all duration-200 overflow-visible cursor-grab active:cursor-grabbing ${
           isDragging
             ? "opacity-45 scale-95 rotate-1 border-indigo-400 shadow-2xl"
@@ -412,6 +421,8 @@ export function ProductionKanbanCard({
       draggable
       onDragStart={(e) => onDragStart(e, order.$id)}
       onDragEnd={onDragEnd}
+      onDragOver={(e) => onDragOverCard?.(e, order.$id)}
+      onDrop={(e) => onDropOnCard?.(e, order.$id)}
       className={`group rounded-2xl bg-slate-900/95 border-2 transition-all duration-200 overflow-hidden cursor-grab active:cursor-grabbing ${
         isDragging
           ? "opacity-45 scale-95 rotate-1 border-indigo-400 shadow-2xl"
@@ -467,6 +478,14 @@ export function ProductionKanbanCard({
           </div>
 
           <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
+            {odooTaskId > 0 && (
+              <span
+                className="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200 border border-violet-500/40 font-black text-[9px]"
+                title={`Card vinculado ao Odoo #${odooTaskId}`}
+              >
+                Odoo #{odooTaskId}
+              </span>
+            )}
             <span className="font-bold text-slate-300">{shortOrderCode}</span>
             <span>• {orderDateShort}</span>
             {onToggleCompactCard && (
@@ -874,6 +893,32 @@ export function ProductionKanbanCard({
           </div>
 
           <div className="flex items-center gap-1">
+            {onMoveWithinColumn && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onMoveWithinColumn(order.$id, -1);
+                  }}
+                  title="Subir posição nesta lista (e atualizar sequência no Odoo)"
+                  className="min-h-[38px] min-w-[32px] px-1.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 border border-slate-700 inline-flex items-center justify-center cursor-pointer transition-all"
+                >
+                  <ChevronUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onMoveWithinColumn(order.$id, 1);
+                  }}
+                  title="Descer posição nesta lista (e atualizar sequência no Odoo)"
+                  className="min-h-[38px] min-w-[32px] px-1.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 border border-slate-700 inline-flex items-center justify-center cursor-pointer transition-all"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
             {prevStage && (
               <button
                 type="button"

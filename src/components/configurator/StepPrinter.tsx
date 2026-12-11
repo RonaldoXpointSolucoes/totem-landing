@@ -4,7 +4,7 @@ import React from "react";
 import { PrinterOption } from "@/types/catalog";
 import { formatBRL } from "@/modules/pricing/pricingEngine";
 import { Card } from "@/components/ui";
-import { Check, Printer, HelpCircle, Boxes } from "lucide-react";
+import { Check, Printer, HelpCircle, Boxes, AlertTriangle } from "lucide-react";
 
 interface StepPrinterProps {
   printers: PrinterOption[];
@@ -41,11 +41,11 @@ export const StepPrinter: React.FC<StepPrinterProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg sm:text-2xl font-black text-[#1d1d1f] dark:text-white tracking-tight">
             {isKitWithoutPrinter
-              ? `Qual é a impressora que você vai usar no seu ${cabinetName}?`
-              : "Qual impressora será utilizada?"}
+              ? `Qual é a SUA impressora para encaixar no ${cabinetName}?`
+              : `Qual é a SUA impressora (apenas para recorte no ${cabinetName})?`}
           </h2>
-          <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-500/20">
-            Berço CNC Homologado (+ R$ 0,00)
+          <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 px-2.5 py-0.5 rounded-full border border-amber-300 dark:border-amber-500/30">
+            Apenas Berço CNC • Impressora NÃO inclusa (+ R$ 0,00)
           </span>
         </div>
         <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
@@ -54,9 +54,16 @@ export const StepPrinter: React.FC<StepPrinterProps> = ({
               Como você desabilitou a impressora dentro do <strong>Kit de Montagem</strong>, informe abaixo qual será a <u>sua impressora térmica</u> para fazermos o berço e o recorte de saída de papel exato no gabinete (<strong className="text-emerald-600 dark:text-emerald-400">+ R$ 0,00</strong>):
             </>
           ) : (
-            "Usinamos o rasgo de saída de papel e o suporte interno na medida da sua impressora."
+            "Selecione abaixo o modelo da impressora térmica 80mm que você já possui (ou vai adquirir à parte) apenas para usinarmos o suporte e a saída de papel."
           )}
         </p>
+
+        <div className="p-2.5 sm:p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-300/80 dark:border-amber-700/70 flex items-start gap-2.5 text-[11px] sm:text-xs text-amber-950 dark:text-amber-200">
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <p className="leading-snug">
+            <strong>Impressora NÃO inclusa no envio:</strong> esta seleção serve apenas para fabricarmos o suporte e o rasgo da bobina sob medida para a sua impressora. Caso queira comprar uma impressora junto com o gabinete, oferecemos opções na revisão final.
+          </p>
+        </div>
       </div>
 
       {!selectedPrinter && (
@@ -107,8 +114,8 @@ export const StepPrinter: React.FC<StepPrinterProps> = ({
                     </span>
                   </div>
                   <h3 className="text-xs font-bold text-[#1d1d1f] dark:text-white truncate">{printer.displayName}</h3>
-                  <p className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold truncate">
-                    Bobina: {printer.paperWidthMm}mm • Berço grátis (+ R$ 0,00)
+                  <p className="text-[10px] text-amber-700 dark:text-amber-300 font-semibold truncate">
+                    Impressora NÃO inclusa • Só berço CNC ({printer.paperWidthMm}mm • + R$ 0,00)
                   </p>
                 </div>
               </div>

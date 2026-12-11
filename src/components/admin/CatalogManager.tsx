@@ -1082,6 +1082,26 @@ export function CatalogManager({
                                   )}
                                 </div>
                               )}
+                              {!kitInfo && env.saleConfig?.enabled && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md border ${
+                                      env.saleConfig.paused
+                                        ? "bg-amber-500/15 text-amber-300 border-amber-500/35"
+                                        : "bg-violet-500/15 text-violet-300 border-violet-500/35"
+                                    }`}
+                                  >
+                                    {env.saleConfig.paused
+                                      ? `⏸ Venda Avulsa Pausada (${formatBRL(env.saleConfig.salePriceCents)})`
+                                      : `🛒 Venda Avulsa Ativa (+ ${formatBRL(env.saleConfig.salePriceCents)})`}
+                                  </span>
+                                  {env.saleConfig.paused && env.saleConfig.pausedReason && (
+                                    <span className="text-[10px] text-amber-300/80 italic">
+                                      {env.saleConfig.pausedReason}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                               {kitInfo && Array.isArray(kitInfo.kitItems) && kitInfo.kitItems.length > 0 && (
                                 <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                                   {kitInfo.kitItems.slice(0, 4).map((ki: any, kIdx: number) => (
@@ -1261,7 +1281,31 @@ export function CatalogManager({
                             {p.paper_width_mm}mm
                           </span>
                         </div>
-                        <p className="text-slate-400 text-xs leading-relaxed">{p.notes}</p>
+                        {(() => {
+                          const pEnv = parseMonitorNotesEnvelope(p.notes, {
+                            priceAdjustmentCents: Number(p.price_adjustment_cents) || 0,
+                          });
+                          return (
+                            <div className="space-y-1">
+                              <p className="text-slate-400 text-xs leading-relaxed">
+                                {pEnv.plainDescription || "Berço CNC padrão homologado."}
+                              </p>
+                              {pEnv.saleConfig?.enabled && (
+                                <span
+                                  className={`inline-block text-[10px] font-extrabold px-2 py-0.5 rounded-md border ${
+                                    pEnv.saleConfig.paused
+                                      ? "bg-amber-500/15 text-amber-300 border-amber-500/35"
+                                      : "bg-violet-500/15 text-violet-300 border-violet-500/35"
+                                  }`}
+                                >
+                                  {pEnv.saleConfig.paused
+                                    ? `⏸ Venda Avulsa Pausada (${formatBRL(pEnv.saleConfig.salePriceCents)})`
+                                    : `🛒 Venda Avulsa Ativa (+ ${formatBRL(pEnv.saleConfig.salePriceCents)})`}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                         <div className="flex items-center justify-between pt-1">
                           <span className="text-[10px] text-slate-500 font-mono">
                             Cód Técnico: {p.technical_code}
@@ -1400,7 +1444,31 @@ export function CatalogManager({
                             {r.is_2d ? "2D / QR Code" : "1D Linear"}
                           </span>
                         </div>
-                        <p className="text-slate-400 text-xs leading-relaxed">{r.notes}</p>
+                        {(() => {
+                          const rEnv = parseMonitorNotesEnvelope(r.notes, {
+                            priceAdjustmentCents: Number(r.price_adjustment_cents) || 0,
+                          });
+                          return (
+                            <div className="space-y-1">
+                              <p className="text-slate-400 text-xs leading-relaxed">
+                                {rEnv.plainDescription || "Janela frontal homologada para leitura 2D/QR Code."}
+                              </p>
+                              {rEnv.saleConfig?.enabled && (
+                                <span
+                                  className={`inline-block text-[10px] font-extrabold px-2 py-0.5 rounded-md border ${
+                                    rEnv.saleConfig.paused
+                                      ? "bg-amber-500/15 text-amber-300 border-amber-500/35"
+                                      : "bg-violet-500/15 text-violet-300 border-violet-500/35"
+                                  }`}
+                                >
+                                  {rEnv.saleConfig.paused
+                                    ? `⏸ Venda Avulsa Pausada (${formatBRL(rEnv.saleConfig.salePriceCents)})`
+                                    : `🛒 Venda Avulsa Ativa (+ ${formatBRL(rEnv.saleConfig.salePriceCents)})`}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                         <div className="flex items-center justify-between pt-1">
                           <span className="text-[10px] text-slate-500 font-mono">
                             Cód Técnico: {r.technical_code}

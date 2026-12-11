@@ -8,5 +8,6 @@ export * from "./StepPrinter";
 export * from "./StepReader";
 export * from "./StepReview";
 export * from "./StickyBottomBar";
+export * from "./CustomUpsellModal";
 export * from "./ConfiguratorModalCustomization";
 export * from "./TotemViewer3DWrapper";

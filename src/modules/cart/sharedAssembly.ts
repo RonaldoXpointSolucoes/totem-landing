@@ -9,6 +9,7 @@ import {
   SelectiveCoupon,
 } from "@/modules/pricing/couponEngine";
 import {
+  doesKitIncludeMonitor,
   isItemKit,
   mergeServerCatalogKitItems,
   resolveKitEquipmentSummary,
@@ -280,10 +281,37 @@ export function hydrateSharedCartFromCatalog(
     }
 
     if (resolvedMonitor && isItemKit(resolvedMonitor)) {
-      const mergedKit = mergeServerCatalogKitItems(resolvedMonitor, raw.kitItems);
+      const mergedKit = mergeServerCatalogKitItems(resolvedMonitor, raw.kitItems, {
+        monitors: catalog.monitors,
+        printers: catalog.printers,
+        barcodeReaders: catalog.barcodeReaders,
+      });
+      const soldMonSub = (mergedKit.kitItems || []).find(
+        (s) =>
+          s.selected !== false &&
+          !s.paused &&
+          (s.category === "monitor" || s.id.startsWith("sale-monitor-")) &&
+          s.sourceCatalogId
+      );
+      const soldStandaloneMon = soldMonSub?.sourceCatalogId
+        ? catalog.monitors.find((m) => m.id === soldMonSub.sourceCatalogId) || null
+        : null;
+      const monIncluded = doesKitIncludeMonitor(mergedKit.kitItems);
       resolvedMonitor = {
         ...mergedKit,
-        ...(resolvedCutoutMonitor ? { cutoutMonitor: resolvedCutoutMonitor } : {}),
+        ...(soldStandaloneMon
+          ? {
+              sizeInches: soldStandaloneMon.sizeInches,
+              vesaPattern: soldStandaloneMon.vesaPattern,
+              technicalCode: soldStandaloneMon.technicalCode,
+            }
+          : {}),
+        cutoutMonitor: !monIncluded
+          ? resolvedCutoutMonitor
+          : soldStandaloneMon?.cabinetImpact?.modifiesCabinetStructure &&
+            soldStandaloneMon.cabinetImpact?.feeMode === "enlarged_cabinet"
+          ? { ...soldStandaloneMon, isKit: false }
+          : null,
       };
     }
 

@@ -28,6 +28,8 @@ import {
   Cable,
   DollarSign,
   PackageCheck,
+  PauseCircle,
+  ShoppingCart,
 } from "lucide-react";
 import { InstagramVideoPlayer, InstagramGlyph } from "@/components/media";
 import { parseInstagramUrl, isValidVideoUrl } from "@/lib/media/videoUtils";
@@ -172,15 +174,17 @@ export function CatalogItemModal({
       const monEnvelope = parseMonitorNotesEnvelope(initialItem.notes, {
         priceAdjustmentCents: loadedMonitorPrice,
       });
+      const isEquipmentCollection =
+        collectionType === "monitors" ||
+        collectionType === "printers" ||
+        collectionType === "readers";
 
-      let initialNotes =
-        collectionType === "monitors"
-          ? monEnvelope.plainDescription
-          : initialItem.notes || "";
-      let initialDescription =
-        collectionType === "monitors"
-          ? initialItem.description || monEnvelope.plainDescription
-          : initialItem.description || "";
+      let initialNotes = isEquipmentCollection
+        ? monEnvelope.plainDescription
+        : initialItem.notes || "";
+      let initialDescription = isEquipmentCollection
+        ? monEnvelope.plainDescription || initialItem.description || ""
+        : initialItem.description || "";
       if (typeof initialNotes === "string" && (initialNotes.includes("kitItems") || initialNotes.trim().startsWith("{"))) {
         initialNotes = "";
       }
@@ -227,6 +231,11 @@ export function CatalogItemModal({
         monPkgDeltaWidthCm: monEnvelope.cabinetImpact.packageDeltaWidthCm,
         monPkgDeltaDepthCm: monEnvelope.cabinetImpact.packageDeltaDepthCm,
         monStructuralNotes: monEnvelope.cabinetImpact.structuralNotes || "",
+        // Configuração de venda avulsa no upsell final (modo duplo: referência grátis + venda paga opcional)
+        saleEnabled: Boolean(monEnvelope.saleConfig?.enabled),
+        salePriceCents: Number(monEnvelope.saleConfig?.salePriceCents) || 0,
+        salePaused: Boolean(monEnvelope.saleConfig?.paused),
+        salePausedReason: monEnvelope.saleConfig?.pausedReason || "",
         // Dimensões de engenharia
         heightMm: parsedDimensions.heightMm || 1650,
         widthMm: parsedDimensions.widthMm || 480,
@@ -302,6 +311,10 @@ export function CatalogItemModal({
         monPkgDeltaWidthCm: 0,
         monPkgDeltaDepthCm: 0,
         monStructuralNotes: "",
+        saleEnabled: false,
+        salePriceCents: 0,
+        salePaused: false,
+        salePausedReason: "",
         heightMm: 1650,
         widthMm: 480,
         depthMm: 380,
@@ -613,9 +626,27 @@ export function CatalogItemModal({
               effectiveMonitorPriceCents
             );
 
+        const salePriceVal = Math.max(0, Math.round(Number(formData.salePriceCents) || 0));
+        if (!isKitEnabled && formData.saleEnabled && salePriceVal <= 0) {
+          throw new Error(
+            "Para habilitar a venda avulsa deste monitor, informe um valor maior que R$ 0,00."
+          );
+        }
+
+        const saleConfig =
+          !isKitEnabled && formData.saleEnabled
+            ? {
+                enabled: true,
+                salePriceCents: salePriceVal,
+                paused: Boolean(formData.salePaused),
+                pausedReason: String(formData.salePausedReason || "").trim() || undefined,
+              }
+            : null;
+
         const notesValue = serializeMonitorNotesEnvelope({
           plainDescription: plainDesc,
           cabinetImpact,
+          saleConfig,
           existingKitPayload,
         });
 
@@ -639,6 +670,21 @@ export function CatalogItemModal({
         const brand = formData.brand || "Generico";
         const model = formData.model || formData.name || "Térmica Padrão";
         const displayName = formData.display_name || formData.name || `${brand} ${model}`;
+        const plainDesc = String(formData.description || formData.notes || "").trim();
+        const salePriceVal = Math.max(0, Math.round(Number(formData.salePriceCents) || 0));
+        if (formData.saleEnabled && salePriceVal <= 0) {
+          throw new Error(
+            "Para habilitar a venda avulsa desta impressora, informe um valor maior que R$ 0,00."
+          );
+        }
+        const saleConfig = formData.saleEnabled
+          ? {
+              enabled: true,
+              salePriceCents: salePriceVal,
+              paused: Boolean(formData.salePaused),
+              pausedReason: String(formData.salePausedReason || "").trim() || undefined,
+            }
+          : null;
 
         payload = {
           brand,
@@ -647,7 +693,7 @@ export function CatalogItemModal({
           slug: effectiveSlug,
           paper_width_mm: Number(formData.paper_width_mm) || 80,
           technical_code: formData.technical_code || "",
-          notes: formData.description || formData.notes || "",
+          notes: serializeMonitorNotesEnvelope({ plainDescription: plainDesc, saleConfig }),
           price_adjustment_cents: Number(formData.price_adjustment_cents) || 0,
           active: Boolean(formData.active),
           sort_order: Number(formData.sort_order) || 1,
@@ -657,6 +703,21 @@ export function CatalogItemModal({
         const brand = formData.brand || "Generico";
         const model = formData.model || formData.name || "Leitor 2D";
         const displayName = formData.display_name || formData.name || `${brand} ${model}`;
+        const plainDesc = String(formData.description || formData.notes || "").trim();
+        const salePriceVal = Math.max(0, Math.round(Number(formData.salePriceCents) || 0));
+        if (formData.saleEnabled && salePriceVal <= 0) {
+          throw new Error(
+            "Para habilitar a venda avulsa deste leitor, informe um valor maior que R$ 0,00."
+          );
+        }
+        const saleConfig = formData.saleEnabled
+          ? {
+              enabled: true,
+              salePriceCents: salePriceVal,
+              paused: Boolean(formData.salePaused),
+              pausedReason: String(formData.salePausedReason || "").trim() || undefined,
+            }
+          : null;
 
         payload = {
           brand,
@@ -665,7 +726,7 @@ export function CatalogItemModal({
           slug: effectiveSlug,
           is_2d: Boolean(formData.is_2d),
           technical_code: formData.technical_code || "",
-          notes: formData.description || formData.notes || "",
+          notes: serializeMonitorNotesEnvelope({ plainDescription: plainDesc, saleConfig }),
           price_adjustment_cents: Number(formData.price_adjustment_cents) || 0,
           active: Boolean(formData.active),
           sort_order: Number(formData.sort_order) || 1,
@@ -2202,6 +2263,185 @@ export function CatalogItemModal({
                       />
                     </div>
                   </div>
+                </div>
+              )}
+
+              {/* CONTROLE DE VENDA AVULSA E ESTOQUE (MODO DUPLO: REFERÊNCIA R$ 0 + COMPRA NO FINAL) */}
+              {((collectionType === "monitors" && !isKitEnabled) ||
+                collectionType === "printers" ||
+                collectionType === "readers") && (
+                <div className="p-4 bg-slate-950/90 rounded-2xl border border-violet-500/40 space-y-3.5 shadow-inner">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-8 h-8 rounded-xl bg-violet-500/20 text-violet-300 flex items-center justify-center shrink-0 mt-0.5">
+                        <ShoppingCart className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <span className="text-xs font-extrabold text-white block">
+                          Modo Duplo: Vender este Item também como Equipamento Avulso no Final
+                        </span>
+                        <span className="text-[10px] text-slate-400 leading-snug block">
+                          Na rota &quot;Quero APENAS o Gabinete&quot;, o cliente continua informando este modelo de graça (+ R$ 0) para recorte.
+                          Se você habilitar abaixo, ele também aparecerá na 4ª opção (Personalizado) no final para quem quiser comprar o equipamento junto.
+                        </span>
+                      </div>
+                    </div>
+
+                    <label className="inline-flex items-center gap-2.5 cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(formData.saleEnabled)}
+                        onChange={(e) => {
+                          const enabled = e.target.checked;
+                          setFormData({
+                            ...formData,
+                            saleEnabled: enabled,
+                            salePriceCents:
+                              enabled && (Number(formData.salePriceCents) || 0) <= 0
+                                ? collectionType === "printers"
+                                  ? 45000
+                                  : collectionType === "readers"
+                                  ? 29000
+                                  : 129000
+                                : formData.salePriceCents || 0,
+                          });
+                        }}
+                        className="sr-only peer"
+                      />
+                      <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-violet-600 relative"></div>
+                      <span className="text-xs font-bold text-white">
+                        {formData.saleEnabled ? "Venda Avulsa Ativa" : "Só Referência CNC"}
+                      </span>
+                    </label>
+                  </div>
+
+                  {formData.saleEnabled && (
+                    <div className="pt-3 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-start">
+                      {/* Preço de Venda Obrigatório > 0 */}
+                      <div className="sm:col-span-5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[10px] font-bold text-violet-300 uppercase tracking-wider">
+                            Valor de Venda (R$) *
+                          </label>
+                          <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            &gt; R$ 0 obrigatório
+                          </span>
+                        </div>
+                        <div className="relative">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-violet-300">
+                            R$
+                          </span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="1"
+                            value={
+                              formData.salePriceCents
+                                ? formData.salePriceCents / 100
+                                : ""
+                            }
+                            onChange={(e) =>
+                              setFormData({
+                                ...formData,
+                                salePriceCents: Math.max(
+                                  0,
+                                  Math.round(parseFloat(e.target.value || "0") * 100)
+                                ),
+                              })
+                            }
+                            placeholder="Ex: 1490.00"
+                            className="w-full pl-9 pr-3 py-2 bg-slate-900 border border-violet-500/40 rounded-xl text-violet-200 font-extrabold text-sm focus:border-violet-400 focus:outline-none"
+                          />
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {[45000, 89000, 129000, 149000, 189000].map((presetCents) => (
+                            <button
+                              key={presetCents}
+                              type="button"
+                              onClick={() =>
+                                setFormData({ ...formData, salePriceCents: presetCents })
+                              }
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold border cursor-pointer transition-colors ${
+                                (formData.salePriceCents || 0) === presetCents
+                                  ? "bg-violet-600/30 text-violet-200 border-violet-400"
+                                  : "bg-slate-900 text-slate-400 border-slate-800 hover:text-white"
+                              }`}
+                            >
+                              {formatBRL(presetCents)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Controle de Estoque / Pausa para Compra */}
+                      <div className="sm:col-span-7 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">
+                            Disponibilidade em Estoque (Para Venda)
+                          </span>
+                          <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFormData({ ...formData, salePaused: false })
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition-all ${
+                                !formData.salePaused
+                                  ? "bg-emerald-600 text-white shadow"
+                                  : "text-slate-400 hover:text-white"
+                              }`}
+                            >
+                              Em Estoque (Liberado)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFormData({
+                                  ...formData,
+                                  salePaused: true,
+                                  salePausedReason:
+                                    formData.salePausedReason || "Sem estoque no momento",
+                                })
+                              }
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition-all ${
+                                formData.salePaused
+                                  ? "bg-amber-500 text-slate-950 font-extrabold shadow"
+                                  : "text-slate-400 hover:text-white"
+                              }`}
+                            >
+                              <PauseCircle className="w-3 h-3" />
+                              Pausar (Sem Estoque)
+                            </button>
+                          </div>
+                        </div>
+
+                        {formData.salePaused ? (
+                          <div>
+                            <input
+                              type="text"
+                              value={formData.salePausedReason || ""}
+                              onChange={(e) =>
+                                setFormData({
+                                  ...formData,
+                                  salePausedReason: e.target.value,
+                                })
+                              }
+                              placeholder="Motivo da pausa (ex: Sem estoque no momento — previsão 7 dias)"
+                              className="w-full px-3 py-1.5 bg-slate-900 border border-amber-500/40 rounded-xl text-amber-200 text-xs focus:border-amber-400 focus:outline-none"
+                            />
+                            <span className="text-[10px] text-amber-300/90 mt-1 block">
+                              ⏸ Pausado para venda: clientes continuam escolhendo este modelo de graça para furação CNC, mas o botão de compra fica bloqueado até você retomar o estoque.
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="px-3 py-2 rounded-xl bg-emerald-950/35 border border-emerald-500/25 text-[10px] text-emerald-300 leading-snug">
+                            ✓ Disponível em estoque: cliente escolhe grátis na rota &quot;Apenas Gabinete&quot; para recorte CNC e pode optar por comprar no final por{" "}
+                            <strong>+ {formatBRL(formData.salePriceCents || 0)}</strong>.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

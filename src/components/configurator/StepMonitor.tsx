@@ -13,6 +13,7 @@ import {
   Ruler,
   Package,
   ArrowLeftRight,
+  AlertTriangle,
 } from "lucide-react";
 import {
   isItemKit,
@@ -161,8 +162,8 @@ export const StepMonitor: React.FC<StepMonitorProps> = ({
                 <Package className="w-3 h-3" />
                 Rota Apenas Gabinete
               </span>
-              <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-500/20">
-                Furação Grátis (+ R$ 0,00)
+              <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 px-2.5 py-0.5 rounded-full border border-amber-300 dark:border-amber-500/30">
+                Só Furação Grátis • Monitor NÃO incluso (+ R$ 0,00)
               </span>
             </div>
 
@@ -179,11 +180,18 @@ export const StepMonitor: React.FC<StepMonitorProps> = ({
           </div>
 
           <h2 className="text-lg sm:text-2xl font-black text-[#1d1d1f] dark:text-white tracking-tight">
-            Qual monitor será instalado no seu {cabinetName}?
+            Qual é o SEU monitor (para fazermos o recorte no {cabinetName})?
           </h2>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-            Selecione o modelo abaixo apenas para fazermos o recorte VESA e a abertura frontal exata na Router CNC.
+            Selecione o modelo que você já possui (ou vai comprar à parte) apenas para usinarmos a abertura frontal e furação VESA na Router CNC.
           </p>
+
+          <div className="mt-2 p-2.5 sm:p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-300/80 dark:border-amber-700/70 flex items-start gap-2.5 text-[11px] sm:text-xs text-amber-950 dark:text-amber-200">
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <p className="leading-snug">
+              <strong>Monitor NÃO incluso no gabinete:</strong> você receberá apenas a estrutura CNC usinada para este modelo. Na revisão final, caso queira, poderá incluir equipamentos ou acessórios avulsos para receber junto.
+            </p>
+          </div>
         </div>
       )}
 
@@ -288,7 +296,7 @@ export const StepMonitor: React.FC<StepMonitorProps> = ({
                       <p className="text-[10px] text-amber-700 dark:text-amber-300 font-extrabold truncate">
                         {monRes.equipmentMonitorPriceCents > 0
                           ? `Monitor Incluso • + ${formatBRL(extraCents)}`
-                          : `Gabinete Ampliado (S/ Monitor) • + ${formatBRL(extraCents)}`}
+                          : `Monitor NÃO incluso • Chassi Ampliado CNC (+ ${formatBRL(extraCents)})`}
                       </p>
                       {deltaLabel && (
                         <p className="text-[9px] text-slate-500 dark:text-slate-400 font-medium truncate">
@@ -298,10 +306,10 @@ export const StepMonitor: React.FC<StepMonitorProps> = ({
                     </div>
                   ) : (
                     <div className="space-y-0.5">
-                      <p className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold truncate">
+                      <p className="text-[10px] text-amber-700 dark:text-amber-300 font-semibold truncate">
                         {isCutoutForKitFlow
-                          ? "Furação CNC p/ seu Monitor (+ R$ 0,00)"
-                          : "Só Gabinete • Furação grátis (+ R$ 0,00)"}
+                          ? "Monitor NÃO incluso • Recorte p/ sua tela (+ R$ 0,00)"
+                          : "Monitor NÃO incluso • Só recorte CNC (+ R$ 0,00)"}
                       </p>
                       {deltaLabel && (
                         <p className="text-[9px] text-slate-500 dark:text-slate-400 font-medium truncate">
@@ -377,8 +385,8 @@ export const StepMonitor: React.FC<StepMonitorProps> = ({
                       ? effectiveHighlightedMonitor.brand
                       : "Outro Monitor"}
                   </span>
-                  <span className="text-[9px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.2 rounded">
-                    Furação Grátis (+ R$ 0,00)
+                  <span className="text-[9px] font-bold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 px-1.5 py-0.2 rounded">
+                    Monitor NÃO incluso • Furação Grátis (+ R$ 0,00)
                   </span>
                 </div>
                 <h3 className="text-xs font-bold text-[#1d1d1f] dark:text-white truncate">
@@ -389,8 +397,8 @@ export const StepMonitor: React.FC<StepMonitorProps> = ({
                 <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
                   {effectiveHighlightedMonitor?.isCustom &&
                   effectiveHighlightedMonitor.customDimensions
-                    ? `Monitor: ${effectiveHighlightedMonitor.customDimensions.outerWidthCm}×${effectiveHighlightedMonitor.customDimensions.outerHeightCm}cm • Tela: ${effectiveHighlightedMonitor.customDimensions.screenWidthCm}×${effectiveHighlightedMonitor.customDimensions.screenHeightCm}cm`
-                    : "Informe as medidas para fazermos a furação exata (+ R$ 0,00)"}
+                    ? `Monitor do cliente: ${effectiveHighlightedMonitor.customDimensions.outerWidthCm}×${effectiveHighlightedMonitor.customDimensions.outerHeightCm}cm • Tela: ${effectiveHighlightedMonitor.customDimensions.screenWidthCm}×${effectiveHighlightedMonitor.customDimensions.screenHeightCm}cm`
+                    : "Informe as medidas do SEU monitor p/ furação CNC exata (+ R$ 0,00)"}
                 </p>
               </div>
             </div>

@@ -352,6 +352,14 @@ export async function reconcileMercadoPagoPayment(
       });
     } catch {}
 
+    try {
+      const { ensureOdooTaskForOrder } = await import("@/lib/odoo/odooSyncService");
+      await ensureOdooTaskForOrder({
+        orderIdOrNumber: order.$id,
+        actor: triggerSource,
+      });
+    } catch {}
+
     adsLeadsCartsStore
       .syncOrderPaymentApproved({
         orderNumber: order.order_number || order.$id,

@@ -1,4 +1,75 @@
-import { KitSubItem, MonitorOption } from "@/types/catalog";
+import { BarcodeReaderOption, KitSubItem, MonitorOption, PrinterOption } from "@/types/catalog";
+
+export interface CatalogSaleSources {
+  monitors?: MonitorOption[];
+  printers?: PrinterOption[];
+  barcodeReaders?: BarcodeReaderOption[];
+  readers?: BarcodeReaderOption[];
+}
+
+/**
+ * Converte equipamentos homologados avulsos (Monitores, Impressoras, Leitores) habilitados para
+ * "Venda Avulsa" no catálogo em subitens selecionáveis e cobráveis (estritamente > R$ 0,00).
+ */
+export function resolveCatalogSaleSubItems(catalog?: CatalogSaleSources | null): KitSubItem[] {
+  if (!catalog) return [];
+  const items: KitSubItem[] = [];
+  const seenIds = new Set<string>();
+
+  const pushCatalogAddon = (
+    raw: any,
+    category: "monitor" | "printer" | "reader",
+    prefix: string
+  ) => {
+    if (!raw || raw.active === false || isItemKit(raw)) return;
+    const sale = raw.saleConfig;
+    if (!sale || !sale.enabled) return;
+
+    const salePriceCents = Math.max(0, Math.round(Number(sale.salePriceCents) || 0));
+    const isPaused = Boolean(sale.paused || raw.paused);
+    // Regra estrita: nunca aceitar item de venda avulsa com valor R$ 0,00
+    if (salePriceCents <= 0) return;
+
+    const id = `${prefix}${raw.id}`;
+    if (seenIds.has(id)) return;
+    seenIds.add(id);
+
+    items.push({
+      id,
+      name: raw.displayName || `${raw.brand || ""} ${raw.model || ""}`.trim(),
+      category,
+      description:
+        typeof raw.notes === "string" && raw.notes.trim()
+          ? raw.notes.trim()
+          : category === "monitor"
+          ? `Equipamento físico fornecido junto com o gabinete (encaixe CNC ${raw.sizeInches ? `${raw.sizeInches}"` : "homologado"}).`
+          : category === "printer"
+          ? "Impressora térmica 80mm enviada junto com o gabinete."
+          : "Leitor óptico enviado junto com o gabinete.",
+      image: raw.image,
+      priceCents: salePriceCents,
+      selected: false,
+      paused: isPaused,
+      ...(isPaused
+        ? { pausedReason: sale.pausedReason || "Sem estoque no momento" }
+        : {}),
+      sourceCatalogId: String(raw.id),
+      sourceCategory: category,
+    });
+  };
+
+  for (const mon of catalog.monitors || []) {
+    pushCatalogAddon(mon, "monitor", "sale-monitor-");
+  }
+  for (const prt of catalog.printers || []) {
+    pushCatalogAddon(prt, "printer", "sale-printer-");
+  }
+  for (const rdr of catalog.barcodeReaders || catalog.readers || []) {
+    pushCatalogAddon(rdr, "reader", "sale-reader-");
+  }
+
+  return items;
+}
 
 export const GRASEP_DAI25T_SPECS: string[] = [
   "Marca / Linha: Grasep Maximus • Modelo: D-AI25T • Cor: Branco",
@@ -235,6 +306,16 @@ export function doesKitIncludePrinter(kitItems?: KitSubItem[] | null): boolean {
   );
 }
 
+export function doesKitIncludeReader(kitItems?: KitSubItem[] | null): boolean {
+  if (!Array.isArray(kitItems) || kitItems.length === 0) return false;
+  return kitItems.some(
+    (sub) =>
+      sub.category === "reader" &&
+      sub.selected !== false &&
+      !sub.paused
+  );
+}
+
 /**
  * Identifica se uma opção de monitor/equipamento corresponde ao Kit de Montagem
  */
@@ -290,7 +371,8 @@ export function getEffectiveKitItems(item?: MonitorOption | null): KitSubItem[] 
  */
 export function mergeServerCatalogKitItems(
   catalogMonitor: MonitorOption,
-  clientKitItems?: Array<{ id?: string; name?: string; selected?: boolean; category?: string }> | null
+  clientKitItems?: Array<{ id?: string; name?: string; selected?: boolean; category?: string }> | null,
+  fullCatalog?: CatalogSaleSources | null
 ): MonitorOption {
   const authoritativeSubItems = getEffectiveKitItems(catalogMonitor);
   if (!Array.isArray(clientKitItems) || clientKitItems.length === 0) {
@@ -303,12 +385,17 @@ export function mergeServerCatalogKitItems(
   const clientById = new Map<string, boolean>();
   const clientByName = new Map<string, boolean>();
   const clientByCategory = new Map<string, boolean>();
+  let hasSaleAddonSelected = false;
 
   for (const ci of clientKitItems) {
     if (!ci) continue;
     const sel = Boolean(ci.selected);
-    if (typeof ci.id === "string" && ci.id.trim()) {
-      clientById.set(ci.id.trim(), sel);
+    const idTrim = typeof ci.id === "string" ? ci.id.trim() : "";
+    if (idTrim) {
+      clientById.set(idTrim, sel);
+      if (sel && idTrim.startsWith("sale-")) {
+        hasSaleAddonSelected = true;
+      }
     }
     if (typeof ci.name === "string" && ci.name.trim()) {
       clientByName.set(ci.name.trim().toLowerCase(), sel);
@@ -321,6 +408,10 @@ export function mergeServerCatalogKitItems(
     }
   }
 
+  const explicitZeroDisabled =
+    (clientById.has("EMB-TOTEM-001") && clientById.get("EMB-TOTEM-001") === false) ||
+    hasSaleAddonSelected;
+
   const mergedKitItems: KitSubItem[] = authoritativeSubItems.map((serverSub) => {
     if (serverSub.paused) {
       return {
@@ -332,6 +423,13 @@ export function mergeServerCatalogKitItems(
 
     const cleanId = (serverSub.id || "").trim();
     const cleanName = (serverSub.name || "").trim().toLowerCase();
+
+    if ((serverSub.priceCents || 0) <= 0 && explicitZeroDisabled) {
+      return {
+        ...serverSub,
+        selected: false,
+      };
+    }
 
     let resolvedSelected = Boolean(serverSub.selected);
     if (cleanId && clientById.has(cleanId)) {
@@ -352,6 +450,18 @@ export function mergeServerCatalogKitItems(
       selected: resolvedSelected,
     };
   });
+
+  // Incorporar eventuais equipamentos avulsos homologados ("sale-monitor-*", "sale-printer-*", "sale-reader-*")
+  const catalogSaleItems = resolveCatalogSaleSubItems(fullCatalog);
+  for (const saleSub of catalogSaleItems) {
+    if (saleSub.paused || (saleSub.priceCents || 0) <= 0) continue;
+    if (clientById.get(saleSub.id) === true && !mergedKitItems.some((m) => m.id === saleSub.id)) {
+      mergedKitItems.push({
+        ...saleSub,
+        selected: true,
+      });
+    }
+  }
 
   const mergedTotalCents = calculateKitTotalCents(mergedKitItems);
 
@@ -1101,7 +1211,7 @@ export function buildOrderDeliveryChecklist(params: {
   return checklist;
 }
 
-export type EquipmentUpsellPreset = "full" | "pc_only" | "printer_only";
+export type EquipmentUpsellPreset = "full" | "pc_only" | "printer_only" | "custom";
 
 export interface EquipmentUpsellSummary {
   kitOption: MonitorOption;
@@ -1112,13 +1222,18 @@ export interface EquipmentUpsellSummary {
   fullKitTotalCents: number;
   pcOnlyTotalCents: number;
   printerOnlyTotalCents: number;
+  /** Lista de itens disponíveis na 4ª opção personalizada (todos com priceCents > 0; nunca aceita itens de valor zero) */
+  customSelectableItems: KitSubItem[];
+  minCustomItemPriceCents: number;
 }
 
 /**
- * Resolve o melhor Kit ativo com PC disponível para oferta de Upsell na revisão/carrinho.
+ * Resolve o melhor Kit ativo com PC disponível para oferta de Upsell na revisão/carrinho,
+ * além de consolidar todos os itens pagos (> R$ 0) para a 4ª opção personalizada.
  */
 export function resolveEquipmentUpsellSummary(
-  monitors: MonitorOption[]
+  monitors: MonitorOption[],
+  catalog?: CatalogSaleSources | null
 ): EquipmentUpsellSummary | null {
   const kits = (monitors || []).filter((m) => isItemKit(m) && m.active !== false);
   if (kits.length === 0) return null;
@@ -1131,11 +1246,16 @@ export function resolveEquipmentUpsellSummary(
 
   const effectiveItems = getEffectiveKitItems(preferredKit);
   const pcItem =
-    effectiveItems.find((s) => s.category === "monitor" && !s.paused) || null;
+    effectiveItems.find((s) => s.category === "monitor" && !s.paused && (s.priceCents || 0) > 0) || null;
   const printerItem =
-    effectiveItems.find((s) => s.category === "printer" && !s.paused) || null;
+    effectiveItems.find((s) => s.category === "printer" && !s.paused && (s.priceCents || 0) > 0) || null;
   const electricalItems = effectiveItems.filter(
-    (s) => s.category !== "monitor" && s.category !== "printer" && s.category !== "reader" && !s.paused
+    (s) =>
+      s.category !== "monitor" &&
+      s.category !== "printer" &&
+      s.category !== "reader" &&
+      !s.paused &&
+      (s.priceCents || 0) > 0
   );
   const electricalTotalCents = electricalItems.reduce(
     (acc, s) => acc + Math.max(0, s.priceCents || 0),
@@ -1147,6 +1267,64 @@ export function resolveEquipmentUpsellSummary(
     selected: !s.paused && (s.category === "reader" ? Boolean(s.selected) : true),
   }));
 
+  // Montar lista consolidada de itens pagos (priceCents > 0) para a opção Personalizado
+  const customById = new Map<string, KitSubItem>();
+  const registerCustomCandidate = (sub: KitSubItem) => {
+    const price = Math.max(0, Math.round(Number(sub.priceCents) || 0));
+    // Regra estrita: itens de valor R$ 0,00 (ex: Embalagem para Transporte) NUNCA entram no Personalizado
+    if (price <= 0) return;
+    const existing = customById.get(sub.id);
+    // Prefere versão não pausada se o mesmo ID existir em múltiplos kits
+    if (!existing || (existing.paused && !sub.paused)) {
+      customById.set(sub.id, {
+        ...sub,
+        priceCents: price,
+        selected: false,
+      });
+    }
+  };
+
+  for (const s of effectiveItems) {
+    registerCustomCandidate(s);
+  }
+  for (const extraKit of kits) {
+    if (extraKit.id === preferredKit.id) continue;
+    for (const s of getEffectiveKitItems(extraKit)) {
+      registerCustomCandidate(s);
+    }
+  }
+  for (const standaloneAddon of resolveCatalogSaleSubItems({
+    monitors,
+    printers: catalog?.printers,
+    barcodeReaders: catalog?.barcodeReaders || catalog?.readers,
+  })) {
+    registerCustomCandidate(standaloneAddon);
+  }
+
+  const categoryPriority: Record<string, number> = {
+    monitor: 0,
+    pc: 0,
+    printer: 1,
+    reader: 2,
+    accessory: 3,
+    other: 4,
+  };
+  const customSelectableItems = Array.from(customById.values()).sort((a, b) => {
+    const pa = categoryPriority[a.category] ?? 4;
+    const pb = categoryPriority[b.category] ?? 4;
+    if (pa !== pb) return pa - pb;
+    if (Boolean(a.paused) !== Boolean(b.paused)) return a.paused ? 1 : -1;
+    return (b.priceCents || 0) - (a.priceCents || 0);
+  });
+
+  const activePaidCustomItems = customSelectableItems.filter(
+    (s) => !s.paused && (s.priceCents || 0) > 0
+  );
+  const minCustomItemPriceCents =
+    activePaidCustomItems.length > 0
+      ? Math.min(...activePaidCustomItems.map((s) => s.priceCents))
+      : 0;
+
   return {
     kitOption: preferredKit,
     pcItem,
@@ -1156,6 +1334,8 @@ export function resolveEquipmentUpsellSummary(
     fullKitTotalCents: calculateKitTotalCents(fullItems),
     pcOnlyTotalCents: pcItem ? Math.max(0, pcItem.priceCents || 0) : 0,
     printerOnlyTotalCents: printerItem ? Math.max(0, printerItem.priceCents || 0) : 0,
+    customSelectableItems,
+    minCustomItemPriceCents,
   };
 }
 
@@ -1164,7 +1344,7 @@ export function resolveEquipmentUpsellSummary(
  */
 export function buildUpsellKitMonitor(
   baseKit: MonitorOption,
-  preset: EquipmentUpsellPreset,
+  preset: Exclude<EquipmentUpsellPreset, "custom">,
   cutoutMonitor?: MonitorOption | null
 ): MonitorOption {
   const baseItems = getEffectiveKitItems(baseKit);
@@ -1182,13 +1362,13 @@ export function buildUpsellKitMonitor(
     if (preset === "pc_only") {
       return {
         ...sub,
-        selected: sub.category === "monitor",
+        selected: sub.category === "monitor" && (sub.priceCents || 0) > 0,
       };
     }
     // printer_only
     return {
       ...sub,
-      selected: sub.category === "printer",
+      selected: sub.category === "printer" && (sub.priceCents || 0) > 0,
     };
   });
 
@@ -1206,6 +1386,113 @@ export function buildUpsellKitMonitor(
       ? { ...cutoutMonitor, isKit: false }
       : null,
     notes: JSON.stringify({ isKit: true, kitItems: nextItems }),
+  };
+}
+
+/**
+ * Constrói um MonitorOption a partir da 4ª opção personalizada ("Personalizado"),
+ * garantindo estritamente que apenas itens com valor real (> R$ 0) e disponíveis em estoque sejam incluídos.
+ */
+export function buildCustomUpsellKitMonitor(params: {
+  baseKit: MonitorOption;
+  selectedItemIds: string[];
+  availableCustomItems: KitSubItem[];
+  cutoutMonitor?: MonitorOption | null;
+  catalog?: CatalogSaleSources | null;
+}): MonitorOption | null {
+  const selectedIds = new Set((params.selectedItemIds || []).map((id) => String(id).trim()).filter(Boolean));
+  if (selectedIds.size === 0) return null;
+
+  const validSelectedById = new Map<string, KitSubItem>();
+  let hasMonitorChosen = false;
+  let hasPrinterChosen = false;
+  let hasReaderChosen = false;
+
+  for (const item of params.availableCustomItems || []) {
+    if (!selectedIds.has(item.id)) continue;
+    if (item.paused || (item.priceCents || 0) <= 0) continue;
+
+    // Garante no máximo 1 tela, 1 impressora e 1 leitor dentro de um mesmo gabinete
+    if (item.category === "monitor") {
+      if (hasMonitorChosen) continue;
+      hasMonitorChosen = true;
+    } else if (item.category === "printer") {
+      if (hasPrinterChosen) continue;
+      hasPrinterChosen = true;
+    } else if (item.category === "reader") {
+      if (hasReaderChosen) continue;
+      hasReaderChosen = true;
+    }
+
+    validSelectedById.set(item.id, {
+      ...item,
+      selected: true,
+    });
+  }
+
+  if (validSelectedById.size === 0) return null;
+
+  const baseItems = getEffectiveKitItems(params.baseKit);
+  const nextItems: KitSubItem[] = baseItems.map((sub) => {
+    // Regra absoluta: na seleção personalizada nenhum item <= 0 ou pausado pode ser selecionado
+    if (sub.paused || (sub.priceCents || 0) <= 0) {
+      return { ...sub, selected: false };
+    }
+    return {
+      ...sub,
+      selected: validSelectedById.has(sub.id),
+    };
+  });
+
+  for (const chosen of validSelectedById.values()) {
+    if (!nextItems.some((sub) => sub.id === chosen.id)) {
+      nextItems.push({ ...chosen, selected: true });
+    }
+  }
+
+  const totalCents = calculateKitTotalCents(nextItems);
+  if (totalCents <= 0) return null;
+
+  const includesMon = doesKitIncludeMonitor(nextItems);
+  const chosenMonSub = nextItems.find(
+    (s) =>
+      s.selected &&
+      !s.paused &&
+      (s.category === "monitor" || s.id === "kit-monitor-touch" || s.id.startsWith("kit-monitor"))
+  );
+
+  let resolvedCutoutMonitor: MonitorOption | null = null;
+  let effectiveSizeInches = params.baseKit.sizeInches;
+  let effectiveVesa = params.baseKit.vesaPattern;
+  let effectiveTechCode = params.baseKit.technicalCode;
+
+  if (!includesMon) {
+    resolvedCutoutMonitor =
+      params.cutoutMonitor && !isItemKit(params.cutoutMonitor)
+        ? { ...params.cutoutMonitor, isKit: false }
+        : null;
+  } else if (chosenMonSub?.sourceCatalogId && params.catalog?.monitors) {
+    const srcMon = params.catalog.monitors.find((m) => m.id === chosenMonSub.sourceCatalogId);
+    if (srcMon) {
+      effectiveSizeInches = srcMon.sizeInches;
+      effectiveVesa = srcMon.vesaPattern;
+      effectiveTechCode = srcMon.technicalCode;
+      if (srcMon.cabinetImpact?.modifiesCabinetStructure && srcMon.cabinetImpact?.feeMode === "enlarged_cabinet") {
+        resolvedCutoutMonitor = { ...srcMon, isKit: false };
+      }
+    }
+  }
+
+  return {
+    ...params.baseKit,
+    isKit: true,
+    sizeInches: effectiveSizeInches,
+    vesaPattern: effectiveVesa,
+    technicalCode: effectiveTechCode,
+    kitItems: nextItems,
+    priceAdjustmentCents: totalCents,
+    cutoutMonitor: resolvedCutoutMonitor,
+    notes: JSON.stringify({ isKit: true, customUpsell: true, kitItems: nextItems }),
   };
 }
 

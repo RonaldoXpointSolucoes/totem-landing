@@ -62,6 +62,7 @@ export default function ProductionPwaPage() {
   const [deliveredCount, setDeliveredCount] = useState(0);
   const [includeDelivered, setIncludeDelivered] = useState(false);
   const [isLoadingOrders, setIsLoadingOrders] = useState(false);
+  const [isSyncingOdoo, setIsSyncingOdoo] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const [lastSyncTimeStr, setLastSyncTimeStr] = useState("");
 
@@ -553,6 +554,87 @@ export default function ProductionPwaPage() {
     setTimeout(() => setFeedbackMsg(null), 3500);
   };
 
+  const handleSyncOdoo = async () => {
+    if (isSyncingOdoo) return;
+    setIsSyncingOdoo(true);
+    try {
+      const res = await fetch("/api/production/odoo/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          syncColumnsLayout: false,
+          createMissingFromOdoo: true,
+          moveMissingActiveToDispatched: true,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setFeedbackMsg({
+          type: "error",
+          text: json.error || "Não foi possível sincronizar com o Odoo.",
+        });
+        setTimeout(() => setFeedbackMsg(null), 5000);
+        return;
+      }
+      await loadProductionOrders({ silent: false });
+      setFeedbackMsg({
+        type: "ok",
+        text: `🔄 ${json.message || "Odoo sincronizado com sucesso!"}`,
+      });
+      setTimeout(() => setFeedbackMsg(null), 5500);
+    } catch (err: any) {
+      setFeedbackMsg({
+        type: "error",
+        text: err?.message || "Erro de conexão ao sincronizar com o Odoo.",
+      });
+      setTimeout(() => setFeedbackMsg(null), 5000);
+    } finally {
+      setIsSyncingOdoo(false);
+    }
+  };
+
+  const handleReorderColumn = async (
+    stageKey: ProductionStageKey,
+    orderedOrderIds: string[]
+  ) => {
+    const rankById = new Map(orderedOrderIds.map((id, idx) => [id, idx]));
+    setOrders((curr) =>
+      curr.map((o) => {
+        const nextRank = rankById.get(o.$id);
+        if (nextRank === undefined) return o;
+        return {
+          ...o,
+          production_stage: stageKey,
+          delivery_address: {
+            ...(o.delivery_address || {}),
+            executionOrder: {
+              ...(o.delivery_address?.executionOrder || {}),
+              sortOrder: nextRank,
+              odooSequence: nextRank,
+              productionStage: stageKey,
+            },
+          },
+        };
+      })
+    );
+
+    try {
+      const res = await fetch("/api/production/orders/reorder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stageKey, orderedOrderIds }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setFeedbackMsg({
+          type: "error",
+          text: json.error || "Falha ao salvar nova ordem na coluna.",
+        });
+        setTimeout(() => setFeedbackMsg(null), 4000);
+      }
+    } catch {}
+  };
+
   const handleLogout = async () => {
     await fetch("/api/production/auth", { method: "DELETE" });
     setIsAuthenticated(false);
@@ -913,6 +995,9 @@ export default function ProductionPwaPage() {
             isOnline={isOnline}
             isRefreshing={isLoadingOrders}
             onRefresh={() => loadProductionOrders()}
+            isSyncingOdoo={isSyncingOdoo}
+            onSyncOdoo={handleSyncOdoo}
+            onReorderColumn={handleReorderColumn}
             cleanTopMode={cleanTopMode}
             onToggleCleanTopMode={toggleCleanTopMode}
             isNativeFullscreen={isNativeFullscreen}

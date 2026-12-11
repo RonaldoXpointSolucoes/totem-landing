@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
-import { CabinetModel, ColorOption, MonitorOption, PrinterOption, BarcodeReaderOption } from "@/types/catalog";
+import React, { useMemo, useState } from "react";
+import { CabinetModel, ColorOption, MonitorOption, PrinterOption, BarcodeReaderOption, KitSubItem } from "@/types/catalog";
 import { formatBRL, PriceBreakdown, simulateMercadoPagoCardBreakdown } from "@/modules/pricing/pricingEngine";
 import { Card, Button, Badge } from "@/components/ui";
-import { Edit3, ShoppingCart, ShieldCheck, Boxes, Check, PackageCheck, AlertCircle, Tag, Loader2, Zap, CreditCard, Wrench, Package, Sparkles, XCircle, Monitor, Printer, PlusCircle } from "lucide-react";
+import { Edit3, ShoppingCart, ShieldCheck, Boxes, Check, PackageCheck, AlertCircle, Tag, Loader2, Zap, CreditCard, Wrench, Package, Sparkles, XCircle, Monitor, Printer, PlusCircle, SlidersHorizontal } from "lucide-react";
 import { isItemKit, getEffectiveKitItems, calculateKitTotalCents, resolveEquipmentUpsellSummary, EquipmentUpsellPreset } from "@/modules/catalog/kitDefaults";
+import { CustomUpsellModal } from "./CustomUpsellModal";
 import {
   computeEffectiveCabinetSpecs,
   formatMonitorStructuralDeltaLabel,
@@ -26,7 +27,15 @@ interface StepReviewProps {
   customizationNotes?: string;
   onChangeNotes?: (notes: string) => void;
   availableKits?: MonitorOption[];
-  onApplyEquipmentUpsell?: (kitOption: MonitorOption, preset: EquipmentUpsellPreset) => void;
+  availableMonitors?: MonitorOption[];
+  catalogPrinters?: PrinterOption[];
+  catalogReaders?: BarcodeReaderOption[];
+  onApplyEquipmentUpsell?: (kitOption: MonitorOption, preset: Exclude<EquipmentUpsellPreset, "custom">) => void;
+  onApplyCustomUpsell?: (
+    kitOption: MonitorOption,
+    selectedItemIds: string[],
+    availableCustomItems: KitSubItem[]
+  ) => void;
   onEditStep: (stepNumber: number) => void;
   onEditCutoutMonitor?: () => void;
   onRemoveKit?: () => void;
@@ -46,7 +55,11 @@ export const StepReview: React.FC<StepReviewProps> = ({
   customizationNotes = "",
   onChangeNotes,
   availableKits = [],
+  availableMonitors = [],
+  catalogPrinters = [],
+  catalogReaders = [],
   onApplyEquipmentUpsell,
+  onApplyCustomUpsell,
   onEditStep,
   onEditCutoutMonitor,
   onRemoveKit,
@@ -55,11 +68,31 @@ export const StepReview: React.FC<StepReviewProps> = ({
   const { appliedCoupon, applyCoupon, removeCoupon, isApplyingCoupon, couponError } = useCart();
   const [couponInput, setCouponInput] = useState("");
   const [showInput, setShowInput] = useState(false);
+  const [isCustomUpsellModalOpen, setIsCustomUpsellModalOpen] = useState(false);
 
   const isKit = isItemKit(monitor);
+  const isCustomUpsell = Boolean(
+    isKit && typeof monitor?.notes === "string" && monitor.notes.includes('"customUpsell":true')
+  );
   const kitItems = isKit ? (monitor?.kitItems || getEffectiveKitItems(monitor)) : [];
   const activeKitItems = kitItems.filter((i) => i.selected !== false && !i.paused);
   const kitTotalCents = calculateKitTotalCents(kitItems);
+  const displayedKitItems = isCustomUpsell
+    ? activeKitItems.filter((s) => (s.priceCents || 0) > 0)
+    : kitItems;
+
+  const upsellSummary = useMemo(
+    () =>
+      resolveEquipmentUpsellSummary(
+        availableMonitors.length > 0 ? availableMonitors : availableKits,
+        {
+          monitors: availableMonitors,
+          printers: catalogPrinters,
+          barcodeReaders: catalogReaders,
+        }
+      ),
+    [availableMonitors, availableKits, catalogPrinters, catalogReaders]
+  );
 
   const itemDiscountCents = appliedCoupon
     ? Math.round(model.basePriceCents * (appliedCoupon.discountPercent / 100))
@@ -267,10 +300,14 @@ export const StepReview: React.FC<StepReviewProps> = ({
                 </div>
                 <div>
                   <h4 className="text-xs sm:text-sm font-black text-[#1d1d1f] dark:text-white">
-                    Você adicionou o Kit de Montagem junto com o Gabinete
+                    {isCustomUpsell
+                      ? "Itens adicionais personalizados selecionados"
+                      : "Você adicionou o Kit de Montagem junto com o Gabinete"}
                   </h4>
                   <p className="text-[10px] text-slate-600 dark:text-slate-400">
-                    Gabinete ({formatBRL(model.pixPriceCents || model.basePriceCents)} no PIX) + {activeKitItems.length} de {kitItems.length} peças do Kit (+ {formatBRL(kitTotalCents)})
+                    {isCustomUpsell
+                      ? `Gabinete (${formatBRL(model.pixPriceCents || model.basePriceCents)} no PIX) + ${displayedKitItems.length} ${displayedKitItems.length === 1 ? "item pago adicionado" : "itens pagos adicionados"} (+ ${formatBRL(kitTotalCents)})`
+                      : `Gabinete (${formatBRL(model.pixPriceCents || model.basePriceCents)} no PIX) + ${activeKitItems.length} de ${kitItems.length} peças do Kit (+ ${formatBRL(kitTotalCents)})`}
                   </p>
                 </div>
               </div>
@@ -280,12 +317,17 @@ export const StepReview: React.FC<StepReviewProps> = ({
                   + {formatBRL(kitTotalCents)}
                 </span>
                 <button
-                  onClick={() => onEditStep(3)}
+                  type="button"
+                  onClick={() =>
+                    isCustomUpsell && onApplyCustomUpsell && upsellSummary
+                      ? setIsCustomUpsellModalOpen(true)
+                      : onEditStep(3)
+                  }
                   className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-slate-700 border border-black/10 dark:border-slate-700 text-[#0071e3] dark:text-cyan-300 text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer shadow-xs"
-                  title="Personalizar componentes do Kit"
+                  title={isCustomUpsell ? "Alterar itens avulsos selecionados" : "Personalizar componentes do Kit"}
                 >
                   <Edit3 className="w-3 h-3" />
-                  <span>Editar Peças do Kit</span>
+                  <span>{isCustomUpsell ? "Personalizar Itens" : "Editar Peças do Kit"}</span>
                 </button>
                 {onRemoveKit && (
                   <button
@@ -303,7 +345,7 @@ export const StepReview: React.FC<StepReviewProps> = ({
 
             {/* Sub-itens listados com fotos e valores individuais */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-blue-100 dark:border-indigo-900/60">
-              {kitItems.map((sub) => {
+              {displayedKitItems.map((sub) => {
                 const isSubPaused = Boolean(sub.paused);
                 const isSubActive = !isSubPaused && sub.selected !== false;
                 return (
@@ -470,9 +512,9 @@ export const StepReview: React.FC<StepReviewProps> = ({
             <span className="text-slate-500 font-medium">
               {isKit
                 ? monitorSubItem?.selected
-                  ? "Monitor do Kit:"
-                  : "Seu Monitor (Furação):"
-                : "Monitor Touch:"}
+                  ? "Monitor / PC Incluso:"
+                  : "Seu Monitor (Só Furação):"
+                : "Seu Monitor (Só Corte):"}
             </span>
             <div className="flex items-center gap-1.5 min-w-0">
               <strong
@@ -482,18 +524,22 @@ export const StepReview: React.FC<StepReviewProps> = ({
                     ? monitorSubItem?.selected
                       ? monitorSubItem.name
                       : monitor?.cutoutMonitor
-                      ? `${monitor.cutoutMonitor.displayName} (Apenas Furação CNC — Monitor do Kit desmarcado)`
-                      : "Não incluso no Kit (Desmarcado)"
-                    : monitor?.displayName || "—"
+                      ? `${monitor.cutoutMonitor.displayName} (Apenas Furação CNC — Monitor NÃO incluso)`
+                      : "Não incluso (Removido pelo cliente)"
+                    : monitor?.displayName
+                    ? `${monitor.displayName} (Equipamento do cliente — NÃO incluso)`
+                    : "—"
                 }
               >
                 {isKit
                   ? monitorSubItem?.selected
                     ? monitorSubItem.name
                     : monitor?.cutoutMonitor
-                    ? `${monitor.cutoutMonitor.displayName} (Só Furação)`
-                    : "Não incluso no Kit"
-                  : monitor?.displayName || "—"}
+                    ? `${monitor.cutoutMonitor.displayName} (Só Furação • NÃO incluso)`
+                    : "Não incluso"
+                  : monitor?.displayName
+                  ? `${monitor.displayName} (NÃO incluso)`
+                  : "—"}
               </strong>
               {!isKit && (() => {
                 const monRes = resolveMonitorCabinetImpact(monitor);
@@ -536,9 +582,9 @@ export const StepReview: React.FC<StepReviewProps> = ({
             <span className="text-slate-500 font-medium">
               {isKit
                 ? printerSubItem?.selected
-                  ? "Impressora do Kit:"
-                  : "Sua Impressora (Recorte):"
-                : "Impressora Térmica:"}
+                  ? "Impressora Inclusa:"
+                  : "Sua Impressora (Só Recorte):"
+                : "Sua Impressora (Só Berço):"}
             </span>
             <div className="flex items-center gap-1.5 min-w-0">
               <strong
@@ -548,18 +594,22 @@ export const StepReview: React.FC<StepReviewProps> = ({
                     ? printerSubItem?.selected
                       ? printerSubItem.name
                       : printer
-                      ? `${printer.displayName} (Apenas Suporte/Recorte CNC — Impressora do Kit desmarcada)`
-                      : "Não inclusa no Kit"
-                    : printer?.displayName || "—"
+                      ? `${printer.displayName} (Apenas Suporte/Recorte CNC — Impressora NÃO inclusa)`
+                      : "Não inclusa"
+                    : printer?.displayName
+                    ? `${printer.displayName} (Impressora do cliente — NÃO inclusa)`
+                    : "—"
                 }
               >
                 {isKit
                   ? printerSubItem?.selected
                     ? printerSubItem.name
                     : printer
-                    ? `${printer.displayName} (Só Recorte)`
-                    : "Não inclusa no Kit"
-                  : printer?.displayName || "—"}
+                    ? `${printer.displayName} (Só Recorte • NÃO inclusa)`
+                    : "Não inclusa"
+                  : printer?.displayName
+                  ? `${printer.displayName} (NÃO inclusa)`
+                  : "—"}
               </strong>
               {!isKit && (
                 <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -580,25 +630,29 @@ export const StepReview: React.FC<StepReviewProps> = ({
             </div>
           </div>
 
-          {/* Leitor (exibido apenas quando houver leitor no kit ou selecionado avulso) */}
-          {(!isKit || Boolean(readerSubItem?.selected)) && (
+          {/* Leitor (exibido quando houver leitor comprado OU quando o cliente informou leitor próprio p/ janela CNC) */}
+          {(!isKit || Boolean(readerSubItem?.selected) || (useReader && Boolean(reader))) && (
             <div className="py-1.5 flex items-center justify-between gap-2 border-b border-black/5 dark:border-slate-800/60">
-              <span className="text-slate-500 font-medium">Janela de Leitor 2D:</span>
+              <span className="text-slate-500 font-medium">
+                {isKit && readerSubItem?.selected ? "Leitor Incluso:" : "Sua Janela de Leitor 2D:"}
+              </span>
               <div className="flex items-center gap-1.5 min-w-0">
-                <strong className="text-[#1d1d1f] dark:text-white truncate max-w-[160px]">
-                  {isKit
-                    ? (readerSubItem?.name || "Incluso no Kit (2D QR Code)")
-                    : (useReader ? reader?.displayName || "Sim" : "Sem leitor")}
+                <strong className="text-[#1d1d1f] dark:text-white truncate max-w-[180px]">
+                  {isKit && readerSubItem?.selected
+                    ? readerSubItem.name
+                    : useReader
+                    ? `${reader?.displayName || "Leitor"} (NÃO incluso)`
+                    : "Sem leitor"}
                 </strong>
-                {!isKit && useReader && (
+                {(!isKit || !readerSubItem?.selected) && useReader && (
                   <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
                     (Recorte Grátis)
                   </span>
                 )}
                 <button
-                  onClick={() => onEditStep(isKit ? 3 : 5)}
+                  onClick={() => onEditStep(isKit && readerSubItem?.selected ? 3 : 5)}
                   className="p-1 rounded-lg hover:bg-black/5 text-[#0071e3] transition-colors"
-                  title={isKit ? "Personalizar no Kit" : "Alterar Leitor"}
+                  title={isKit && readerSubItem?.selected ? "Personalizar no Kit" : "Alterar Seu Leitor"}
                 >
                   <Edit3 className="w-3.5 h-3.5" />
                 </button>
@@ -697,9 +751,11 @@ export const StepReview: React.FC<StepReviewProps> = ({
         )}
 
         {/* UPSELL DE EQUIPAMENTOS NO FINAL DA ROTA "APENAS GABINETE" */}
-        {!isKit && onApplyEquipmentUpsell && (() => {
-          const upsell = resolveEquipmentUpsellSummary(availableKits);
-          if (!upsell) return null;
+        {!isKit && (onApplyEquipmentUpsell || onApplyCustomUpsell) && upsellSummary && (() => {
+          const upsell = upsellSummary;
+          const hasCustomItems = upsell.customSelectableItems.some(
+            (item) => !item.paused && (item.priceCents || 0) > 0
+          );
 
           return (
             <div className="p-3.5 sm:p-4 rounded-2xl border border-[#0071e3]/25 bg-gradient-to-br from-blue-50/80 via-indigo-50/50 to-emerald-50/40 dark:from-indigo-950/40 dark:via-slate-900 dark:to-emerald-950/20 space-y-3">
@@ -718,49 +774,51 @@ export const StepReview: React.FC<StepReviewProps> = ({
                       </span>
                     </div>
                     <h4 className="text-xs sm:text-sm font-black text-[#1d1d1f] dark:text-white leading-snug">
-                      Deseja aproveitar e incluir equipamentos compatíveis junto com seu {model.name}?
+                      Deseja aproveitar e incluir equipamentos ou acessórios junto com seu {model.name}?
                     </h4>
                   </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                 {/* Opção 1: Kit Completo */}
-                <button
-                  type="button"
-                  onClick={() => onApplyEquipmentUpsell(upsell.kitOption, "full")}
-                  className="text-left p-3 rounded-xl bg-white/95 dark:bg-slate-900 border border-[#0071e3]/35 hover:border-[#0071e3] shadow-xs hover:shadow-md transition-all active:scale-[0.98] flex flex-col justify-between gap-2 cursor-pointer"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[10px] font-black uppercase text-[#0071e3] dark:text-cyan-400 flex items-center gap-1">
-                        <Boxes className="w-3.5 h-3.5" />
-                        Kit Completo
+                {onApplyEquipmentUpsell && (
+                  <button
+                    type="button"
+                    onClick={() => onApplyEquipmentUpsell(upsell.kitOption, "full")}
+                    className="text-left p-3 rounded-xl bg-white/95 dark:bg-slate-900 border border-[#0071e3]/35 hover:border-[#0071e3] shadow-xs hover:shadow-md transition-all active:scale-[0.98] flex flex-col justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[10px] font-black uppercase text-[#0071e3] dark:text-cyan-400 flex items-center gap-1">
+                          <Boxes className="w-3.5 h-3.5" />
+                          Kit Completo
+                        </span>
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                          Mais Vendido
+                        </span>
+                      </div>
+                      <p className="text-xs font-extrabold text-[#1d1d1f] dark:text-white leading-tight">
+                        {upsell.pcItem ? upsell.pcItem.name : "PC All-in-One Touch"} + Impressora 80mm + {upsell.electricalItemsCount} itens elétricos
+                      </p>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                        Pronto para montar (ou peça montado de fábrica). Windows 10 Pro Trial • Garantia 3 meses.
+                      </p>
+                    </div>
+                    <div className="pt-2 border-t border-black/5 dark:border-slate-800 flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">
+                        + {formatBRL(upsell.fullKitTotalCents)}
                       </span>
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                        Mais Vendido
+                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#0071e3] dark:text-cyan-300">
+                        <PlusCircle className="w-3.5 h-3.5" />
+                        Incluir Kit
                       </span>
                     </div>
-                    <p className="text-xs font-extrabold text-[#1d1d1f] dark:text-white leading-tight">
-                      {upsell.pcItem ? upsell.pcItem.name : "PC All-in-One Touch"} + Impressora 80mm + {upsell.electricalItemsCount} itens elétricos
-                    </p>
-                    <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
-                      Pronto para montar (ou peça montado de fábrica). Windows 10 Pro Trial • Garantia 3 meses.
-                    </p>
-                  </div>
-                  <div className="pt-2 border-t border-black/5 dark:border-slate-800 flex items-center justify-between gap-2">
-                    <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">
-                      + {formatBRL(upsell.fullKitTotalCents)}
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#0071e3] dark:text-cyan-300">
-                      <PlusCircle className="w-3.5 h-3.5" />
-                      Incluir Kit
-                    </span>
-                  </div>
-                </button>
+                  </button>
+                )}
 
                 {/* Opção 2: Somente PC All-in-One Touch */}
-                {upsell.pcItem && upsell.pcOnlyTotalCents > 0 && (
+                {onApplyEquipmentUpsell && upsell.pcItem && upsell.pcOnlyTotalCents > 0 && (
                   <button
                     type="button"
                     onClick={() => onApplyEquipmentUpsell(upsell.kitOption, "pc_only")}
@@ -793,7 +851,7 @@ export const StepReview: React.FC<StepReviewProps> = ({
                 )}
 
                 {/* Opção 3: Somente Impressora Térmica 80mm */}
-                {upsell.printerItem && upsell.printerOnlyTotalCents > 0 && (
+                {onApplyEquipmentUpsell && upsell.printerItem && upsell.printerOnlyTotalCents > 0 && (
                   <button
                     type="button"
                     onClick={() => onApplyEquipmentUpsell(upsell.kitOption, "printer_only")}
@@ -818,6 +876,44 @@ export const StepReview: React.FC<StepReviewProps> = ({
                       <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#0071e3] dark:text-cyan-300">
                         <PlusCircle className="w-3.5 h-3.5" />
                         Adicionar
+                      </span>
+                    </div>
+                  </button>
+                )}
+
+                {/* Opção 4: Personalizado (Itens do Kit, Monitores avulsos & Acessórios pagos > R$ 0) */}
+                {onApplyCustomUpsell && hasCustomItems && (
+                  <button
+                    type="button"
+                    onClick={() => setIsCustomUpsellModalOpen(true)}
+                    className="text-left p-3 rounded-xl bg-white/95 dark:bg-slate-900 border border-violet-400/50 dark:border-violet-500/40 hover:border-violet-600 shadow-xs hover:shadow-md transition-all active:scale-[0.98] flex flex-col justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[10px] font-black uppercase text-violet-600 dark:text-violet-400 flex items-center gap-1">
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          Personalizado
+                        </span>
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-700 dark:text-violet-300">
+                          Escolha Itens
+                        </span>
+                      </div>
+                      <p className="text-xs font-extrabold text-[#1d1d1f] dark:text-white leading-tight">
+                        Acessórios do Kit, Monitores ou Peças Avulsas
+                      </p>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                        Monte item a item e receba junto c/ o gabinete (apenas itens com valor real cobrado).
+                      </p>
+                    </div>
+                    <div className="pt-2 border-t border-black/5 dark:border-slate-800 flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">
+                        {upsell.minCustomItemPriceCents > 0
+                          ? `A partir de + ${formatBRL(upsell.minCustomItemPriceCents)}`
+                          : "Sob seleção"}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-violet-600 dark:text-violet-300">
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        Personalizar
                       </span>
                     </div>
                   </button>
@@ -899,6 +995,33 @@ export const StepReview: React.FC<StepReviewProps> = ({
           </div>
         </div>
       </Card>
+
+      {upsellSummary && onApplyCustomUpsell && (
+        <CustomUpsellModal
+          isOpen={isCustomUpsellModalOpen}
+          onClose={() => setIsCustomUpsellModalOpen(false)}
+          cabinetName={model.name}
+          cabinetBasePixCents={pricing.pixBasePriceCents + pricing.colorAdjustmentCents}
+          availableItems={upsellSummary.customSelectableItems}
+          initialSelectedIds={
+            isCustomUpsell
+              ? activeKitItems.filter((i) => (i.priceCents || 0) > 0).map((i) => i.id)
+              : []
+          }
+          cutoutMonitorName={
+            isKit ? monitor?.cutoutMonitor?.displayName || null : monitor?.displayName || null
+          }
+          cutoutPrinterName={printer?.displayName || null}
+          cutoutReaderName={useReader && reader ? reader.displayName : null}
+          onConfirm={(selectedIds) => {
+            onApplyCustomUpsell(
+              upsellSummary.kitOption,
+              selectedIds,
+              upsellSummary.customSelectableItems
+            );
+          }}
+        />
+      )}
     </div>
   );
 };

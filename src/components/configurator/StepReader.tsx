@@ -3,7 +3,7 @@
 import React from "react";
 import { BarcodeReaderOption } from "@/types/catalog";
 import { Card } from "@/components/ui";
-import { Check, QrCode, Ban, HelpCircle } from "lucide-react";
+import { Check, QrCode, Ban, HelpCircle, AlertTriangle } from "lucide-react";
 
 interface StepReaderProps {
   readers: BarcodeReaderOption[];
@@ -27,15 +27,22 @@ export const StepReader: React.FC<StepReaderProps> = ({
       <div className="text-center sm:text-left space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg sm:text-2xl font-black text-[#1d1d1f] dark:text-white tracking-tight">
-            Seu Gabinete utilizará leitor de código de barras?
+            Você vai utilizar leitor de código de barras no seu gabinete?
           </h2>
-          <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-500/20">
-            Janela Angular Homologada (+ R$ 0,00)
+          <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 px-2.5 py-0.5 rounded-full border border-amber-300 dark:border-amber-500/30">
+            Apenas Janela CNC • Leitor NÃO incluso (+ R$ 0,00)
           </span>
         </div>
         <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-          Usinamos o suporte e o visor frontal inclinado para leitura de QR Code e tickets.
+          Se você já possui (ou vai adquirir à parte) um leitor óptico 2D / QR Code, informe o modelo para usinarmos o suporte e o visor angular no gabinete.
         </p>
+
+        <div className="p-2.5 sm:p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-300/80 dark:border-amber-700/70 flex items-start gap-2.5 text-[11px] sm:text-xs text-amber-950 dark:text-amber-200">
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <p className="leading-snug">
+            <strong>Leitor NÃO incluso no envio:</strong> selecionando um modelo abaixo, entregamos o gabinete com a janela angular cortada na medida do seu leitor (sem envio do aparelho físico).
+          </p>
+        </div>
       </div>
 
       {/* Opção Binária Principal */}
@@ -86,9 +93,9 @@ export const StepReader: React.FC<StepReaderProps> = ({
             <QrCode className="w-4 h-4" />
           </div>
           <div>
-            <h3 className="text-xs font-bold text-[#1d1d1f] dark:text-white">Sim, incluirei leitor óptico</h3>
+            <h3 className="text-xs font-bold text-[#1d1d1f] dark:text-white">Sim, tenho / vou usar leitor óptico</h3>
             <p className="text-[10px] text-slate-500 dark:text-slate-400">
-              Janela angular para leitor 1D/2D e QR Code.
+              Apenas janela angular p/ seu leitor (aparelho não incluso).
             </p>
           </div>
         </Card>
@@ -136,8 +143,8 @@ export const StepReader: React.FC<StepReaderProps> = ({
                         <span className="text-[9px] font-bold text-[#0071e3] dark:text-cyan-400 uppercase">
                           {reader.brand}
                         </span>
-                        <span className="text-[9px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.2 rounded">
-                          Recorte + R$ 0,00
+                        <span className="text-[9px] font-bold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 px-1.5 py-0.2 rounded">
+                          Só Janela • Leitor NÃO incluso (+ R$ 0,00)
                         </span>
                       </div>
                       <h4 className="text-xs font-bold text-[#1d1d1f] dark:text-white truncate">{reader.displayName}</h4>

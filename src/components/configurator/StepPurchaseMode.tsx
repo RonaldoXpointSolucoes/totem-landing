@@ -105,18 +105,20 @@ export const StepPurchaseMode: React.FC<StepPurchaseModeProps> = ({
                 Quero APENAS o Gabinete
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Já tenho ou vou comprar meu monitor, impressora e leitor à parte. Entregamos o chassi CNC com recortes exatos para seus equipamentos.
+                Já tenho ou vou comprar meu monitor, impressora e leitor à parte. Entregamos{" "}
+                <strong className="text-[#1d1d1f] dark:text-white">somente o chassi CNC</strong>{" "}
+                com recortes exatos para seus equipamentos (periféricos não inclusos).
               </p>
             </div>
 
             <ul className="space-y-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
               <li className="flex items-center gap-1.5">
                 <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>Escolha do seu Monitor (corte exato)</span>
+                <span>Informe o SEU Monitor (corte exato • monitor não incluso)</span>
               </li>
               <li className="flex items-center gap-1.5">
                 <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>Escolha da Impressora Térmica e Leitor 2D</span>
+                <span>Informe SUA Impressora e Leitor 2D (só berço • itens não inclusos)</span>
               </li>
               <li className="flex items-center gap-1.5">
                 <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />

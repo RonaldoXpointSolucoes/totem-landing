@@ -97,6 +97,7 @@ export function ProductionListManagerModal({
             patch.linkedOrderStatus !== undefined
               ? patch.linkedOrderStatus
               : col.linkedOrderStatus,
+          odooStageId: col.odooStageId,
         });
       })
     );

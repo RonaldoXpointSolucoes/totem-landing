@@ -7,7 +7,14 @@ import {
   calculateTotemPrice,
   simulateMercadoPagoCardBreakdown,
 } from "@/modules/pricing/pricingEngine";
-import { resolveKitEquipmentSummary, resolveEquipmentUpsellSummary, buildUpsellKitMonitor } from "@/modules/catalog/kitDefaults";
+import {
+  resolveKitEquipmentSummary,
+  resolveEquipmentUpsellSummary,
+  buildUpsellKitMonitor,
+  buildCustomUpsellKitMonitor,
+  doesKitIncludePrinter,
+  doesKitIncludeReader,
+} from "@/modules/catalog/kitDefaults";
 import {
   formatMonitorStructuralDeltaLabel,
   resolveMonitorCabinetImpact,
@@ -18,8 +25,9 @@ import {
   orderQuotesForDisplay,
   resolveShippingSelectionAfterQuoteFetch,
 } from "@/modules/shipping/shippingSelection";
-import { HOMOLOGATED_MONITORS } from "@/modules/catalog/catalogData";
-import { MonitorOption } from "@/types/catalog";
+import { HOMOLOGATED_MONITORS, HOMOLOGATED_PRINTERS, HOMOLOGATED_READERS } from "@/modules/catalog/catalogData";
+import { BarcodeReaderOption, MonitorOption, PrinterOption } from "@/types/catalog";
+import { CustomUpsellModal } from "@/components/configurator/CustomUpsellModal";
 import { Button, Card, Badge } from "@/components/ui";
 import {
   Copy,
@@ -48,6 +56,7 @@ import {
   Ruler,
   Sparkles,
   Share2,
+  SlidersHorizontal,
 } from "lucide-react";
 import { ShareAssemblyModal } from "./ShareAssemblyModal";
 import { CartItem } from "@/types/order";
@@ -86,7 +95,16 @@ export const CartView: React.FC<CartViewProps> = ({
     activeSharedAssembly,
   } = useCart();
 
-  const [upsellMonitors, setUpsellMonitors] = useState<MonitorOption[]>(HOMOLOGATED_MONITORS);
+  const [upsellCatalog, setUpsellCatalog] = useState<{
+    monitors: MonitorOption[];
+    printers: PrinterOption[];
+    barcodeReaders: BarcodeReaderOption[];
+  }>({
+    monitors: HOMOLOGATED_MONITORS,
+    printers: HOMOLOGATED_PRINTERS,
+    barcodeReaders: HOMOLOGATED_READERS,
+  });
+  const [customUpsellTargetItem, setCustomUpsellTargetItem] = useState<CartItem | null>(null);
   React.useEffect(() => {
     let active = true;
     fetch("/api/catalog")
@@ -97,8 +115,23 @@ export const CartView: React.FC<CartViewProps> = ({
           : Array.isArray(data?.monitors)
           ? data.monitors
           : null;
+        const fetchedPrinters = Array.isArray(data?.data?.printers)
+          ? data.data.printers
+          : Array.isArray(data?.printers)
+          ? data.printers
+          : null;
+        const fetchedReaders = Array.isArray(data?.data?.barcodeReaders)
+          ? data.data.barcodeReaders
+          : Array.isArray(data?.barcodeReaders)
+          ? data.barcodeReaders
+          : null;
         if (active && fetchedMonitors && fetchedMonitors.length > 0) {
-          setUpsellMonitors(fetchedMonitors);
+          setUpsellCatalog({
+            monitors: fetchedMonitors,
+            printers: fetchedPrinters && fetchedPrinters.length > 0 ? fetchedPrinters : HOMOLOGATED_PRINTERS,
+            barcodeReaders:
+              fetchedReaders && fetchedReaders.length > 0 ? fetchedReaders : HOMOLOGATED_READERS,
+          });
         }
       })
       .catch(() => {});
@@ -107,8 +140,8 @@ export const CartView: React.FC<CartViewProps> = ({
     };
   }, []);
   const upsellOffer = React.useMemo(
-    () => resolveEquipmentUpsellSummary(upsellMonitors),
-    [upsellMonitors]
+    () => resolveEquipmentUpsellSummary(upsellCatalog.monitors, upsellCatalog),
+    [upsellCatalog]
   );
 
   const [couponInput, setCouponInput] = useState("");
@@ -1392,7 +1425,7 @@ export const CartView: React.FC<CartViewProps> = ({
                                   color: configuration.color,
                                   monitor: upgradedMonitor,
                                   printer: configuration.printer,
-                                  barcodeReader: null,
+                                  barcodeReader: configuration.barcodeReader,
                                   includeAssemblyService: configuration.includeAssemblyService,
                                 });
                                 updateItem(
@@ -1400,7 +1433,6 @@ export const CartView: React.FC<CartViewProps> = ({
                                   {
                                     ...configuration,
                                     monitor: upgradedMonitor,
-                                    barcodeReader: null,
                                     calculatedPriceCents: updatedPricing.pixTotalPriceCents,
                                   },
                                   quantity
@@ -1411,6 +1443,28 @@ export const CartView: React.FC<CartViewProps> = ({
                               <span>+ Só PC Touch Grasep i7</span>
                               <span className="font-black text-emerald-600 dark:text-emerald-400 shrink-0">
                                 +{formatBRL(upsellOffer.pcOnlyTotalCents)}
+                              </span>
+                            </button>
+                          )}
+
+                          {upsellOffer.customSelectableItems.some(
+                            (sub) => !sub.paused && (sub.priceCents || 0) > 0
+                          ) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCustomUpsellTargetItem(
+                                  items.find((cartIt) => cartIt.id === id) || null
+                                )
+                              }
+                              className="sm:w-auto min-h-[42px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-violet-50 dark:hover:bg-slate-800 border border-violet-400/50 text-violet-700 dark:text-violet-300 text-[11px] font-bold flex items-center justify-between gap-2 transition-all active:scale-[0.98] cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-1">
+                                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                                Personalizado
+                              </span>
+                              <span className="font-black text-emerald-600 dark:text-emerald-400 shrink-0">
+                                +{formatBRL(upsellOffer.minCustomItemPriceCents)}+
                               </span>
                             </button>
                           )}
@@ -2042,6 +2096,66 @@ export const CartView: React.FC<CartViewProps> = ({
         mode={shareModalState.mode}
         defaultTitle={activeSharedAssembly?.title || ""}
       />
+
+      {upsellOffer && customUpsellTargetItem && (() => {
+        const targetCfg = customUpsellTargetItem.configuration;
+        const targetCabPrice = calculateTotemPrice({
+          cabinet: targetCfg.model,
+          color: targetCfg.color,
+          monitor: null,
+          printer: null,
+          barcodeReader: null,
+          includeAssemblyService: false,
+        });
+        return (
+          <CustomUpsellModal
+            isOpen={Boolean(customUpsellTargetItem)}
+            onClose={() => setCustomUpsellTargetItem(null)}
+            cabinetName={targetCfg.model.name}
+            cabinetBasePixCents={targetCabPrice.pixTotalPriceCents}
+            availableItems={upsellOffer.customSelectableItems}
+            cutoutMonitorName={targetCfg.monitor?.displayName || null}
+            cutoutPrinterName={targetCfg.printer?.displayName || null}
+            cutoutReaderName={targetCfg.barcodeReader?.displayName || null}
+            onConfirm={(selectedIds) => {
+              const upgradedMonitor = buildCustomUpsellKitMonitor({
+                baseKit: upsellOffer.kitOption,
+                selectedItemIds: selectedIds,
+                availableCustomItems: upsellOffer.customSelectableItems,
+                cutoutMonitor: targetCfg.monitor,
+                catalog: upsellCatalog,
+              });
+              if (!upgradedMonitor) return;
+              const nextPrinter = doesKitIncludePrinter(upgradedMonitor.kitItems)
+                ? null
+                : targetCfg.printer;
+              const nextReader = doesKitIncludeReader(upgradedMonitor.kitItems)
+                ? null
+                : targetCfg.barcodeReader;
+              const updatedPricing = calculateTotemPrice({
+                cabinet: targetCfg.model,
+                color: targetCfg.color,
+                monitor: upgradedMonitor,
+                printer: nextPrinter,
+                barcodeReader: nextReader,
+                includeAssemblyService: targetCfg.includeAssemblyService,
+              });
+              updateItem(
+                customUpsellTargetItem.id,
+                {
+                  ...targetCfg,
+                  monitor: upgradedMonitor,
+                  printer: nextPrinter,
+                  barcodeReader: nextReader,
+                  calculatedPriceCents: updatedPricing.pixTotalPriceCents,
+                },
+                customUpsellTargetItem.quantity
+              );
+              setCustomUpsellTargetItem(null);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 };

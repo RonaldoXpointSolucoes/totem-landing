@@ -203,6 +203,8 @@ export async function PATCH(req: Request) {
       accentHex: body?.accentHex || existing.accentHex,
       wipLimit: body?.wipLimit !== undefined ? Number(body.wipLimit) : existing.wipLimit,
       linkedOrderStatus: body?.linkedOrderStatus || existing.linkedOrderStatus,
+      odooStageId:
+        body?.odooStageId !== undefined ? Number(body.odooStageId) : existing.odooStageId,
     });
 
     const nextCols = [...currentCols];

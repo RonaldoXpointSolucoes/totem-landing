@@ -129,6 +129,14 @@ export async function POST(req: Request) {
       });
     } catch {}
 
+    try {
+      const { ensureOdooTaskForOrder } = await import("@/lib/odoo/odooSyncService");
+      await ensureOdooTaskForOrder({
+        orderIdOrNumber: orderDoc.$id,
+        actor: "Webhook Pix",
+      });
+    } catch {}
+
     console.log(`[Webhook Pix] Pedido ${orderDoc.order_number} compensado com sucesso!`);
 
     await notifyPaymentConfirmedOnWhatsApp({
