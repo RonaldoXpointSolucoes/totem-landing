@@ -100,6 +100,7 @@ export interface ProductionKanbanBoardProps {
     nextBoardTitle?: string
   ) => Promise<void>;
   onDeleteColumn?: (key: string, moveToStageKey?: string) => Promise<void>;
+  onToggleColumnCollapsed?: (key: string, collapsed: boolean) => Promise<void>;
   isSyncingOdoo?: boolean;
   onSyncOdoo?: () => Promise<void>;
   onReorderColumn?: (
@@ -110,6 +111,7 @@ export interface ProductionKanbanBoardProps {
 
 const TV_HIDE_EMPTY_KEY = "totem_production_tv_hide_empty_v1";
 const TV_MACRO_KEY = "totem_production_tv_macro_v1";
+const COLLAPSED_COLS_STORAGE_KEY = "totem_production_collapsed_columns_v1";
 
 function toPrintableData(order: SanitizedProductionOrder): PrintableOrderData {
   const addr = order.delivery_address || {};
@@ -163,6 +165,7 @@ export function ProductionKanbanBoard({
   onSaveTeamMembers,
   onColumnsChange,
   onDeleteColumn,
+  onToggleColumnCollapsed,
   isSyncingOdoo = false,
   onSyncOdoo,
   onReorderColumn,
@@ -188,7 +191,21 @@ export function ProductionKanbanBoard({
   const [tvMacro, setTvMacro] = useState(true);
   const [tvExpandedOverrides, setTvExpandedOverrides] = useState<Record<string, boolean>>({});
   const [clockStr, setClockStr] = useState("");
-  const [collapsedColumns, setCollapsedColumns] = useState<Record<string, boolean>>({});
+  const [collapsedColumns, setCollapsedColumns] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    if (typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem(COLLAPSED_COLS_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object") {
+            Object.assign(initial, parsed);
+          }
+        }
+      } catch {}
+    }
+    return initial;
+  });
   const [mobileActiveStage, setMobileActiveStage] = useState<ProductionStageKey>("negotiating");
   const [columnSortBy, setColumnSortBy] = useState<
     Record<string, "odoo_order" | "fifo" | "newest" | "urgent_first">
@@ -220,6 +237,50 @@ export function ProductionKanbanBoard({
       if (savedMacro === "0" || savedMacro === "1") setTvMacro(savedMacro === "1");
     } catch {}
   }, []);
+
+  useEffect(() => {
+    setCollapsedColumns((prev) => {
+      let localStored: Record<string, boolean> = {};
+      try {
+        const raw = localStorage.getItem(COLLAPSED_COLS_STORAGE_KEY);
+        if (raw) localStored = JSON.parse(raw) || {};
+      } catch {}
+
+      const next: Record<string, boolean> = { ...localStored, ...prev };
+      let changed = false;
+      for (const col of activeColumns) {
+        if (typeof col.collapsed === "boolean") {
+          if (next[col.key] !== col.collapsed) {
+            next[col.key] = col.collapsed;
+            changed = true;
+          }
+        } else if (next[col.key] === undefined && localStored[col.key] === true) {
+          next[col.key] = true;
+          changed = true;
+        }
+      }
+      if (changed) {
+        try {
+          localStorage.setItem(COLLAPSED_COLS_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+        return next;
+      }
+      return prev;
+    });
+  }, [activeColumns]);
+
+  const setColumnCollapsedPersisted = (colKey: string, nextCollapsed: boolean) => {
+    setCollapsedColumns((prev) => {
+      const next = { ...prev, [colKey]: nextCollapsed };
+      try {
+        localStorage.setItem(COLLAPSED_COLS_STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    if (onToggleColumnCollapsed) {
+      void onToggleColumnCollapsed(colKey, nextCollapsed);
+    }
+  };
 
   useEffect(() => {
     if (!tvMode && !cleanTopMode) return;
@@ -1131,7 +1192,10 @@ export function ProductionKanbanBoard({
       {/* QUADRO DE COLUNAS KANBAN */}
       <div className={boardColumnsViewportClass}>
         {columnsWithData.map(({ stageCol, sortMode, colOrders, totalColUnits }, colIdx) => {
-          const isManuallyCollapsed = Boolean(collapsedColumns[stageCol.key]);
+          const isManuallyCollapsed =
+            collapsedColumns[stageCol.key] !== undefined
+              ? Boolean(collapsedColumns[stageCol.key])
+              : Boolean(stageCol.collapsed);
           const isTvEmptyRail =
             tvMode && tvHideEmpty && colOrders.length === 0 && !tvExpandedOverrides[stageCol.key];
           const isSlimRail = isManuallyCollapsed || isTvEmptyRail;
@@ -1181,25 +1245,30 @@ export function ProductionKanbanBoard({
                 }}
                 onClick={() => {
                   if (isManuallyCollapsed) {
-                    setCollapsedColumns((prev) => ({ ...prev, [stageCol.key]: false }));
+                    setColumnCollapsedPersisted(stageCol.key, false);
                   } else {
                     setTvExpandedOverrides((prev) => ({ ...prev, [stageCol.key]: true }));
                   }
                 }}
                 title={`Expandir coluna: ${stageCol.title} (ou arraste um pedido para cá)`}
-                className={`hidden md:flex w-11 shrink-0 rounded-2xl bg-slate-900/90 border-2 border-t-4 ${
+                className={`hidden md:flex w-11 shrink-0 rounded-2xl bg-slate-900/95 border-2 border-t-4 ${
                   stageCol.borderTopClass
                 } ${
                   isDropTarget ? "border-cyan-400 scale-[1.03] ring-2 ring-cyan-400/30" : "border-slate-800"
-                } py-3 px-1.5 flex-col items-center justify-between gap-3 cursor-pointer h-full min-h-[380px] transition-all hover:border-cyan-500/50`}
+                } py-3 px-1.5 flex-col items-center justify-between gap-3 cursor-pointer h-full min-h-[380px] transition-all hover:border-cyan-500/60 hover:bg-slate-800/70`}
               >
                 <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-black border ${stageCol.badgeClass}`}>
                   {colOrders.length}
                 </span>
-                <div className="transform -rotate-180 [writing-mode:vertical-rl] text-[11px] font-black text-slate-300 uppercase whitespace-nowrap tracking-wide">
+                <div className="transform -rotate-180 [writing-mode:vertical-rl] text-[11px] font-black text-slate-200 uppercase whitespace-nowrap tracking-wide">
                   {stageCol.shortTitle}
                 </div>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                <span
+                  className="p-1 rounded-lg bg-slate-800 border border-slate-700 text-cyan-300 inline-flex items-center justify-center"
+                  title="Clique para abrir lista dobrada"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </span>
               </div>
             );
           }
@@ -1330,14 +1399,14 @@ export function ProductionKanbanBoard({
                     <button
                       type="button"
                       onClick={() => {
-                        if (isTvEmptyRail || (tvMode && tvExpandedOverrides[stageCol.key])) {
+                        if (tvMode && isTvEmptyRail === false && colOrders.length === 0 && tvHideEmpty && tvExpandedOverrides[stageCol.key]) {
                           setTvExpandedOverrides((prev) => ({ ...prev, [stageCol.key]: false }));
                         } else {
-                          setCollapsedColumns((prev) => ({ ...prev, [stageCol.key]: true }));
+                          setColumnCollapsedPersisted(stageCol.key, true);
                         }
                       }}
                       className="hidden md:inline-flex p-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
-                      title="Minimizar coluna"
+                      title="Dobrar / minimizar esta lista (mantém salva ao recarregar)"
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>

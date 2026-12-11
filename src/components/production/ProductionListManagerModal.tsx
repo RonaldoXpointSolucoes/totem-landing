@@ -98,6 +98,7 @@ export function ProductionListManagerModal({
               ? patch.linkedOrderStatus
               : col.linkedOrderStatus,
           odooStageId: col.odooStageId,
+          collapsed: col.collapsed,
         });
       })
     );

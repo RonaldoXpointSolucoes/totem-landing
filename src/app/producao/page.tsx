@@ -135,12 +135,16 @@ export default function ProductionPwaPage() {
         incDel,
         delivCount,
         title,
-        cols: (cols || []).map((c, i) => `${i}:${c.key}:${c.title}:${c.colorPreset || ""}:${c.wipLimit ?? ""}`),
+        cols: (cols || []).map(
+          (c, i) =>
+            `${i}:${c.key}:${c.title}:${c.colorPreset || ""}:${c.wipLimit ?? ""}:${c.collapsed ? "1" : "0"}`
+        ),
         team: (team || []).map((t) => `${t.id}:${t.name}:${t.active}:${t.dailyHours}:${t.efficiencyFactor}`),
         rows: list.map((o) => ({
           id: o.$id,
           st: o.status,
           ps: o.production_stage,
+          so: o.delivery_address?.executionOrder?.sortOrder,
           paid: o.is_payment_confirmed,
           up: o.delivery_address?.executionOrder?.updatedAt,
           sh: o.delivery_address?.executionOrder?.stageHistory?.length,
@@ -450,6 +454,26 @@ export default function ProductionPwaPage() {
       text: `✅ Estrutura atualizada (${json.columns?.length || nextColumns.length} listas salvas).`,
     });
     setTimeout(() => setFeedbackMsg(null), 3500);
+  };
+
+  const handleToggleColumnCollapsed = async (
+    colKey: string,
+    collapsed: boolean
+  ) => {
+    setColumns((curr) =>
+      curr.map((c) => (c.key === colKey ? { ...c, collapsed } : c))
+    );
+    try {
+      const res = await fetch("/api/production/columns", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: colKey, collapsed }),
+      });
+      const json = await res.json();
+      if (res.ok && json.ok && Array.isArray(json.columns) && json.columns.length > 0) {
+        setColumns(json.columns);
+      }
+    } catch {}
   };
 
   const handleDeleteColumn = async (key: string, moveToStageKey?: string) => {
@@ -1017,6 +1041,7 @@ export default function ProductionPwaPage() {
             onSaveTeamMembers={handleSaveTeamMembers}
             onColumnsChange={handleSaveColumns}
             onDeleteColumn={handleDeleteColumn}
+            onToggleColumnCollapsed={handleToggleColumnCollapsed}
           />
         )}
       </main>

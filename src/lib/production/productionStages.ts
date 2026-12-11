@@ -146,6 +146,7 @@ export interface ProductionStageColumnDef {
   wipLimit: number;
   linkedOrderStatus?: LinkedOrderStatus;
   odooStageId?: number;
+  collapsed?: boolean;
 }
 
 export const PRODUCTION_STAGE_COLUMNS: ReadonlyArray<ProductionStageColumnDef> = [
@@ -273,6 +274,7 @@ export function buildStageColumnFromInput(input: {
   wipLimit?: number;
   linkedOrderStatus?: LinkedOrderStatus;
   odooStageId?: number;
+  collapsed?: boolean;
 }): ProductionStageColumnDef {
   const preset = resolveColorPresetByHexOrId(input.colorPreset || input.accentHex);
   const cleanTitle = String(input.title || "Nova Etapa").trim().slice(0, 60) || "Nova Etapa";
@@ -307,6 +309,7 @@ export function buildStageColumnFromInput(input: {
     wipLimit: Math.max(1, Math.min(200, Math.round(Number(input.wipLimit) || 10))),
     linkedOrderStatus: input.linkedOrderStatus || "in_production",
     ...(Number.isInteger(numericOdoo) && numericOdoo > 0 ? { odooStageId: numericOdoo } : {}),
+    ...(typeof input.collapsed === "boolean" ? { collapsed: input.collapsed } : {}),
   };
 }
 
@@ -360,6 +363,7 @@ export function normalizeProductionColumns(
       wipLimit: Math.max(1, Math.min(200, Math.round(Number(col.wipLimit ?? defaultCol?.wipLimit) || 10))),
       linkedOrderStatus: validStatus,
       ...(Number.isInteger(numericOdoo) && numericOdoo > 0 ? { odooStageId: numericOdoo } : {}),
+      ...(typeof col.collapsed === "boolean" ? { collapsed: col.collapsed } : {}),
     });
   }
   return out.length > 0 ? out : PRODUCTION_STAGE_COLUMNS.map((c) => ({ ...c }));

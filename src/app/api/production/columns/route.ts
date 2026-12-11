@@ -205,6 +205,7 @@ export async function PATCH(req: Request) {
       linkedOrderStatus: body?.linkedOrderStatus || existing.linkedOrderStatus,
       odooStageId:
         body?.odooStageId !== undefined ? Number(body.odooStageId) : existing.odooStageId,
+      collapsed: typeof body?.collapsed === "boolean" ? body.collapsed : existing.collapsed,
     });
 
     const nextCols = [...currentCols];

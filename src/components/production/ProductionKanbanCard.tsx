@@ -283,32 +283,84 @@ export function ProductionKanbanCard({
             </span>
           </div>
 
-          {/* Conteúdo resumido com data DD/MM, tempo na fila e periféricos discretos */}
+          {/* Conteúdo resumido com DESTAQUE para Nome do Cliente, Cor, Monitor e Impressora */}
           <div
             onClick={() => onOpenModal(order)}
-            className="min-w-0 flex-1 space-y-0.5 cursor-pointer"
+            className="min-w-0 flex-1 space-y-1 cursor-pointer"
           >
-            <div className="flex items-center justify-between gap-1.5">
-              <h4 className="font-black text-white text-sm leading-tight truncate group-hover:text-cyan-200 transition-colors min-w-0">
+            <div className="flex items-start justify-between gap-1.5">
+              <h4 className="font-black text-white text-[15px] leading-snug line-clamp-2 break-words group-hover:text-cyan-200 transition-colors min-w-0">
                 {order.customer_name}
               </h4>
               <span
-                className="text-[10px] font-mono font-bold text-slate-400 shrink-0"
+                className="text-[10px] font-mono font-bold text-slate-400 shrink-0 pt-0.5"
                 title={`Pedido de ${orderDateShort} • Na fila atual há ${queueTimeCompact}`}
               >
                 {orderDateShort}
               </span>
             </div>
 
-            <p className="font-extrabold text-xs text-cyan-300 leading-tight truncate">
-              {firstItem ? firstItem.cabinetName : "Gabinete CNC"}
-              {summary.itemsSummary.length > 1 ? ` (+${summary.itemsSummary.length - 1})` : ""}
-            </p>
-
-            <div className="flex items-center gap-1.5 flex-wrap text-[10px] pt-0.5">
-              <span className="px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 font-extrabold leading-none">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="font-extrabold text-[11px] text-cyan-300 leading-tight truncate">
+                {firstItem ? firstItem.cabinetName : "Gabinete CNC"}
+                {summary.itemsSummary.length > 1 ? ` (+${summary.itemsSummary.length - 1})` : ""}
+              </span>
+              <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 text-[10px] font-extrabold leading-none shrink-0">
                 {firstItem?.kitModeLabel || "Gabinete"}
               </span>
+            </div>
+
+            {/* FAIXA DE DESTAQUE CNC: COR + MONITOR + IMPRESSORA */}
+            {firstItem && (
+              <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                {/* COR DO GABINETE */}
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-800/95 border border-slate-600/80 text-[11px] font-black text-white shadow-xs"
+                  title={`Cor: ${firstItem.color.label}`}
+                >
+                  <ColorSwatchDot swatch={firstItem.color} size="sm" />
+                  <span className="truncate max-w-[125px]">{firstItem.color.label}</span>
+                </span>
+
+                {/* MONITOR / TELA */}
+                {firstItem.monitorShortLabel && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-black shadow-xs ${
+                      firstItem.monitorRemoved
+                        ? "bg-rose-500/20 border-rose-500/55 text-rose-200"
+                        : firstItem.monitorCustom
+                        ? "bg-amber-500/20 border-amber-500/55 text-amber-200"
+                        : "bg-cyan-500/15 border-cyan-500/45 text-cyan-200"
+                    }`}
+                    title={`Monitor / Tela: ${firstItem.monitorLabel}`}
+                  >
+                    <Monitor className="w-3 h-3 shrink-0" />
+                    <span className="truncate max-w-[140px]">{firstItem.monitorShortLabel}</span>
+                  </span>
+                )}
+
+                {/* IMPRESSORA */}
+                {(firstItem.printerShortLabel || firstItem.printerLabel) && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-black shadow-xs ${
+                      firstItem.printerRemoved
+                        ? "bg-rose-500/20 border-rose-500/55 text-rose-200"
+                        : firstItem.printerCustom
+                        ? "bg-amber-500/20 border-amber-500/55 text-amber-200"
+                        : "bg-emerald-500/15 border-emerald-500/45 text-emerald-200"
+                    }`}
+                    title={`Impressora: ${firstItem.printerLabel}`}
+                  >
+                    <Printer className="w-3 h-3 shrink-0" />
+                    <span className="truncate max-w-[140px]">
+                      {firstItem.printerShortLabel || firstItem.printerLabel}
+                    </span>
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5 flex-wrap text-[10px] pt-0.5">
               {!trace.isCompleted && (
                 <span
                   className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md font-mono font-bold leading-none border ${
@@ -375,26 +427,6 @@ export function ProductionKanbanCard({
                 </span>
               )}
             </div>
-
-            {firstItem && (firstItem.monitorShortLabel || firstItem.printerShortLabel) && (
-              <div className="flex items-center gap-1.5 pt-0.5 text-[10px] font-semibold text-slate-400 min-w-0">
-                {firstItem.monitorShortLabel && (
-                  <span className="inline-flex items-center gap-1 min-w-0 truncate">
-                    <Monitor className="w-2.5 h-2.5 text-cyan-400/80 shrink-0" />
-                    <span className="truncate">{firstItem.monitorShortLabel}</span>
-                  </span>
-                )}
-                {firstItem.monitorShortLabel && firstItem.printerShortLabel && (
-                  <span className="text-slate-600 shrink-0">•</span>
-                )}
-                {firstItem.printerShortLabel && (
-                  <span className="inline-flex items-center gap-1 min-w-0 truncate">
-                    <Printer className="w-2.5 h-2.5 text-emerald-400/80 shrink-0" />
-                    <span className="truncate">{firstItem.printerShortLabel}</span>
-                  </span>
-                )}
-              </div>
-            )}
           </div>
 
           {onToggleCompactCard && (
@@ -549,8 +581,8 @@ export function ProductionKanbanCard({
             className="min-w-0 flex-1 space-y-1 cursor-pointer"
           >
             <h4
-              className={`font-black text-white leading-snug break-words group-hover:text-cyan-200 transition-colors ${
-                tvMacro ? "text-base sm:text-[17px]" : "text-sm sm:text-[15px]"
+              className={`font-black text-white tracking-tight leading-snug break-words group-hover:text-cyan-200 transition-colors ${
+                tvMacro ? "text-[17px] sm:text-lg" : "text-base sm:text-[17px]"
               }`}
             >
               {order.customer_name}
@@ -577,7 +609,7 @@ export function ProductionKanbanCard({
           </div>
         </div>
 
-        {/* 3. GRADE FIXA DE ESPECIFICAÇÕES DA MARCENARIA (COR, TELA, IMPRESSORA, LEITOR/PINPAD) */}
+        {/* 3. GRADE FIXA DESTACADA DA MARCENARIA (COR, TELA, IMPRESSORA, LEITOR/PINPAD) */}
         {firstItem && !compactMode && (
           <div
             onClick={() => onOpenModal(order)}
@@ -585,25 +617,25 @@ export function ProductionKanbanCard({
               tvMacro ? "text-xs" : "text-[11px]"
             }`}
           >
-            {/* COR ESPECIFICADA */}
-            <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-800/80">
-              <span className="text-[10px] font-black uppercase text-slate-400 shrink-0">
-                🎨 Cor
+            {/* COR ESPECIFICADA EM DESTAQUE */}
+            <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900/95 border border-slate-700/80">
+              <span className="text-[10px] font-black uppercase tracking-wide text-slate-300 shrink-0">
+                🎨 Cor MDF
               </span>
-              <div className="flex items-center gap-1.5 min-w-0">
-                <ColorSwatchDot swatch={firstItem.color} />
-                <span className="font-black text-white truncate">{firstItem.color.label}</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <ColorSwatchDot swatch={firstItem.color} size="md" />
+                <span className="text-xs font-black text-white truncate">{firstItem.color.label}</span>
               </div>
             </div>
 
-            {/* MODELO DA TELA / MONITOR */}
+            {/* MODELO DA TELA / MONITOR EM DESTAQUE */}
             <div
-              className={`flex items-start justify-between gap-2 p-1.5 rounded-lg border ${
+              className={`flex items-start justify-between gap-2 p-2 rounded-lg border ${
                 firstItem.monitorRemoved
-                  ? "bg-rose-950/55 border-rose-500/60"
+                  ? "bg-rose-500/15 border-rose-500/55"
                   : firstItem.monitorCustom
-                  ? "bg-amber-950/45 border-amber-500/50"
-                  : "bg-slate-900/80 border-slate-800"
+                  ? "bg-amber-500/15 border-amber-500/55"
+                  : "bg-cyan-500/15 border-cyan-500/45"
               }`}
             >
               <span
@@ -612,25 +644,25 @@ export function ProductionKanbanCard({
                     ? "text-rose-300"
                     : firstItem.monitorCustom
                     ? "text-amber-300"
-                    : "text-cyan-400"
+                    : "text-cyan-300"
                 }`}
               >
-                <Monitor className="w-3 h-3 shrink-0" />
-                <span>Tela</span>
+                <Monitor className="w-3.5 h-3.5 shrink-0" />
+                <span>Monitor</span>
               </span>
-              <span className="font-extrabold text-white text-right leading-tight break-words min-w-0">
+              <span className="text-xs font-black text-white text-right leading-tight break-words min-w-0">
                 {firstItem.monitorLabel}
               </span>
             </div>
 
-            {/* MODELO DA IMPRESSORA */}
+            {/* MODELO DA IMPRESSORA EM DESTAQUE */}
             <div
-              className={`flex items-start justify-between gap-2 p-1.5 rounded-lg border ${
+              className={`flex items-start justify-between gap-2 p-2 rounded-lg border ${
                 firstItem.printerRemoved
-                  ? "bg-rose-950/55 border-rose-500/60"
+                  ? "bg-rose-500/15 border-rose-500/55"
                   : firstItem.printerCustom
-                  ? "bg-amber-950/45 border-amber-500/50"
-                  : "bg-slate-900/80 border-slate-800"
+                  ? "bg-amber-500/15 border-amber-500/55"
+                  : "bg-emerald-500/15 border-emerald-500/45"
               }`}
             >
               <span
@@ -639,13 +671,13 @@ export function ProductionKanbanCard({
                     ? "text-rose-300"
                     : firstItem.printerCustom
                     ? "text-amber-300"
-                    : "text-emerald-400"
+                    : "text-emerald-300"
                 }`}
               >
-                <Printer className="w-3 h-3 shrink-0" />
+                <Printer className="w-3.5 h-3.5 shrink-0" />
                 <span>Impr.</span>
               </span>
-              <span className="font-extrabold text-white text-right leading-tight break-words min-w-0">
+              <span className="text-xs font-black text-white text-right leading-tight break-words min-w-0">
                 {firstItem.printerLabel}
               </span>
             </div>
