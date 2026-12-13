@@ -117,17 +117,18 @@ export async function appendProductionAuditLogs(entries: ProductionAuditEntry[])
       entries: merged,
     });
 
+    const auditPayload = {
+      key: PRODUCTION_AUDIT_DOC_ID,
+      value_json: payloadStr,
+      updated_at: new Date().toISOString(),
+    };
+
     try {
       await db.updateDocument(
         APPWRITE_CONFIG.databaseId,
         APP_SETTINGS_COLLECTION_ID,
         PRODUCTION_AUDIT_DOC_ID,
-        {
-          setting_key: PRODUCTION_AUDIT_DOC_ID,
-          value_json: payloadStr,
-          updated_at: new Date().toISOString(),
-          updated_by: entries[0]?.actor || "Marcenaria CNC",
-        }
+        auditPayload
       );
     } catch (err: any) {
       if (err?.code === 404 || err?.type === "document_not_found") {
@@ -135,12 +136,7 @@ export async function appendProductionAuditLogs(entries: ProductionAuditEntry[])
           APPWRITE_CONFIG.databaseId,
           APP_SETTINGS_COLLECTION_ID,
           PRODUCTION_AUDIT_DOC_ID,
-          {
-            setting_key: PRODUCTION_AUDIT_DOC_ID,
-            value_json: payloadStr,
-            updated_at: new Date().toISOString(),
-            updated_by: entries[0]?.actor || "Marcenaria CNC",
-          }
+          auditPayload
         );
       } else {
         throw err;

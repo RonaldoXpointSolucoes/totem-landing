@@ -49,7 +49,7 @@ export async function GET() {
 
 /**
  * PUT: Salva o array completo de colunas (edição em lote, reordenação completa ou restauração do padrão),
- * preservando no banco as colunas internas do Escritório/Odoo (Negociando e Projetar) ocultas na Fábrica.
+ * preservando no banco a coluna interna do Escritório (Negociando) oculta na Fábrica.
  */
 export async function PUT(req: Request) {
   const session = await getProductionSessionFromCookies();

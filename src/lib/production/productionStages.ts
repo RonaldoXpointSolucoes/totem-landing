@@ -166,9 +166,9 @@ export const PRODUCTION_STAGE_COLUMNS: ReadonlyArray<ProductionStageColumnDef> =
   },
   {
     key: "design",
-    title: "Projetar / Análise CNC",
-    shortTitle: "Projetar",
-    subtitle: "Projetar - Ronaldo • Projeto técnico, gabarito e medidas",
+    title: "Projetar — Ronaldo",
+    shortTitle: "Projetar Ronaldo",
+    subtitle: "Análise CNC • Projeto técnico, gabarito e medidas",
     colorPreset: "orange",
     accentHex: "#f97316",
     badgeClass: "bg-orange-500/20 text-orange-300 border-orange-500/45",
@@ -177,6 +177,7 @@ export const PRODUCTION_STAGE_COLUMNS: ReadonlyArray<ProductionStageColumnDef> =
     wipLimit: 10,
     linkedOrderStatus: "paid",
     odooStageId: 285,
+    collapsed: false,
   },
   {
     key: "pre_production",
@@ -371,17 +372,16 @@ export function normalizeProductionColumns(
 
 export const FACTORY_HIDDEN_STAGE_KEYS: ReadonlySet<string> = new Set([
   "negotiating",
-  "design",
 ]);
 
 export const FACTORY_HIDDEN_ODOO_STAGE_IDS: ReadonlySet<number> = new Set([
   252, // Negociando - Dani
-  285, // Projetar - Ronaldo
 ]);
 
 /**
- * Identifica se uma etapa/lista pertence exclusivamente ao pré-atendimento comercial/projeto do Escritório
- * (Negociando / Projetar) e portanto deve ficar oculta no Kanban do Chão de Fábrica (/producao).
+ * Identifica se uma etapa/lista pertence exclusivamente ao pré-atendimento comercial do Escritório
+ * (Negociando) e portanto deve ficar oculta no Kanban do Chão de Fábrica (/producao).
+ * Obs.: A lista do Ronaldo ("Projetar — Ronaldo" / `design`, Odoo 285) fica visível na Marcenaria.
  */
 export function isFactoryHiddenStage(
   stageOrCol:
@@ -398,12 +398,7 @@ export function isFactoryHiddenStage(
     const norm = cleanKey
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "");
-    return (
-      norm === "negociando" ||
-      norm.startsWith("negociando_") ||
-      norm === "projetar" ||
-      norm.startsWith("projetar_")
-    );
+    return norm === "negociando" || norm.startsWith("negociando_");
   }
 
   const key = String(stageOrCol.key || "").trim().toLowerCase();
@@ -425,12 +420,7 @@ export function isFactoryHiddenStage(
     .trim()
     .toLowerCase();
 
-  if (
-    titleNorm.startsWith("negociando") ||
-    shortNorm.startsWith("negociando") ||
-    titleNorm.startsWith("projetar") ||
-    shortNorm.startsWith("projetar")
-  ) {
+  if (titleNorm.startsWith("negociando") || shortNorm.startsWith("negociando")) {
     return true;
   }
 
@@ -438,8 +428,8 @@ export function isFactoryHiddenStage(
 }
 
 /**
- * Retorna apenas as colunas visíveis no Kanban da Fábrica (excluindo Negociando e Projetar),
- * sem removê-las da configuração completa usada pelo Escritório / Sync Odoo.
+ * Retorna apenas as colunas visíveis no Kanban da Fábrica (excluindo Negociando),
+ * sem removê-la da configuração completa usada pelo Escritório / Sync Odoo.
  */
 export function filterFactoryVisibleColumns(
   columns?: ReadonlyArray<ProductionStageColumnDef> | null

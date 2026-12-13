@@ -13,25 +13,30 @@ import {
 } from "../src/lib/production/sanitizeOrderForProduction";
 import { buildOrderMutationAuditEntries } from "../src/lib/production/productionAudit";
 
-console.log("🔍 [1/4] Validando ocultação das listas Negociando e Projetar no Kanban da Fábrica...");
+console.log("🔍 [1/4] Validando ocultação da lista Negociando e exibição da lista do Ronaldo (Projetar) na Fábrica...");
 
 assert.equal(isFactoryHiddenStage("negotiating"), true);
-assert.equal(isFactoryHiddenStage("design"), true);
+assert.equal(isFactoryHiddenStage("design"), false);
 assert.equal(isFactoryHiddenStage({ key: "custom_1", odooStageId: 252, title: "Etapa 252" }), true);
-assert.equal(isFactoryHiddenStage({ key: "custom_2", odooStageId: 285, title: "Etapa 285" }), true);
+assert.equal(isFactoryHiddenStage({ key: "custom_2", odooStageId: 285, title: "Projetar — Ronaldo" }), false);
 assert.equal(isFactoryHiddenStage({ key: "stage_x", title: "Negociando Comercial" }), true);
-assert.equal(isFactoryHiddenStage({ key: "stage_y", shortTitle: "Projetar" }), true);
+assert.equal(isFactoryHiddenStage({ key: "stage_y", shortTitle: "Projetar Ronaldo" }), false);
 assert.equal(isFactoryHiddenStage("pre_production"), false);
 assert.equal(isFactoryHiddenStage("in_production"), false);
 
 const visibleFactoryCols = filterFactoryVisibleColumns(PRODUCTION_STAGE_COLUMNS);
 assert.equal(
-  visibleFactoryCols.some((c) => c.key === "negotiating" || c.key === "design"),
+  visibleFactoryCols.some((c) => c.key === "negotiating"),
   false,
-  "Negociando e Projetar NÃO podem existir nas colunas visíveis da Fábrica"
+  "Negociando NÃO pode existir nas colunas visíveis da Fábrica"
 );
-assert.equal(visibleFactoryCols[0].key, "pre_production");
-assert.equal(visibleFactoryCols.length, 6);
+assert.equal(
+  visibleFactoryCols.some((c) => c.key === "design"),
+  true,
+  "Lista do Ronaldo (design / Projetar) DEVE aparecer na Fábrica"
+);
+assert.equal(visibleFactoryCols[0].key, "design");
+assert.equal(visibleFactoryCols.length, 7);
 
 // Pedido em Negociando ou Projetar mantém stage real na config completa e fica fora da Fábrica
 const negotiatingOrder = {
