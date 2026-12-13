@@ -111,6 +111,7 @@ function PaymentReturnContent() {
             {
               orderId,
               orderNumber: data.orderNumber,
+              paidAt: data.paidAt,
               totalCents: data.totalCents,
               shippingCents: data.shippingCents,
               paymentMethod: data.method,

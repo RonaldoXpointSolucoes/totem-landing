@@ -117,6 +117,7 @@ export function markAndTrackConfirmedPurchase(
   payload: {
     orderId: string;
     orderNumber?: string;
+    paidAt?: string | null;
     totalCents?: number;
     shippingCents?: number;
     paymentMethod?: string;
@@ -136,6 +137,27 @@ export function markAndTrackConfirmedPurchase(
   if (isPurchaseAlreadyTracked(payload.orderId)) {
     clearPendingPurchaseCheck();
     return false;
+  }
+
+  // Evita re-disparar conversão de compra quando um cliente antigo reabre o link de rastreio dias/semanas após o pagamento
+  if (payload.paidAt) {
+    const paidTs = Date.parse(payload.paidAt);
+    const pending = getPendingPurchaseCheck();
+    const isCurrentBrowserPendingOrder = pending?.orderId === payload.orderId;
+    if (
+      !Number.isNaN(paidTs) &&
+      Date.now() - paidTs > 24 * 60 * 60 * 1000 &&
+      !isCurrentBrowserPendingOrder
+    ) {
+      const key = `${CONFIRMED_PREFIX}${payload.orderId}`;
+      try {
+        localStorage.setItem(key, "1");
+      } catch {}
+      try {
+        sessionStorage.setItem(key, "1");
+      } catch {}
+      return false;
+    }
   }
 
   const key = `${CONFIRMED_PREFIX}${payload.orderId}`;

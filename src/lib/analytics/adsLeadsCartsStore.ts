@@ -1353,6 +1353,156 @@ function isAppwriteAlreadyExistsError(err: any): boolean {
   );
 }
 
+function hasMeaningfulCustomerContact(customer?: Partial<AdsLeadCartRecord["customer"]> | null): boolean {
+  if (!customer) return false;
+  const waDigits = String(customer.whatsapp || "").replace(/\D/g, "");
+  const docDigits = String(customer.document || "").replace(/\D/g, "");
+  const emailTrim = String(customer.email || "").trim();
+  const nameTrim = String(customer.name || "").trim();
+  return Boolean(
+    waDigits.length >= 10 ||
+      docDigits.length >= 11 ||
+      (emailTrim.length >= 5 && emailTrim.includes("@")) ||
+      (nameTrim.length >= 3 && !nameTrim.startsWith("Visitante"))
+  );
+}
+
+function extractQueryParamFromUrl(rawUrl: string, param: string): string {
+  if (!rawUrl) return "";
+  try {
+    const u = new URL(rawUrl, "https://totem.xpointsolucoes.com.br");
+    return u.searchParams.get(param) || "";
+  } catch {
+    const match = rawUrl.match(new RegExp(`[?&]${param}=([^&#]+)`));
+    return match?.[1] ? decodeURIComponent(match[1]) : "";
+  }
+}
+
+function resolveGoogleAdsCampaignIdentity(params: {
+  isGoogleAds: boolean;
+  campaignId?: string;
+  gadCampaignId?: string;
+  campaignName?: string;
+  adGroupName?: string;
+  keyword?: string;
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+  landingUrl?: string;
+}): {
+  campaignId: string;
+  campaignName: string;
+  adGroupName: string;
+  keyword: string;
+} {
+  if (!params.isGoogleAds) {
+    return {
+      campaignId: "",
+      campaignName: "Tráfego Direto / Orgânico",
+      adGroupName: "",
+      keyword: "",
+    };
+  }
+
+  const landing = String(params.landingUrl || "");
+  const urlGadCamp = extractQueryParamFromUrl(landing, "gad_campaignid");
+  const urlUtmSource = extractQueryParamFromUrl(landing, "utm_source");
+  const urlUtmMedium = extractQueryParamFromUrl(landing, "utm_medium");
+  const urlUtmCamp = extractQueryParamFromUrl(landing, "utm_campaign");
+
+  const utmSource = String(params.utmSource || urlUtmSource || "").toLowerCase();
+  const utmMedium = String(params.utmMedium || urlUtmMedium || "").toLowerCase();
+  const utmCampaign = String(params.utmCampaign || urlUtmCamp || "").toLowerCase();
+  const rawCampId = String(
+    params.gadCampaignId ||
+      urlGadCamp ||
+      (params.campaignId && params.campaignId !== "24395671655" ? params.campaignId : "") ||
+      ""
+  ).trim();
+
+  let campaignId = rawCampId || String(params.campaignId || "").trim();
+  let campaignName = String(params.campaignName || "").trim();
+  let adGroupName = String(params.adGroupName || "").trim();
+  let keyword = String(params.keyword || "").trim();
+
+  const isYoutubeTraffic =
+    campaignId === "24609797200" ||
+    campaignId === "24607753356" ||
+    campaignId === "23002583729" ||
+    utmSource.includes("youtube") ||
+    utmCampaign.includes("_yt") ||
+    landing.includes("gad_source=2");
+
+  if (campaignId === "24607753356" || utmCampaign === "totem_rmk_yt") {
+    campaignId = "24607753356";
+    campaignName = "[REMARKETING / VENDAS] Canal YT & Site X-Point [08-12-26]";
+    adGroupName = adGroupName || "01 - Remarketing Amplo Canal YT + Site (Mobile)";
+  } else if (campaignId === "24609797200" || utmCampaign === "totem_vendas_yt" || isYoutubeTraffic) {
+    campaignId = campaignId && campaignId !== "24395671655" ? campaignId : "24609797200";
+    campaignName =
+      campaignId === "23002583729"
+        ? "[INCRITOS] [iFood, Canal, YT] [09-09-25]"
+        : "[VENDAS / PROSPECCAO] Totem & Sistema X-Point [YT] [06-12-26]";
+    if (!adGroupName) {
+      adGroupName = utmMedium.includes("remarketing")
+        ? "01 - Remarketing Canal YT (Inscritos + Views 365D)"
+        : "02 - Prospeccao Qualificada (Totem + Gestores 25-54)";
+    }
+  } else {
+    campaignId = campaignId || "24395671655";
+    campaignName =
+      campaignName && campaignName !== "Tráfego Direto / Orgânico"
+        ? campaignName
+        : "[SEARCH] Totem Pro — Gabinete & Monte Seu Totem (-50%)";
+  }
+
+  if (!keyword && isYoutubeTraffic && utmMedium) {
+    if (utmMedium.includes("prospeccao_shorts")) {
+      keyword = "Prosp Shorts - Monte Totem Economize +50%";
+    } else if (utmMedium.includes("prospeccao_video")) {
+      keyword = "Prosp Video - All-In-One Maximus + Passo a Passo";
+    } else if (utmMedium.includes("remarketing_shorts") || utmMedium.includes("dedicado_shorts")) {
+      keyword = "RMK Shorts - Monte Totem Economize +50%";
+    } else if (utmMedium.includes("remarketing_video") || utmMedium.includes("dedicado_video")) {
+      keyword = "RMK Video - All-In-One Maximus + Passo a Passo";
+    }
+  }
+
+  return { campaignId, campaignName, adGroupName, keyword };
+}
+
+function deduplicateRecordsForListing(records: AdsLeadCartRecord[]): AdsLeadCartRecord[] {
+  // Ordena do mais antigo ao mais novo para eleger o registro canônico original de cada compra paga
+  const asc = [...records].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
+  const seenPurchaseKeys = new Set<string>();
+  const keptIds = new Set<string>();
+
+  for (const rec of asc) {
+    if (rec.funnelStage === "purchase" || rec.recordType === "purchase_conversion") {
+      const orderKey = rec.linkedOrderNumber ? `order:${rec.linkedOrderNumber}` : "";
+      const custName = String(rec.customer?.name || "").trim().toLowerCase();
+      const custCep = String(rec.customer?.cep || "").replace(/\D/g, "");
+      const custKey =
+        custName && !custName.startsWith("visitante")
+          ? `cust:${custName}|${custCep}|${rec.cart?.totalCents || 0}`
+          : "";
+
+      if ((orderKey && seenPurchaseKeys.has(orderKey)) || (custKey && seenPurchaseKeys.has(custKey))) {
+        continue;
+      }
+      if (orderKey) seenPurchaseKeys.add(orderKey);
+      if (custKey) seenPurchaseKeys.add(custKey);
+    }
+    keptIds.add(rec.id);
+  }
+
+  return records
+    .filter((r) => keptIds.has(r.id))
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
 class AdsLeadsCartsStore {
   private recordsMap = new Map<string, AdsLeadCartRecord>();
   private appwriteHydrated = false;
@@ -1562,22 +1712,46 @@ class AdsLeadsCartsStore {
                     needsHealPersist = true;
                   }
                 }
-                // Auto-cura 2: Se foi marcado como lead_submitted sem dados de contato (exceto seed oficial), ajusta para begin_checkout
+                // Auto-cura 2: Se foi marcado como lead_submitted sem dados reais de contato (exceto seed oficial), ajusta para begin_checkout
                 const isSeedRecord = SEED_ADS_RECORDS.some((s) => s.id === parsed.id);
-                const hasContact = Boolean(
-                  parsed.customer?.whatsapp ||
-                    parsed.customer?.email ||
-                    parsed.customer?.document ||
-                    (parsed.customer?.name && !parsed.customer.name.startsWith("Visitante"))
-                );
+                const hasContact = hasMeaningfulCustomerContact(parsed.customer);
                 if (!isSeedRecord && parsed.funnelStage === "lead_submitted" && !hasContact) {
                   parsed.funnelStage = "begin_checkout";
                   parsed.recordType = "abandoned_cart";
+                  parsed.status = "abandoned";
                   if (parsed.attribution) {
                     parsed.attribution.conversionActionName =
                       "[Totem Pro] Início de Checkout (Begin Checkout)";
                   }
                   needsHealPersist = true;
+                }
+                // Auto-cura 2.05: Corrige atribuição de campanhas YouTube (gad_campaignid / utm_source=youtube_ads) que haviam caído no fallback da Search
+                if (parsed.attribution?.source === "google_ads") {
+                  const healedIdentity = resolveGoogleAdsCampaignIdentity({
+                    isGoogleAds: true,
+                    campaignId: parsed.attribution.campaignId,
+                    campaignName: parsed.attribution.campaignName,
+                    adGroupName: parsed.attribution.adGroupName,
+                    keyword: parsed.attribution.keyword,
+                    utmSource: parsed.attribution.utmSource,
+                    utmMedium: parsed.attribution.utmMedium,
+                    utmCampaign: parsed.attribution.utmCampaign,
+                    landingUrl: parsed.attribution.landingUrl,
+                  });
+                  if (
+                    healedIdentity.campaignId !== parsed.attribution.campaignId ||
+                    healedIdentity.campaignName !== parsed.attribution.campaignName ||
+                    (healedIdentity.adGroupName && !parsed.attribution.adGroupName) ||
+                    (healedIdentity.keyword && !parsed.attribution.keyword)
+                  ) {
+                    parsed.attribution.campaignId = healedIdentity.campaignId;
+                    parsed.attribution.campaignName = healedIdentity.campaignName;
+                    parsed.attribution.adGroupName =
+                      parsed.attribution.adGroupName || healedIdentity.adGroupName;
+                    parsed.attribution.keyword =
+                      parsed.attribution.keyword || healedIdentity.keyword;
+                    needsHealPersist = true;
+                  }
                 }
                 // Auto-cura 2.1: Limpa número de endereço caso tenha sido preenchido com o telefone de destino do WhatsApp (>= 8 dígitos)
                 if (
@@ -1705,9 +1879,7 @@ class AdsLeadsCartsStore {
       this.appwriteHydrated = false;
     }
     await this.ensureHydratedFromAppwrite();
-    return Array.from(this.recordsMap.values()).sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
+    return deduplicateRecordsForListing(Array.from(this.recordsMap.values()));
   }
 
   /**
@@ -1747,6 +1919,33 @@ class AdsLeadsCartsStore {
     const existing = this.recordsMap.get(docId);
     const meta = event.metadata || {};
     const nowIso = event.timestamp || new Date().toISOString();
+
+    // Evita criar novas sessões duplicadas de "purchase" quando um cliente reabre link de acompanhamento de pedido já pago
+    if (event.eventName === "purchase" && !existing) {
+      const incomingOrderNum = String(meta.orderNumber || "").trim();
+      const incomingName = String(meta.customerName || meta.name || "").trim().toLowerCase();
+      const incomingCep = String(meta.cep || "").replace(/\D/g, "");
+      const incomingTotal = Number(meta.totalCents || meta.totalPriceCents || 0);
+
+      for (const candidate of this.recordsMap.values()) {
+        if (candidate.funnelStage !== "purchase" && candidate.recordType !== "purchase_conversion") {
+          continue;
+        }
+        const sameOrder =
+          incomingOrderNum.startsWith("TOT-") && candidate.linkedOrderNumber === incomingOrderNum;
+        const sameBuyerOrder =
+          incomingName &&
+          !incomingName.startsWith("visitante") &&
+          String(candidate.customer?.name || "").trim().toLowerCase() === incomingName &&
+          (!incomingCep || String(candidate.customer?.cep || "").replace(/\D/g, "") === incomingCep) &&
+          incomingTotal > 0 &&
+          candidate.cart?.totalCents === incomingTotal;
+
+        if (sameOrder || sameBuyerOrder) {
+          return candidate;
+        }
+      }
+    }
 
     // Detecta dispositivo a partir do User-Agent
     const ua = String(event.userAgent || meta.userAgent || "");
@@ -2047,12 +2246,12 @@ class AdsLeadsCartsStore {
         ""
     ).trim();
 
-    const hasContactIdentified = Boolean(
-      (incomingRealName && !incomingRealName.startsWith("Visitante")) ||
-        customerWhatsapp ||
-        customerEmail ||
-        customerDocument
-    );
+    const hasContactIdentified = hasMeaningfulCustomerContact({
+      name: incomingRealName,
+      whatsapp: customerWhatsapp,
+      email: customerEmail,
+      document: customerDocument,
+    });
 
     // Ignora eventos de visualização de carrinho ou checkout vazio quando não há itens, não há registro anterior e não há contato
     if (
@@ -2134,10 +2333,53 @@ class AdsLeadsCartsStore {
         landingCandidate.includes("gclid=") ||
         landingCandidate.includes("gbraid=") ||
         utmSource.toLowerCase().includes("google") ||
+        utmSource.toLowerCase().includes("youtube") ||
         meta.adGroupId ||
         existing?.attribution.source === "google_ads" ||
         earlierAdsAttribution?.source === "google_ads"
     );
+
+    const resolvedAdsIdentity = resolveGoogleAdsCampaignIdentity({
+      isGoogleAds,
+      campaignId: String(
+        attrMeta.campaignId ||
+          existing?.attribution.campaignId ||
+          earlierAdsAttribution?.campaignId ||
+          ""
+      ),
+      gadCampaignId: String(attrMeta.gadCampaignId || ""),
+      campaignName: String(
+        attrMeta.campaignName ||
+          existing?.attribution.campaignName ||
+          earlierAdsAttribution?.campaignName ||
+          ""
+      ),
+      adGroupName: String(
+        attrMeta.adGroupName ||
+          existing?.attribution.adGroupName ||
+          earlierAdsAttribution?.adGroupName ||
+          ""
+      ),
+      keyword:
+        utmTerm ||
+        existing?.attribution.keyword ||
+        earlierAdsAttribution?.keyword ||
+        "",
+      utmSource,
+      utmMedium: String(
+        attrMeta.utmMedium ||
+          existing?.attribution.utmMedium ||
+          earlierAdsAttribution?.utmMedium ||
+          ""
+      ),
+      utmCampaign: String(
+        attrMeta.utmCampaign ||
+          existing?.attribution.utmCampaign ||
+          earlierAdsAttribution?.utmCampaign ||
+          ""
+      ),
+      landingUrl: landingCandidate,
+    });
 
     // Determina estágio do funil e tipo de registro
     const stagePriority: Record<string, number> = {
@@ -2304,19 +2546,11 @@ class AdsLeadsCartsStore {
       },
       attribution: {
         source: isGoogleAds ? "google_ads" : "organic_or_direct",
-        campaignId: String(
-          attrMeta.campaignId || existing?.attribution.campaignId || (isGoogleAds ? "24395671655" : "")
-        ),
-        campaignName: String(
-          attrMeta.campaignName ||
-            existing?.attribution.campaignName ||
-            (isGoogleAds
-              ? "[SEARCH] Totem Pro — Gabinete & Monte Seu Totem (-50%)"
-              : "Tráfego Direto / Orgânico")
-        ),
+        campaignId: resolvedAdsIdentity.campaignId,
+        campaignName: resolvedAdsIdentity.campaignName,
         adGroupId: String(attrMeta.adGroupId || existing?.attribution.adGroupId || ""),
-        adGroupName: String(attrMeta.adGroupName || existing?.attribution.adGroupName || ""),
-        keyword: utmTerm || existing?.attribution.keyword || "",
+        adGroupName: resolvedAdsIdentity.adGroupName,
+        keyword: resolvedAdsIdentity.keyword,
         matchType: existing?.attribution.matchType || "AUTO",
         adId: String(attrMeta.adId || existing?.attribution.adId || ""),
         conversionActionId: existing?.attribution.conversionActionId || "",

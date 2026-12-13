@@ -176,6 +176,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
   const [showAddressPicker, setShowAddressPicker] = useState(false);
   const [selectedAddressIndex, setSelectedAddressIndex] = useState<number | null>(null);
   const shippingSectionRef = React.useRef<HTMLDivElement | null>(null);
+  const earlyLeadTrackedRef = React.useRef<boolean>(false);
 
   const scrollToShippingSection = React.useCallback(() => {
     shippingSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -1071,6 +1072,30 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
           triggerReason,
           cartItems: cartItemsSnapshot,
         });
+
+        const cleanWaDigits = whatsapp.replace(/\D/g, "");
+        if (
+          !earlyLeadTrackedRef.current &&
+          cleanWaDigits.length >= 10 &&
+          name.trim().length >= 2
+        ) {
+          earlyLeadTrackedRef.current = true;
+          trackEvent(ANALYTICS_EVENTS.LEAD_SUBMITTED, {
+            name: name.trim(),
+            email: email.trim().toLowerCase(),
+            whatsapp: whatsapp.trim(),
+            phone: whatsapp.trim(),
+            cep: cep.trim(),
+            personType,
+            city: city.trim(),
+            state: state.trim(),
+            shippingCents,
+            totalCents: finalTotalCents,
+            totalPriceCents: finalTotalCents,
+            earlyMobileCapture: true,
+            cartItems: cartItemsSnapshot,
+          });
+        }
       } catch {}
     },
     [
@@ -1296,20 +1321,23 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
         throw new Error(data.error || "Não foi possível gerar a ordem de pedido.");
       }
 
-      trackEvent(ANALYTICS_EVENTS.LEAD_SUBMITTED, {
-        orderNumber: data.order.orderNumber,
-        name: name.trim(),
-        email: email.trim().toLowerCase(),
-        whatsapp: whatsapp.trim(),
-        phone: whatsapp.trim(),
-        cep: cep.trim(),
-        personType,
-        city: city.trim(),
-        state: state.trim(),
-        shippingCents: data.order.shippingCents,
-        totalCents: data.order.totalCents,
-        totalPriceCents: data.order.totalCents,
-      });
+      if (!earlyLeadTrackedRef.current) {
+        earlyLeadTrackedRef.current = true;
+        trackEvent(ANALYTICS_EVENTS.LEAD_SUBMITTED, {
+          orderNumber: data.order.orderNumber,
+          name: name.trim(),
+          email: email.trim().toLowerCase(),
+          whatsapp: whatsapp.trim(),
+          phone: whatsapp.trim(),
+          cep: cep.trim(),
+          personType,
+          city: city.trim(),
+          state: state.trim(),
+          shippingCents: data.order.shippingCents,
+          totalCents: data.order.totalCents,
+          totalPriceCents: data.order.totalCents,
+        });
+      }
 
       // Sincroniza em background o perfil atualizado do cliente para próximas compras
       try {
@@ -2063,39 +2091,60 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
             </div>
 
             <div className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="checkout-name" className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                    {personType === "individual" ? "Nome Completo" : "Razão Social da Empresa"} *
-                  </label>
-                  <Input
-                    id="checkout-name"
-                    name="name"
-                    type="text"
-                    autoComplete="name"
-                    placeholder={personType === "individual" ? "Ex: João da Silva" : "Ex: X-Point Soluções Tecnológicas Ltda"}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    onBlur={() => syncCheckoutDraftNow("name_blur")}
-                    required
-                  />
+              {/* Bloco Prioritário Mobile-First: Captura Imediata de WhatsApp + Nome */}
+              <div className="p-3.5 sm:p-4 rounded-xl border border-emerald-500/30 bg-emerald-500/5 dark:bg-emerald-950/20 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                    <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                    Passo Rápido: Salve seu contato para garantir sua configuração
+                  </span>
+                  {whatsapp.replace(/\D/g, "").length >= 10 && name.trim().length >= 2 ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                      <CheckCircle2 className="w-3 h-3" />
+                      Contato salvo ✓
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Leva 10 segundos
+                    </span>
+                  )}
                 </div>
 
-                <div>
-                  <label htmlFor="checkout-whatsapp" className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                    WhatsApp para Acompanhamento *
-                  </label>
-                  <Input
-                    id="checkout-whatsapp"
-                    name="tel"
-                    type="tel"
-                    autoComplete="tel"
-                    placeholder="(00) 00000-0000"
-                    value={whatsapp}
-                    onChange={(e) => setWhatsapp(maskPhone(e.target.value))}
-                    onBlur={() => syncCheckoutDraftNow("whatsapp_blur")}
-                    required
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label htmlFor="checkout-whatsapp" className="block text-slate-800 dark:text-slate-200 font-bold mb-1">
+                      WhatsApp com DDD *
+                    </label>
+                    <Input
+                      id="checkout-whatsapp"
+                      name="tel"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      placeholder="(11) 99999-9999"
+                      value={whatsapp}
+                      onChange={(e) => setWhatsapp(maskPhone(e.target.value))}
+                      onBlur={() => syncCheckoutDraftNow("whatsapp_blur")}
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="checkout-name" className="block text-slate-800 dark:text-slate-200 font-bold mb-1">
+                      {personType === "individual" ? "Nome Completo" : "Razão Social da Empresa"} *
+                    </label>
+                    <Input
+                      id="checkout-name"
+                      name="name"
+                      type="text"
+                      autoComplete="name"
+                      placeholder={personType === "individual" ? "Ex: João da Silva" : "Ex: X-Point Soluções Tecnológicas Ltda"}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      onBlur={() => syncCheckoutDraftNow("name_blur")}
+                      required
+                    />
+                  </div>
                 </div>
               </div>
 

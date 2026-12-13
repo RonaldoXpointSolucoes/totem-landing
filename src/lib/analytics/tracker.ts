@@ -105,12 +105,12 @@ export function captureAndPersistAdsAttribution(): Record<string, unknown> {
     const gadCampaignId = urlGadCampaignId || storedAttr.gadCampaignId || "";
 
     const isGoogleAdsHitNow = Boolean(
-      urlGclid || urlGadSource === "1" || urlGadCampaignId || urlGbraid || urlWbraid
+      urlGclid || urlGadSource || urlGadCampaignId || urlGbraid || urlWbraid
     );
     const isGoogleAdsHistorical = Boolean(
       isGoogleAdsHitNow ||
         gclid ||
-        gadSource === "1" ||
+        gadSource ||
         gadCampaignId ||
         gbraid ||
         wbraid ||
@@ -119,34 +119,45 @@ export function captureAndPersistAdsAttribution(): Record<string, unknown> {
 
     const utmSource =
       urlParams.get("utm_source") ||
-      storedAttr.utmSource ||
-      (isGoogleAdsHistorical ? "google" : "");
+      (!isGoogleAdsHitNow ? storedAttr.utmSource : "") ||
+      (urlGadSource === "2" ? "youtube_ads" : isGoogleAdsHistorical ? "google" : "");
     const utmMedium =
       urlParams.get("utm_medium") ||
-      storedAttr.utmMedium ||
+      (!isGoogleAdsHitNow ? storedAttr.utmMedium : "") ||
       (isGoogleAdsHistorical ? "cpc" : "");
+    const effectiveCampaignId =
+      urlGadCampaignId || (!isGoogleAdsHitNow ? storedAttr.gadCampaignId : "") || "";
     const utmCampaign =
       urlParams.get("utm_campaign") ||
-      storedAttr.utmCampaign ||
-      gadCampaignId ||
+      (!isGoogleAdsHitNow ? storedAttr.utmCampaign : "") ||
+      effectiveCampaignId ||
       (isGoogleAdsHistorical ? "24395671655" : "");
-    const utmTerm = urlParams.get("utm_term") || storedAttr.utmTerm || "";
-    const utmContent = urlParams.get("utm_content") || storedAttr.utmContent || "";
-    const adGroupId = urlParams.get("adgroupid") || urlParams.get("gad_adgroupid") || storedAttr.adGroupId || "";
+    const utmTerm = urlParams.get("utm_term") || (!isGoogleAdsHitNow ? storedAttr.utmTerm : "") || "";
+    const utmContent = urlParams.get("utm_content") || (!isGoogleAdsHitNow ? storedAttr.utmContent : "") || "";
+    const adGroupId =
+      urlParams.get("adgroupid") ||
+      urlParams.get("gad_adgroupid") ||
+      (!isGoogleAdsHitNow ? storedAttr.adGroupId : "") ||
+      "";
 
     const nowIso = new Date().toISOString();
     const landingUrl =
       (isGoogleAdsHitNow && window.location.search ? window.location.href : "") ||
       storedAttr.landingUrl ||
       window.location.href;
-    const referrer = storedAttr.referrer || document.referrer || "";
+    const referrer =
+      (isGoogleAdsHitNow && document.referrer ? document.referrer : "") ||
+      storedAttr.referrer ||
+      document.referrer ||
+      "";
 
     const campaignAttribution = {
-      gclid: gclid || gbraid || wbraid || "",
-      gadSource,
-      gadCampaignId,
-      gbraid,
-      wbraid,
+      gclid: (isGoogleAdsHitNow ? urlGclid || urlGbraid || urlWbraid : "") || gclid || gbraid || wbraid || "",
+      campaignId: effectiveCampaignId,
+      gadSource: urlGadSource || gadSource,
+      gadCampaignId: effectiveCampaignId,
+      gbraid: urlGbraid || gbraid,
+      wbraid: urlWbraid || wbraid,
       utmSource,
       utmMedium,
       utmCampaign,
