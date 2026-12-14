@@ -38,6 +38,7 @@ import {
   fetchOdooProjectStages,
   fetchOdooProjectTasks,
   isOdooConfigured,
+  resolveOdooTagIdsByNames,
   updateOdooTask,
 } from "./odooClient";
 import {
@@ -799,7 +800,9 @@ export async function ensureOdooTaskForOrder(params: {
   orderIdOrNumber: string;
   targetStageKey?: ProductionStageKey;
   actor?: string;
-}): Promise<{ ok: boolean; odooTaskId?: number; skipped?: string }> {
+  forceCreateNew?: boolean;
+  desiredSequence?: number;
+}): Promise<{ ok: boolean; odooTaskId?: number; odooStageId?: number; skipped?: string }> {
   if (!isOdooConfigured()) {
     return { ok: false, skipped: "odoo_not_configured" };
   }
@@ -832,16 +835,19 @@ export async function ensureOdooTaskForOrder(params: {
       resolveOrderProductionStage(order, activeColumns) ||
       "design";
 
-    // Antes de criar, verifica se já não existe card no Odoo com esse order_number
-    const orderNum = String(order.order_number || order.$id || "").trim();
-    const { tasks } = await fetchOdooProjectTasks({ includeArchived: false, topLevelOnly: true });
-    const existingInOdoo = tasks.find(
-      (t) =>
-        (orderNum && t.name.toUpperCase().includes(orderNum.toUpperCase())) ||
-        normalizeOdooMatchName(t.name) === normalizeOdooMatchName(order.customer_name)
-    );
+    let odooTaskId = 0;
+    if (!params.forceCreateNew) {
+      // Antes de criar, verifica se já não existe card no Odoo com esse order_number ou nome
+      const orderNum = String(order.order_number || order.$id || "").trim();
+      const { tasks } = await fetchOdooProjectTasks({ includeArchived: false, topLevelOnly: true });
+      const existingInOdoo = tasks.find(
+        (t) =>
+          (orderNum && t.name.toUpperCase().includes(orderNum.toUpperCase())) ||
+          normalizeOdooMatchName(t.name) === normalizeOdooMatchName(order.customer_name)
+      );
+      odooTaskId = existingInOdoo?.id || 0;
+    }
 
-    let odooTaskId = existingInOdoo?.id || 0;
     const odooStageId = resolveOdooStageIdForProductionStage(stageKey, activeColumns);
 
     if (!odooTaskId) {
@@ -849,8 +855,20 @@ export async function ensureOdooTaskForOrder(params: {
         order,
         targetStageKey: stageKey,
         columns: activeColumns,
+        sequence: typeof params.desiredSequence === "number" ? params.desiredSequence : 0,
       });
-      odooTaskId = await createOdooTask(createPayload);
+      const tagIds = createPayload.tagNames?.length
+        ? await resolveOdooTagIdsByNames(createPayload.tagNames, { createMissing: true }).catch(() => [])
+        : [];
+      odooTaskId = await createOdooTask({
+        name: createPayload.name,
+        stage_id: createPayload.stage_id,
+        sequence: createPayload.sequence,
+        priority: createPayload.priority,
+        description: createPayload.description,
+        date_deadline: createPayload.date_deadline,
+        ...(tagIds.length > 0 ? { tag_ids: tagIds } : {}),
+      });
     }
 
     if (odooTaskId > 0) {
@@ -877,7 +895,7 @@ export async function ensureOdooTaskForOrder(params: {
       invalidateOrdersAdminCache();
     }
 
-    return { ok: true, odooTaskId };
+    return { ok: true, odooTaskId, odooStageId };
   } catch (err: any) {
     console.warn("[ODOO] Erro não bloqueante ao garantir task no Odoo:", err?.message || err);
     return { ok: false, skipped: err?.message || "odoo_error" };

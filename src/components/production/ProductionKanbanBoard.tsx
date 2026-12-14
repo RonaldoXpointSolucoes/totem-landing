@@ -20,6 +20,7 @@ import {
   Moon,
   Palette,
   Pencil,
+  Plus,
   RefreshCw,
   Search,
   Settings2,
@@ -58,6 +59,10 @@ import { ProductionListManagerModal } from "./ProductionListManagerModal";
 import { ProductionAnalyticsModal } from "./ProductionAnalyticsModal";
 import { ProductionTeamManagerModal } from "./ProductionTeamManagerModal";
 import { ProductionAuditLogModal } from "./ProductionAuditLogModal";
+import {
+  ManualProductionCardPayload,
+  ProductionCreateCardModal,
+} from "./ProductionCreateCardModal";
 import {
   ProductionQuickSpecModal,
   ProductionQuickSpecPatch,
@@ -138,6 +143,7 @@ export interface ProductionKanbanBoardProps {
     stageKey: ProductionStageKey,
     orderedOrderIds: string[]
   ) => Promise<void>;
+  onCreateCard?: (payload: ManualProductionCardPayload) => Promise<void>;
 }
 
 const TV_HIDE_EMPTY_KEY = "totem_production_tv_hide_empty_v1";
@@ -270,6 +276,7 @@ export function ProductionKanbanBoard({
   isSyncingOdoo = false,
   onSyncOdoo,
   onReorderColumn,
+  onCreateCard,
 }: ProductionKanbanBoardProps) {
   const activeColumns = useMemo<ProductionStageColumnDef[]>(
     () => filterFactoryVisibleColumns(columns),
@@ -354,6 +361,8 @@ export function ProductionKanbanBoard({
   const [showTeamManager, setShowTeamManager] = useState(false);
   const [showListManager, setShowListManager] = useState(false);
   const [listManagerFocusKey, setListManagerFocusKey] = useState<string | null>(null);
+  const [createCardInitialStage, setCreateCardInitialStage] =
+    useState<ProductionStageKey | null>(null);
 
   const isFileTransfer = (e: React.DragEvent) =>
     Array.from(e.dataTransfer?.types || []).includes("Files");
@@ -1031,6 +1040,20 @@ export function ProductionKanbanBoard({
                 </button>
               )}
 
+              {onCreateCard && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCreateCardInitialStage(activeColumns[0]?.key || "design")
+                  }
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-200 border-emerald-400/55 inline-flex items-center gap-1 cursor-pointer transition-all"
+                  title="Criar um novo card manualmente em qualquer lista e sincronizar no Odoo"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>+ Card</span>
+                </button>
+              )}
+
               {onSyncOdoo && (
                 <button
                   type="button"
@@ -1226,6 +1249,20 @@ export function ProductionKanbanBoard({
                   title="Atualizar pedidos"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-cyan-400" : ""}`} />
+                </button>
+              )}
+
+              {onCreateCard && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCreateCardInitialStage(activeColumns[0]?.key || "design")
+                  }
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-200 border-emerald-400/55 inline-flex items-center gap-1 cursor-pointer transition-all"
+                  title="Criar um novo card manualmente em qualquer lista e sincronizar no Odoo"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>+ Card</span>
                 </button>
               )}
 
@@ -1434,6 +1471,20 @@ export function ProductionKanbanBoard({
                 >
                   <Settings2 className="w-3.5 h-3.5" />
                   <span>Listas</span>
+                </button>
+              )}
+
+              {onCreateCard && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCreateCardInitialStage(activeColumns[0]?.key || "design")
+                  }
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-200 border-emerald-400/55 inline-flex items-center gap-1 cursor-pointer transition-all"
+                  title="Criar um novo card manualmente em qualquer lista e sincronizar no Odoo"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>+ Card</span>
                 </button>
               )}
 
@@ -1736,6 +1787,17 @@ export function ProductionKanbanBoard({
                     <span className="text-[10px] font-black text-slate-300 mr-0.5">
                       {totalColUnits} un.
                     </span>
+                    {onCreateCard && !tvMode && (
+                      <button
+                        type="button"
+                        onClick={() => setCreateCardInitialStage(stageCol.key)}
+                        className="inline-flex p-1 rounded-lg bg-emerald-600/25 hover:bg-emerald-500/45 border border-emerald-400/45 text-emerald-200 hover:text-white cursor-pointer transition-colors"
+                        title={`Criar novo card direto em "${stageCol.title}" (com sync Odoo)`}
+                        aria-label={`Adicionar card em ${stageCol.title}`}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     {!tvMode && onColumnsChange && (
                       <>
                         {colIdx > 0 && (
@@ -2167,6 +2229,17 @@ export function ProductionKanbanBoard({
         <ProductionAuditLogModal
           onClose={() => setShowLogsModal(false)}
           onSelectOrderId={(oid) => setActiveModalOrderId(oid)}
+        />
+      )}
+
+      {/* Modal de Criação Manual de Card + Sincronização Odoo */}
+      {createCardInitialStage && onCreateCard && (
+        <ProductionCreateCardModal
+          columns={activeColumns}
+          initialStageKey={createCardInitialStage}
+          teamMembers={teamMembers}
+          onClose={() => setCreateCardInitialStage(null)}
+          onCreateCard={onCreateCard}
         />
       )}
 

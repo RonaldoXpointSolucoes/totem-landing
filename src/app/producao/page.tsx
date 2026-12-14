@@ -47,6 +47,7 @@ import {
 import { ProductionWorkshopUserPublic } from "@/lib/production/productionUsers";
 import { ProductionKanbanBoard } from "@/components/production/ProductionKanbanBoard";
 import { ProductionUsersModal } from "@/components/production/ProductionUsersModal";
+import type { ManualProductionCardPayload } from "@/components/production/ProductionCreateCardModal";
 
 const OFFLINE_CACHE_KEY = "totem_production_orders_offline_cache_v1";
 const OPERATOR_STORAGE_KEY = "totem_production_operator_name";
@@ -925,6 +926,32 @@ export default function ProductionPwaPage() {
     } catch {}
   };
 
+  const handleCreateCard = async (payload: ManualProductionCardPayload) => {
+    const res = await fetch("/api/production/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok || !json.order) {
+      throw new Error(json?.error || "Não foi possível criar o card.");
+    }
+    setOrders((curr) => {
+      const filtered = curr.filter((o) => o.$id !== json.order.$id);
+      return payload.insertPosition === "top"
+        ? [json.order, ...filtered]
+        : [...filtered, json.order];
+    });
+    if (json.order.$id) knownIdsRef.current.add(json.order.$id);
+    setFeedbackMsg({
+      type: json.odooWarning ? "error" : "ok",
+      text: json.odooWarning
+        ? `✅ Card "${json.order.customer_name}" salvo na lista, porém com aviso Odoo: ${json.odooWarning}`
+        : `✅ ${json.message || `Card "${json.order.customer_name}" criado e sincronizado com o Odoo!`}`,
+    });
+    setTimeout(() => setFeedbackMsg(null), 5000);
+  };
+
   const handleLogout = async () => {
     await fetch("/api/production/auth", { method: "DELETE" });
     setIsAuthenticated(false);
@@ -1402,6 +1429,7 @@ export default function ProductionPwaPage() {
             onColumnsChange={handleSaveColumns}
             onDeleteColumn={handleDeleteColumn}
             onToggleColumnCollapsed={handleToggleColumnCollapsed}
+            onCreateCard={handleCreateCard}
           />
         )}
       </main>

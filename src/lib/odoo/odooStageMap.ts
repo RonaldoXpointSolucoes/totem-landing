@@ -517,6 +517,7 @@ export function buildOdooTaskCreatePayloadFromOrder(params: {
   priority: "0" | "1";
   description: string;
   date_deadline?: string;
+  tagNames: string[];
 } {
   const { order, targetStageKey, columns, sequence = 0 } = params;
   const stageId = resolveOdooStageIdForProductionStage(targetStageKey, columns);
@@ -543,8 +544,13 @@ export function buildOdooTaskCreatePayloadFromOrder(params: {
     exec?.trelloCard?.priority === "urgent" ||
     totalQty >= 2;
 
+  const isManualWorkshopCard =
+    parsedAddr?.manualImportSource === "manual_production_ui" ||
+    orderNumber.startsWith("MAN-");
   const qtyPrefix = totalQty > 1 ? `[${totalQty}x] ` : "";
-  const title = `${qtyPrefix}${customerName} (${orderNumber})`.slice(0, 180);
+  const title = isManualWorkshopCard
+    ? `${qtyPrefix}${customerName}`.slice(0, 180)
+    : `${qtyPrefix}${customerName} (${orderNumber})`.slice(0, 180);
 
   const itemLines = items.map((it, idx) => {
     const qty = Math.max(1, Number(it?.quantity) || 1);
@@ -572,18 +578,41 @@ export function buildOdooTaskCreatePayloadFromOrder(params: {
       ? exec.trelloCard.dueDate.slice(0, 10)
       : addBusinessDaysYmd(new Date().toISOString().slice(0, 10), 5);
 
-  const description = [
-    `<p><strong>Pedido Totem Pro:</strong> #${escapeHtmlBasic(orderNumber)}</p>`,
-    `<p><strong>Cliente:</strong> ${escapeHtmlBasic(customerName)}</p>`,
-    ship?.name ? `<p><strong>Envio:</strong> ${escapeHtmlBasic(ship.name)}</p>` : "",
-    addrParts ? `<p><strong>Endereço:</strong> ${escapeHtmlBasic(addrParts)}</p>` : "",
-    parsedAddr?.customerNotes
-      ? `<p><strong>Observações do Cliente:</strong> ${escapeHtmlBasic(parsedAddr.customerNotes)}</p>`
-      : "",
-    itemLines.length > 0 ? `<ul>${itemLines.join("")}</ul>` : "",
-  ]
-    .filter(Boolean)
-    .join("");
+  const richOdooHtml = typeof exec?.odooDescriptionHtml === "string" ? exec.odooDescriptionHtml.trim() : "";
+
+  const description =
+    richOdooHtml ||
+    [
+      `<p><strong>Pedido Totem Pro:</strong> #${escapeHtmlBasic(orderNumber)}</p>`,
+      `<p><strong>Cliente:</strong> ${escapeHtmlBasic(customerName)}</p>`,
+      ship?.name ? `<p><strong>Envio:</strong> ${escapeHtmlBasic(ship.name)}</p>` : "",
+      addrParts ? `<p><strong>Endereço:</strong> ${escapeHtmlBasic(addrParts)}</p>` : "",
+      parsedAddr?.customerNotes
+        ? `<p><strong>Observações do Cliente:</strong> ${escapeHtmlBasic(parsedAddr.customerNotes)}</p>`
+        : "",
+      itemLines.length > 0 ? `<ul>${itemLines.join("")}</ul>` : "",
+    ]
+      .filter(Boolean)
+      .join("");
+
+  const tagSet = new Set<string>();
+  if (Array.isArray(exec?.odooTagNames)) {
+    for (const t of exec.odooTagNames) {
+      const clean = String(t || "").trim();
+      if (clean) tagSet.add(clean);
+    }
+  } else {
+    const now = new Date();
+    const dm = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}`;
+    tagSet.add(dm);
+    if (totalQty >= 2) tagSet.add(`${totalQty} UNIDADES!`);
+    const readerJoin = items.map((it) => String(it?.reader_name || "").toLowerCase()).join(" ");
+    if (readerJoin.includes("leitor") && !readerJoin.includes("sem leitor")) tagSet.add("COM LEITOR");
+    if (readerJoin.includes("camera") || readerJoin.includes("câmera")) tagSet.add("com camera");
+    if (/sedex/i.test(String(ship?.name || ""))) tagSet.add("ENVIO SEDEX");
+    else if (/pac/i.test(String(ship?.name || ""))) tagSet.add("CORREIO PAC");
+    else if (/retirada/i.test(String(ship?.name || ""))) tagSet.add("RETIRADA NO LOCAL");
+  }
 
   return {
     name: title,
@@ -592,5 +621,6 @@ export function buildOdooTaskCreatePayloadFromOrder(params: {
     priority: isUrgent ? "1" : "0",
     description,
     date_deadline: deadlineDate,
+    tagNames: Array.from(tagSet),
   };
 }

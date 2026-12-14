@@ -491,6 +491,61 @@ export async function fetchOdooTaskById(taskId: number): Promise<OdooTaskRecord 
   return first ? normalizeRawOdooTask(first, tagMap) : null;
 }
 
+export async function resolveOdooTagIdsByNames(
+  tagNames: string[],
+  options?: { createMissing?: boolean }
+): Promise<number[]> {
+  const cleanNames = Array.from(
+    new Set(
+      (Array.isArray(tagNames) ? tagNames : [])
+        .map((n) => String(n || "").trim())
+        .filter((n) => n.length > 0 && n.length <= 60)
+    )
+  );
+  if (cleanNames.length === 0) return [];
+
+  const norm = (s: string) =>
+    String(s || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .trim()
+      .replace(/\.+$/, "");
+
+  const existingMap = await fetchOdooTaskTags();
+  const byNorm = new Map<string, number>();
+  for (const [id, name] of existingMap.entries()) {
+    const k = norm(name);
+    if (k && !byNorm.has(k)) byNorm.set(k, id);
+  }
+
+  const matchedIds = new Set<number>();
+  for (const rawName of cleanNames) {
+    const key = norm(rawName);
+    const existingId = byNorm.get(key);
+    if (existingId) {
+      matchedIds.add(existingId);
+      continue;
+    }
+    if (options?.createMissing !== false) {
+      try {
+        const createdId = await executeOdooKw<number>("project.tags", "create", [
+          { name: rawName },
+        ]);
+        const numId = Number(createdId);
+        if (Number.isInteger(numId) && numId > 0) {
+          matchedIds.add(numId);
+          byNorm.set(key, numId);
+        }
+      } catch (err: any) {
+        console.warn(`[ODOO] Não foi possível criar etiqueta "${rawName}":`, err?.message || err);
+      }
+    }
+  }
+
+  return Array.from(matchedIds);
+}
+
 export async function createOdooTask(fields: {
   name: string;
   stage_id?: number;
@@ -499,6 +554,7 @@ export async function createOdooTask(fields: {
   description?: string;
   date_deadline?: string | false;
   project_id?: number;
+  tag_ids?: number[];
 }): Promise<number> {
   const cfg = getOdooConnectionConfig();
   if (!cfg) throw new Error("ODOO_API_KEY não configurada.");
@@ -511,6 +567,9 @@ export async function createOdooTask(fields: {
     ...(fields.priority ? { priority: fields.priority } : {}),
     ...(fields.description !== undefined ? { description: fields.description } : {}),
     ...(fields.date_deadline ? { date_deadline: fields.date_deadline } : {}),
+    ...(Array.isArray(fields.tag_ids) && fields.tag_ids.length > 0
+      ? { tag_ids: [[6, 0, fields.tag_ids]] }
+      : {}),
   };
 
   const taskId = await executeOdooKw<number>("project.task", "create", [payload]);
