@@ -47,6 +47,16 @@ export interface ProductionCutFilePreview {
   createdAt?: string;
 }
 
+export interface ProductionOdooAttachmentPreview {
+  id: number;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  isImage: boolean;
+  url: string;
+  downloadUrl: string;
+}
+
 export interface ProductionOrderVisualSummary {
   totalUnits: number;
   isMultiUnit: boolean;
@@ -60,6 +70,14 @@ export interface ProductionOrderVisualSummary {
   attachmentsPreview: ProductionAttachmentPreview[];
   cutFileCount: number;
   cutFilesPreview: ProductionCutFilePreview[];
+  hasReader: boolean;
+  readerBadge: string;
+  hasCamera: boolean;
+  cameraBadge: string;
+  odooTags: string[];
+  rawOdooTags: string[];
+  odooDescriptionHtml: string;
+  odooAttachments: ProductionOdooAttachmentPreview[];
 }
 
 export function cleanDisplayLabel(text?: string | null): string {
@@ -664,6 +682,125 @@ export function extractProductionCardSummary(
 
   const cutFilesPreview = Array.from(cutFilesMap.values());
 
+  const execOrder = addr?.executionOrder || {};
+  const rawOdooTags: string[] = Array.isArray(execOrder?.odooTagNames)
+    ? execOrder.odooTagNames.map((t: any) => cleanDisplayLabel(String(t || ""))).filter(Boolean)
+    : [];
+
+  // Concatena fontes técnicas para extrair sinais de Leitor & Câmera mesmo em cards legados ou modificados
+  const combinedSignalsRaw = [
+    ...rawOdooTags,
+    ...items.map((it: any) => String(it?.reader_name || "")),
+    ...sheets.map((sh: any) => String(sh?.scannerSpecs || sh?.readerName || "")),
+    String(execOrder?.technicalSummary || ""),
+    String(customerNotes || ""),
+    String(execOrder?.odooDescriptionHtml || execOrder?.technicalHtml || "").replace(/<[^>]+>/g, " "),
+  ]
+    .filter(Boolean)
+    .join(" | ");
+
+  const normalizedSignals = combinedSignalsRaw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+  // Remove menções negativas explicitamente ("sem leitor", "sem espaço para camera", "s/ leitor")
+  const signalsWithoutNegatives = normalizedSignals
+    .replace(/\bsem\s+(?:espaco\s+(?:para|p\/)\s+)?(?:(?:pinpad|impressora)\s+(?:e|ou)\s+)?(?:leitor|camera)\b/gi, " ")
+    .replace(/\bsem\s+(?:leitor|camera)\b/gi, " ")
+    .replace(/\bs\/\s*(?:leitor|camera)\b/gi, " ");
+
+  const hasReaderSignal =
+    /\b(?:com\s+leitor|espaco\s*(?:para|p\/)?\s*leitor|p\/\s*leitor|leitor\s+(?:bematech|gebon|elgin|2d|qr|cod)|leitor:\s*inclus|leitor\s+incluso|\[.\]\s*leitor)\b/i.test(
+      signalsWithoutNegatives
+    ) ||
+    itemsSummary.some((it) => {
+      const rl = it.readerOrPinpadLabel.toLowerCase();
+      return (
+        rl.includes("leitor") &&
+        !rl.includes("sem leitor") &&
+        !rl.includes("s/ leitor")
+      );
+    });
+
+  const hasCameraSignal =
+    /\b(?:com\s+camera|para\s+camera|espaco\s*(?:para|p\/)?\s*camera|camera\s+embutida|logitech\s+brio|brio\s*100|camera:\s*inclus|camera\s+inclus|\[.\]\s*camera|webcam)\b/i.test(
+      signalsWithoutNegatives
+    );
+
+  let readerBadge = "";
+  if (hasReaderSignal) {
+    if (/leitor\s+bematech/i.test(signalsWithoutNegatives)) readerBadge = "com: Leitor Bematech";
+    else if (/leitor\s+gebon/i.test(signalsWithoutNegatives)) readerBadge = "com: Leitor Gebon";
+    else if (/espaco\s*(?:para|p\/)?\s*leitor/i.test(signalsWithoutNegatives)) readerBadge = "com: Espaço Leitor";
+    else readerBadge = "com: Leitor";
+  }
+
+  let cameraBadge = "";
+  if (hasCameraSignal) {
+    if (/logitech\s+brio|brio\s*100/i.test(signalsWithoutNegatives)) {
+      cameraBadge = /embutid/i.test(signalsWithoutNegatives)
+        ? "com: Câmera Embutida (Brio)"
+        : "com: Câmera Logitech Brio";
+    } else if (/camera\s+embutid|para\s+camera\s+embutid/i.test(signalsWithoutNegatives)) {
+      cameraBadge = "com: Câmera Embutida";
+    } else {
+      cameraBadge = "com: Câmera";
+    }
+  }
+
+  const odooTags = rawOdooTags.filter((tag) => {
+    const cleanTagNorm = tag
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .trim()
+      .toLowerCase()
+      .replace(/\.+$/, "");
+    if (!cleanTagNorm) return false;
+    // Ignora tags puramente de data (ex: "03/12", "11/12.") pois a data já aparece no topo do card
+    if (/^\d{1,2}\/\d{1,2}(?:\/\d{2,4})?$/.test(cleanTagNorm)) return false;
+    // Ignora redundância pura de quantidade/modo quando já destacados em pílulas principais
+    if (/^\d+\s*unidades?!?$/.test(cleanTagNorm)) return false;
+    if (/^\(?so\s*gabinete\)?$/.test(cleanTagNorm)) return false;
+    if (hasReaderSignal && /^com\s+leitor$/.test(cleanTagNorm)) return false;
+    if (hasCameraSignal && /^com\s+camera$/.test(cleanTagNorm)) return false;
+    return true;
+  });
+
+  const odooAttachments: ProductionOdooAttachmentPreview[] = Array.isArray(execOrder?.odooAttachments)
+    ? execOrder.odooAttachments
+        .filter((att: any) => att && (att.url || att.id))
+        .map((att: any) => {
+          const id = Number(att.id || 0);
+          const mimeType = String(att.mimeType || att.mimetype || "application/octet-stream");
+          const fileName = String(att.fileName || att.name || `anexo-odoo-${id}`);
+          const isImage =
+            typeof att.isImage === "boolean"
+              ? att.isImage
+              : (mimeType.startsWith("image/") && !mimeType.includes("svg")) ||
+                /\.(png|jpe?g|webp|gif|bmp)$/i.test(fileName);
+          const url = String(att.url || (id > 0 ? `/api/production/odoo/image?id=${id}` : ""));
+          const downloadUrl = String(
+            att.downloadUrl || (id > 0 ? `/api/production/odoo/image?id=${id}&download=1` : url)
+          );
+          return {
+            id,
+            fileName,
+            mimeType,
+            fileSize: Math.max(0, Number(att.fileSize || 0)),
+            isImage,
+            url,
+            downloadUrl,
+          };
+        })
+    : [];
+
+  const odooDescriptionHtml = String(
+    execOrder?.odooDescriptionHtml || execOrder?.technicalHtml || ""
+  ).trim();
+
+  const totalAttachmentCount = attachmentsPreview.length + odooAttachments.filter((a) => a.isImage).length;
+
   return {
     totalUnits,
     isMultiUnit: totalUnits > 1,
@@ -673,9 +810,17 @@ export function extractProductionCardSummary(
     itemsSummary,
     hasAnyAlert,
     customerNotes,
-    attachmentCount: attachmentsPreview.length,
+    attachmentCount: totalAttachmentCount,
     attachmentsPreview,
     cutFileCount: cutFilesPreview.length,
     cutFilesPreview,
+    hasReader: hasReaderSignal,
+    readerBadge,
+    hasCamera: hasCameraSignal,
+    cameraBadge,
+    odooTags,
+    rawOdooTags,
+    odooDescriptionHtml,
+    odooAttachments,
   };
 }

@@ -41,6 +41,12 @@ import {
   updateOdooTask,
 } from "./odooClient";
 import {
+  OdooAttachmentRecord,
+  extractInlineWebImageIdsFromHtml,
+  fetchOdooAttachmentsForTasks,
+  rewriteOdooDescriptionHtmlImages,
+} from "./odooAttachments";
+import {
   ODOO_ACTIVE_WORKSHOP_STAGE_IDS,
   buildOdooTaskCreatePayloadFromOrder,
   mapOdooStageToProductionStage,
@@ -271,8 +277,27 @@ export async function syncProductionBoardWithOdoo(options?: {
   let reorderedCount = 0;
   let linkedArchiveCount = 0;
 
+  // Pré-processa HTML (reescrevendo `/web/image/{id}` para proxy autenticado) e busca anexos do Odoo em lote
+  const rewrittenDescByTaskId = new Map<number, string>();
+  const inlineIdsByTask = new Map<number, number[]>();
+  for (const task of activeOdooTasks) {
+    const rewritten = rewriteOdooDescriptionHtmlImages(task.descriptionHtml || "");
+    rewrittenDescByTaskId.set(task.id, rewritten.html);
+    if (rewritten.inlineImageIds.length > 0) {
+      inlineIdsByTask.set(task.id, rewritten.inlineImageIds);
+    }
+  }
+  const attachmentsByTaskId = await fetchOdooAttachmentsForTasks(
+    activeOdooTasks.map((t) => t.id),
+    inlineIdsByTask
+  );
+
   // 1. Processa todos os cards ATIVOS do Odoo primeiro (prioridade máxima de vínculo)
   for (const task of activeOdooTasks) {
+    const rewrittenOdooHtml = rewrittenDescByTaskId.get(task.id) || "";
+    const taskAttachments: OdooAttachmentRecord[] = attachmentsByTaskId.get(task.id) || [];
+    const nextOdooTags = Array.isArray(task.tagNames) ? task.tagNames : [];
+
     const targetStageKey = mapOdooStageToProductionStage(
       task.stageId,
       task.stageName,
@@ -327,7 +352,22 @@ export async function syncProductionBoardWithOdoo(options?: {
         (Number(prevExec.sortOrder) !== columnRank ||
           String(prevExec.odooPriority || "") !== task.priority);
 
-      if (allowStageFromOdoo || metaLinkMissingOrChanged || rankChanged) {
+      const prevTagsJson = JSON.stringify(
+        Array.isArray(prevExec.odooTagNames) ? prevExec.odooTagNames : []
+      );
+      const nextTagsJson = JSON.stringify(nextOdooTags);
+      const prevOdooHtml = String(prevExec.odooDescriptionHtml || "");
+      const prevOdooAttJson = JSON.stringify(
+        Array.isArray(prevExec.odooAttachments) ? prevExec.odooAttachments : []
+      );
+      const nextOdooAttJson = JSON.stringify(taskAttachments);
+
+      const odooMirrorChanged =
+        prevTagsJson !== nextTagsJson ||
+        prevOdooHtml !== rewrittenOdooHtml ||
+        prevOdooAttJson !== nextOdooAttJson;
+
+      if (allowStageFromOdoo || metaLinkMissingOrChanged || rankChanged || odooMirrorChanged) {
         let baseAddrForPatch = prevAddr;
         if (allowStageFromOdoo && wipSnapshot) {
           baseAddrForPatch = applyStageTransitionTelemetry(prevAddr, {
@@ -353,6 +393,13 @@ export async function syncProductionBoardWithOdoo(options?: {
                   odooPriority: task.priority,
                   sortOrder: columnRank,
                 }
+              : {}),
+            // Espelho fiel de etiquetas, descrição HTML e fotos do card do Odoo (nunca apaga dados/anexos locais)
+            odooTagNames: nextOdooTags,
+            odooDescriptionHtml: rewrittenOdooHtml,
+            odooAttachments: taskAttachments,
+            ...(!prevExec.technicalHtml && rewrittenOdooHtml
+              ? { technicalHtml: rewrittenOdooHtml }
               : {}),
             odooSyncedAt: new Date().toISOString(),
             // Backfill de prazo apenas quando ainda não houver prazo salvo localmente nem proteção local
@@ -443,7 +490,10 @@ export async function syncProductionBoardWithOdoo(options?: {
         odooPriority: task.priority,
         sortOrder: columnRank,
         odooSyncedAt: nowIso,
-        technicalHtml: task.descriptionHtml || "",
+        odooTagNames: Array.isArray(task.tagNames) ? task.tagNames : [],
+        odooDescriptionHtml: rewrittenOdooHtml,
+        odooAttachments: taskAttachments,
+        technicalHtml: rewrittenOdooHtml || task.descriptionHtml || "",
         trelloCard: {
           assignedOperator: "",
           priority: parsed.priority,
@@ -565,15 +615,22 @@ export async function syncProductionBoardWithOdoo(options?: {
       const archiveMatch = findMatchingOrderForTaskInList(order, nonActiveOdooTasks);
       if (archiveMatch) linkedArchiveCount++;
 
-      // Se já está em dispatched/shipped/delivered, apenas garante o vínculo `odooTaskId` se achou no arquivo
+      // Se já está em dispatched/shipped/delivered, garante o vínculo e espelho de etiquetas/descrição do Odoo se achou no arquivo
       const prevAddr = safeParseJson(order.delivery_address || order.delivery_address_json);
       if (currentStageKey === "dispatched" && (status === "shipped" || status === "delivered")) {
-        if (archiveMatch && !prevAddr?.executionOrder?.odooTaskId) {
+        const archiveMissingMirror =
+          archiveMatch &&
+          (!prevAddr?.executionOrder?.odooTaskId ||
+            !Array.isArray(prevAddr?.executionOrder?.odooTagNames));
+        if (archiveMissingMirror && archiveMatch) {
+          const rewrittenArch = rewriteOdooDescriptionHtmlImages(archiveMatch.descriptionHtml || "");
           const patched = mergeProductionExecutionPatch(prevAddr, {
             executionOrderPatch: {
               odooTaskId: archiveMatch.id,
               odooStageId: archiveMatch.stageId,
               odooStageName: archiveMatch.stageName,
+              odooTagNames: Array.isArray(archiveMatch.tagNames) ? archiveMatch.tagNames : [],
+              ...(rewrittenArch.html ? { odooDescriptionHtml: rewrittenArch.html } : {}),
               odooSyncedAt: new Date().toISOString(),
             },
           });
@@ -628,6 +685,14 @@ export async function syncProductionBoardWithOdoo(options?: {
                 odooTaskId: archiveMatch.id,
                 odooStageId: archiveMatch.stageId,
                 odooStageName: archiveMatch.stageName,
+                odooTagNames: Array.isArray(archiveMatch.tagNames) ? archiveMatch.tagNames : [],
+                ...(archiveMatch.descriptionHtml
+                  ? {
+                      odooDescriptionHtml: rewriteOdooDescriptionHtmlImages(
+                        archiveMatch.descriptionHtml
+                      ).html,
+                    }
+                  : {}),
               }
             : {}),
           odooSyncedAt: new Date().toISOString(),

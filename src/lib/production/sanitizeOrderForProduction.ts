@@ -240,6 +240,11 @@ function scrubStringsDeep(input: unknown): any {
     if (
       k === "url" ||
       k === "downloadUrl" ||
+      k === "proxyUrl" ||
+      k === "mimeType" ||
+      k === "mimetype" ||
+      k === "fileName" ||
+      k === "extension" ||
       k === "id" ||
       k === "$id" ||
       k === "bucketId" ||
@@ -253,7 +258,7 @@ function scrubStringsDeep(input: unknown): any {
       out[k] = v;
       continue;
     }
-    if (k === "technicalHtml") {
+    if (k === "technicalHtml" || k === "odooDescriptionHtml") {
       out[k] = scrubFactorySensitiveHtml(v);
       continue;
     }

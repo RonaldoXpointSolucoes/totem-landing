@@ -27,11 +27,13 @@ import {
   Play,
   Plus,
   Printer,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Save,
   Send,
   Square,
+  Tag,
   Trash2,
   Truck,
   Upload,
@@ -41,6 +43,7 @@ import {
   Wrench,
   X,
   XCircle,
+  ZoomIn,
 } from "lucide-react";
 import {
   SanitizedProductionOrder,
@@ -192,7 +195,12 @@ const QUICK_PRINTER_OPTIONS = [
 
 const QUICK_READER_OPTIONS = [
   "Sem leitor / Padrão",
+  "Com Leitor",
+  "Com Leitor + Câmera Embutida",
+  "Espaço p/ Leitor",
+  "Leitor Bematech",
   "Leitor QR Code 2D Embutido",
+  "Espaço Câmera Logitech Brio 100",
   "Suporte Pinpad Universal",
   "Leitor QR + Suporte Pinpad",
 ];
@@ -1293,6 +1301,54 @@ export function ProductionOrderModal({
                 className="w-full px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-700 focus:border-amber-400 text-white font-bold text-xs resize-y focus:outline-none"
               />
             </div>
+
+            {/* Faixa Destacada: Etiquetas do Odoo + Acessórios Leitor / Câmera */}
+            {(summary.rawOdooTags.length > 0 ||
+              summary.hasReader ||
+              summary.hasCamera ||
+              Number(exec?.odooTaskId) > 0) && (
+              <div className="p-3 rounded-xl bg-slate-900/90 border border-indigo-500/35 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-indigo-300 inline-flex items-center gap-1.5">
+                    <Tag className="w-3.5 h-3.5 shrink-0" />
+                    <span>Etiquetas & Acessórios do Card (Odoo)</span>
+                  </span>
+                  {Number(exec?.odooTaskId) > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 font-mono text-[10px] font-bold">
+                      Odoo #{exec.odooTaskId}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {summary.hasReader && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-500/25 border border-purple-400/65 text-purple-100 text-[11px] font-black shadow-xs">
+                      <QrCode className="w-3.5 h-3.5 shrink-0" />
+                      <span>{summary.readerBadge}</span>
+                    </span>
+                  )}
+                  {summary.hasCamera && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-fuchsia-500/25 border border-fuchsia-400/65 text-fuchsia-100 text-[11px] font-black shadow-xs">
+                      <Camera className="w-3.5 h-3.5 shrink-0" />
+                      <span>{summary.cameraBadge}</span>
+                    </span>
+                  )}
+                  {summary.rawOdooTags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="px-2 py-0.5 rounded-md bg-slate-950 border border-slate-700 text-slate-100 text-[11px] font-bold"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                  {summary.rawOdooTags.length === 0 && !summary.hasReader && !summary.hasCamera && (
+                    <span className="text-[11px] text-slate-400">
+                      Nenhuma etiqueta adicional registrada no Odoo.
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Cronômetro de Trabalho, Data de Início, Equipe no Cartão & Previsão Preditiva */}
@@ -2651,6 +2707,152 @@ export function ProductionOrderModal({
               </div>
             )}
           </div>
+
+          {/* Descrição Rica, Tabelas & Fotos Originais do Card no Odoo */}
+          {(summary.odooDescriptionHtml ||
+            summary.odooAttachments.length > 0 ||
+            summary.rawOdooTags.length > 0 ||
+            Number(exec?.odooTaskId) > 0) && (
+            <div className="p-4 rounded-2xl bg-slate-950 border border-indigo-500/40 space-y-3.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="font-black uppercase text-[11px] text-indigo-300 flex items-center gap-1.5">
+                  <Camera className="w-4 h-4 shrink-0" />
+                  <span>
+                    Descrição, Ficha & Fotos do Card no Odoo (
+                    {summary.odooAttachments.length})
+                  </span>
+                </span>
+                <span className="text-[10px] font-semibold text-slate-400">
+                  Clique em qualquer imagem do Odoo para ampliar em tela cheia
+                </span>
+              </div>
+
+              {/* Etiquetas completas do card no Odoo */}
+              {(summary.rawOdooTags.length > 0 || summary.hasReader || summary.hasCamera) && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {summary.hasReader && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-purple-500/20 border border-purple-400/60 text-purple-200 text-[11px] font-black">
+                      <QrCode className="w-3 h-3 shrink-0" />
+                      <span>{summary.readerBadge}</span>
+                    </span>
+                  )}
+                  {summary.hasCamera && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-fuchsia-500/20 border border-fuchsia-400/60 text-fuchsia-200 text-[11px] font-black">
+                      <Camera className="w-3 h-3 shrink-0" />
+                      <span>{summary.cameraBadge}</span>
+                    </span>
+                  )}
+                  {summary.rawOdooTags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700 text-slate-200 text-[11px] font-bold"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Descrição HTML completa do card no Odoo (tabelas, textos e imagens inline via proxy autenticado) */}
+              {summary.odooDescriptionHtml ? (
+                <div
+                  onClick={(e) => {
+                    const img = (e.target as HTMLElement | null)?.closest("img");
+                    if (img && img.src) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onZoomPhoto(
+                        img.src,
+                        img.alt || `Imagem do card Odoo (${order.customer_name})`
+                      );
+                    }
+                  }}
+                  className="rounded-xl bg-white text-slate-900 p-3.5 sm:p-4 border border-slate-300 dark:border-slate-700 overflow-x-auto shadow-inner text-xs leading-relaxed [&_img]:max-w-full [&_img]:max-h-[420px] [&_img]:h-auto [&_img]:rounded-xl [&_img]:border [&_img]:border-slate-200 [&_img]:my-2 [&_img]:shadow-sm [&_img]:cursor-zoom-in [&_table]:w-full [&_table]:border-collapse [&_table]:my-2 [&_td]:border [&_td]:border-slate-300 [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-slate-300 [&_th]:px-2.5 [&_th]:py-1.5 [&_a]:text-cyan-700 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+                  dangerouslySetInnerHTML={{
+                    __html: scrubFactorySensitiveHtml(summary.odooDescriptionHtml),
+                  }}
+                />
+              ) : (
+                <p className="text-[11px] text-slate-400 italic">
+                  Este card do Odoo não possui descrição textual adicional.
+                </p>
+              )}
+
+              {/* Galeria de Anexos & Fotos Diretos do Card no Odoo */}
+              {summary.odooAttachments.length > 0 && (
+                <div className="space-y-2 pt-1">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-300 block">
+                    Galeria de Fotos & Anexos do Odoo ({summary.odooAttachments.length})
+                  </span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {summary.odooAttachments.map((att) =>
+                      att.isImage ? (
+                        <div
+                          key={`odoo_att_${att.id}`}
+                          className="group relative rounded-xl overflow-hidden bg-slate-900 border border-slate-700 hover:border-indigo-400 transition-all"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onZoomPhoto(att.url, att.fileName)}
+                            className="w-full block text-left cursor-zoom-in"
+                            title={`Ampliar imagem: ${att.fileName}`}
+                          >
+                            <img
+                              src={att.url}
+                              alt={att.fileName}
+                              loading="lazy"
+                              className="w-full h-32 object-cover bg-white"
+                            />
+                            <span className="absolute top-1.5 right-1.5 p-1 rounded-md bg-slate-900/80 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                              <ZoomIn className="w-3.5 h-3.5" />
+                            </span>
+                          </button>
+                          <div className="px-2 py-1.5 flex items-center justify-between gap-1.5 bg-slate-950/90 border-t border-slate-800">
+                            <span className="text-[10px] text-slate-300 truncate font-semibold">
+                              {att.fileName}
+                            </span>
+                            <a
+                              href={att.downloadUrl}
+                              download={att.fileName}
+                              onClick={(e) => e.stopPropagation()}
+                              className="p-1 rounded bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white shrink-0"
+                              title={`Baixar ${att.fileName}`}
+                            >
+                              <Download className="w-3 h-3" />
+                            </a>
+                          </div>
+                        </div>
+                      ) : (
+                        <a
+                          key={`odoo_att_${att.id}`}
+                          href={att.downloadUrl}
+                          download={att.fileName}
+                          className="p-3 rounded-xl bg-slate-900 border border-slate-700 hover:border-indigo-400 flex flex-col justify-between gap-2 text-slate-200 transition-all"
+                          title={`Baixar anexo do Odoo: ${att.fileName}`}
+                        >
+                          <div className="flex items-start gap-2">
+                            <FileText className="w-5 h-5 text-indigo-300 shrink-0" />
+                            <span className="text-[11px] font-bold break-words line-clamp-2">
+                              {att.fileName}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-slate-400">
+                            <span>
+                              {att.fileSize > 0 ? formatFileBytesShort(att.fileSize) : "Anexo"}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-indigo-300 font-black">
+                              <Download className="w-3 h-3" />
+                              Baixar
+                            </span>
+                          </div>
+                        </a>
+                      )
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Instruções O.S. + Fotos/Vídeos da Execução */}
           <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">

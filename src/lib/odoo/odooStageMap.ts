@@ -202,6 +202,9 @@ export interface ParsedOdooTaskOrderPayload {
   monitorName: string;
   printerName: string;
   readerName: string;
+  hasReader?: boolean;
+  hasCamera?: boolean;
+  odooTagNames?: string[];
   isKit: boolean;
   hasMonitorInKit: boolean;
   hasPrinterInKit: boolean;
@@ -430,6 +433,44 @@ export function parseOdooTaskIntoOrderPayload(
     cleanDesc ? `\n${cleanDesc}` : ""
   }`.slice(0, 1800);
 
+  // Refina leitura combinada de Leitor + Câmera sem perda quando ambos estão nas etiquetas/descrição
+  const strippedNegatives = low
+    .replace(/\bsem\s+(?:espaco\s+(?:para|p\/)\s+)?(?:leitor|pinpad|camera|impressora)\b/gi, " ")
+    .replace(/\bs\/\s*(?:leitor|camera|impressora)\b/gi, " ");
+  const hasReader =
+    /\b(?:com\s+leitor|espaco\s*p\/?\s*leitor|p\/\s*leitor|leitor\s+(?:bematech|gebon|elgin|2d|qr|cod)|leitor:\s*incluso|\[.\]\s*leitor)\b/i.test(
+      strippedNegatives
+    ) || /\bleitor\b/i.test(strippedNegatives);
+  const hasCamera =
+    /\b(?:com\s+camera|para\s+camera|espaco\s*(?:para|p\/)?\s*camera|camera\s+embutida|logitech\s+brio|brio\s*100|camera:\s*inclus|\[.\]\s*camera|webcam)\b/i.test(
+      strippedNegatives
+    );
+
+  const readerDetail = /leitor\s+bematech/i.test(strippedNegatives)
+    ? "Espaço Leitor Bematech"
+    : /leitor\s+gebon/i.test(strippedNegatives)
+    ? "Leitor Gebon"
+    : /espaco\s*p\/?\s*leitor/i.test(strippedNegatives)
+    ? "Espaço p/ Leitor"
+    : hasReader
+    ? "Com Leitor"
+    : "";
+
+  const cameraDetail = /logitech\s+brio/i.test(strippedNegatives)
+    ? /embutid/i.test(strippedNegatives)
+      ? "Câmera Embutida (Brio 100)"
+      : "Câmera Logitech Brio 100"
+    : /camera\s+embutid|para\s+camera\s+embutid/i.test(strippedNegatives)
+    ? "Câmera Embutida"
+    : hasCamera
+    ? "Com Câmera"
+    : "";
+
+  const combinedAccessories = [readerDetail, cameraDetail].filter(Boolean);
+  if (combinedAccessories.length > 0) {
+    readerName = combinedAccessories.join(" + ");
+  }
+
   return {
     orderNumber: `TOT-2026-OD${task.id}`,
     customerName: task.name.slice(0, 128),
@@ -439,6 +480,9 @@ export function parseOdooTaskIntoOrderPayload(
     monitorName,
     printerName,
     readerName,
+    hasReader,
+    hasCamera,
+    odooTagNames: Array.isArray(task.tagNames) ? task.tagNames : [],
     isKit,
     hasMonitorInKit,
     hasPrinterInKit,

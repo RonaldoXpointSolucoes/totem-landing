@@ -523,19 +523,37 @@ body {
 .admin-light .bg-purple-500\/10,
 .admin-light .bg-purple-500\/15,
 .admin-light .bg-purple-500\/20,
+.admin-light .bg-purple-500\/25,
 .admin-light [class*="bg-purple-950"] {
   background-color: #faf5ff !important;
   color: #7e22ce !important;
-  border-color: #e9d5ff !important;
+  border-color: #d8b4fe !important;
 }
 .admin-light [class*="bg-purple-950"] p,
 .admin-light [class*="bg-purple-950"] strong {
   color: #0f172a !important;
 }
+.admin-light .text-purple-100,
 .admin-light .text-purple-200,
 .admin-light .text-purple-300,
 .admin-light .text-purple-400 {
   color: #7e22ce !important;
+}
+
+.admin-light .bg-fuchsia-500\/10,
+.admin-light .bg-fuchsia-500\/15,
+.admin-light .bg-fuchsia-500\/20,
+.admin-light .bg-fuchsia-500\/25,
+.admin-light [class*="bg-fuchsia-950"] {
+  background-color: #fdf4ff !important;
+  color: #a21caf !important;
+  border-color: #f0abfc !important;
+}
+.admin-light .text-fuchsia-100,
+.admin-light .text-fuchsia-200,
+.admin-light .text-fuchsia-300,
+.admin-light .text-fuchsia-400 {
+  color: #a21caf !important;
 }
 
 .admin-light .bg-blue-500\/10,
