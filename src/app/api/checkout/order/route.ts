@@ -39,6 +39,7 @@ interface RequestBody {
   shippingCents?: number;
   couponCode?: string;
   campaignTracking?: CampaignTrackingData;
+  adsAttribution?: Record<string, unknown>;
   items: {
     id?: string;
     modelId: string;
@@ -589,6 +590,24 @@ export async function POST(req: Request) {
       paymentMethod === "credit_card"
         ? Math.max(1, Math.min(10, Math.round(Number(body.selectedInstallments) || 1)))
         : undefined;
+    const rawAttr = body.adsAttribution && typeof body.adsAttribution === "object" ? body.adsAttribution : null;
+    const compactAdsAttribution = rawAttr
+      ? {
+          isGoogleAdsOrigin: Boolean(rawAttr.isGoogleAdsOrigin),
+          gclid: rawAttr.gclid ? String(rawAttr.gclid).slice(0, 140) : undefined,
+          gbraid: rawAttr.gbraid ? String(rawAttr.gbraid).slice(0, 140) : undefined,
+          wbraid: rawAttr.wbraid ? String(rawAttr.wbraid).slice(0, 140) : undefined,
+          gadSource: rawAttr.gadSource ? String(rawAttr.gadSource).slice(0, 32) : undefined,
+          gadCampaignId: rawAttr.gadCampaignId ? String(rawAttr.gadCampaignId).slice(0, 40) : undefined,
+          utmSource: rawAttr.utmSource ? String(rawAttr.utmSource).slice(0, 80) : undefined,
+          utmMedium: rawAttr.utmMedium ? String(rawAttr.utmMedium).slice(0, 80) : undefined,
+          utmCampaign: rawAttr.utmCampaign ? String(rawAttr.utmCampaign).slice(0, 120) : undefined,
+          utmTerm: rawAttr.utmTerm ? String(rawAttr.utmTerm).slice(0, 120) : undefined,
+          firstTouchAt: rawAttr.firstTouchAt ? String(rawAttr.firstTouchAt).slice(0, 40) : undefined,
+          firstTouchSource: rawAttr.firstTouchSource ? String(rawAttr.firstTouchSource).slice(0, 60) : undefined,
+        }
+      : undefined;
+
     let appwriteResult: { orderId: string; orderNumber: string } | null = null;
     try {
       appwriteResult = await saveOrderWithSnapshot({
@@ -599,6 +618,9 @@ export async function POST(req: Request) {
           basePixTotalCents,
           safeCardTotalCents,
           ...(clampedInstallments ? { selectedInstallments: clampedInstallments } : {}),
+          ...(body.sessionId ? { originSessionId: String(body.sessionId).slice(0, 80) } : {}),
+          ...(compactAdsAttribution ? { adsAttribution: compactAdsAttribution } : {}),
+          ...(body.campaignTracking ? { campaignTracking: body.campaignTracking } : {}),
         } as any,
         shippingMethod: selectedShippingInfo,
         couponCode: appliedCouponCode,

@@ -417,8 +417,168 @@ function buildGoogleAdsCustomSignals(
   };
 }
 
+function buildDynamicRemarketingParams(
+  pagetype: "home" | "product" | "cart" | "purchase" | "other",
+  items: Record<string, unknown>[],
+  valueNumber?: number
+): Record<string, unknown> {
+  const prodIds = items
+    .map((it) => String(it.item_id || "").trim())
+    .filter(Boolean);
+  return {
+    ecomm_pagetype: pagetype,
+    ...(prodIds.length > 0 ? { ecomm_prodid: prodIds.length === 1 ? prodIds[0] : prodIds } : {}),
+    ...(typeof valueNumber === "number" && Number.isFinite(valueNumber)
+      ? { ecomm_totalvalue: Number(valueNumber.toFixed(2)) }
+      : {}),
+  };
+}
+
+function buildAdsTransactionId(prefix: string, seed?: string, windowMs = 5000): string {
+  const sid = getOrCreateSessionId().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 18);
+  const bucket = Math.floor(Date.now() / Math.max(1000, windowMs));
+  const cleanSeed = seed ? `_${seed.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 14)}` : "";
+  return `${prefix}_${sid}${cleanSeed}_${bucket}`;
+}
+
+interface GoogleAdsConversionDispatchInput {
+  label: string;
+  value: number;
+  currency: string;
+  transactionId: string;
+  items: Record<string, unknown>[];
+  userData: ReturnType<typeof extractUserData>;
+  customSignals: Record<string, unknown>;
+  remarketingParams?: Record<string, unknown>;
+  transportType?: "beacon";
+  onFlushed?: () => void;
+}
+
 /**
- * Disparo padronizado para o dataLayer do Google Tag Manager
+ * Dispatcher canônico e deduplicado para conversões do Google Ads (AW-944115229)
+ * com Enhanced Conversions, Dynamic Remarketing e callback anti-abandono WebView.
+ */
+function sendGoogleAdsConversion(input: GoogleAdsConversionDispatchInput): void {
+  const {
+    label,
+    value,
+    currency,
+    transactionId,
+    items,
+    userData,
+    customSignals,
+    remarketingParams,
+    transportType,
+    onFlushed,
+  } = input;
+
+  let flushed = false;
+  const finishOnce = () => {
+    if (flushed) return;
+    flushed = true;
+    onFlushed?.();
+  };
+
+  if (typeof window === "undefined" || typeof window.gtag !== "function" || !pixelConfig.googleAdsId || !label) {
+    finishOnce();
+    return;
+  }
+
+  let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+  if (onFlushed) {
+    fallbackTimer = setTimeout(finishOnce, 320);
+  }
+
+  const completeCallback = () => {
+    if (fallbackTimer) clearTimeout(fallbackTimer);
+    finishOnce();
+  };
+
+  window.gtag("event", "conversion", {
+    send_to: `${pixelConfig.googleAdsId}/${label}`,
+    value: Number(Number(value || 0).toFixed(2)),
+    currency: currency || "BRL",
+    transaction_id: transactionId,
+    items,
+    ...(userData ? { user_data: userData } : {}),
+    ...customSignals,
+    ...(remarketingParams || {}),
+    ...(transportType ? { transport_type: transportType } : {}),
+    ...(onFlushed ? { event_callback: completeCallback, event_timeout: 320 } : {}),
+  });
+}
+
+let lastSpaPageViewRoute = "";
+let lastSpaPageViewTs = 0;
+
+function inferRemarketingPageType(pathname: string): "home" | "product" | "cart" | "purchase" | "other" {
+  if (pathname === "/") return "home";
+  if (pathname.startsWith("/monte-seu-totem") || pathname.startsWith("/configurador")) return "product";
+  if (pathname.startsWith("/carrinho") || pathname.startsWith("/cart") || pathname.startsWith("/checkout")) return "cart";
+  if (pathname.startsWith("/retorno")) return "purchase";
+  return "other";
+}
+
+/**
+ * Envia page_view deduplicado para GA4, Google Ads Remarketing, Meta Pixel e TikTok Pixel em navegações SPA
+ */
+export function trackSpaPageView(pathname: string, fullRoute?: string): void {
+  if (typeof window === "undefined" || !pathname) return;
+  if (
+    pathname.startsWith("/admin") ||
+    pathname.startsWith("/producao") ||
+    pathname.startsWith("/vendedor") ||
+    pathname.startsWith("/influenciador") ||
+    pathname.startsWith("/login") ||
+    pathname.startsWith("/api")
+  ) {
+    return;
+  }
+
+  const normalizedRoute = fullRoute || pathname;
+  const now = Date.now();
+  if (lastSpaPageViewRoute === normalizedRoute && now - lastSpaPageViewTs < 2500) {
+    return;
+  }
+  lastSpaPageViewRoute = normalizedRoute;
+  lastSpaPageViewTs = now;
+
+  const gaRoutePayload = {
+    page_path: normalizedRoute,
+    page_title: typeof document !== "undefined" ? document.title : "Totem Pro",
+    page_location: window.location.href,
+  };
+
+  pushToGtmDataLayer("totem_page_view", gaRoutePayload);
+
+  if (typeof window.gtag === "function") {
+    if (pixelConfig.gaMeasurementId) {
+      window.gtag("event", "page_view", {
+        send_to: pixelConfig.gaMeasurementId,
+        ...gaRoutePayload,
+      });
+    }
+    if (pixelConfig.googleAdsId) {
+      const rmktItems = buildEnhancedEcommerceItems({});
+      const rmktType = inferRemarketingPageType(pathname);
+      window.gtag("event", "page_view", {
+        send_to: pixelConfig.googleAdsId,
+        ...gaRoutePayload,
+        ...buildDynamicRemarketingParams(rmktType, rmktItems),
+      });
+    }
+  }
+
+  if (typeof window.fbq === "function") {
+    window.fbq("track", "PageView");
+  }
+  if (window.ttq && typeof window.ttq.page === "function") {
+    window.ttq.page();
+  }
+}
+
+/**
+ * Disparo padronizado para o dataLayer de telemetria
  */
 function pushToGtmDataLayer(gtmEvent: string, eventData: Record<string, unknown>): void {
   if (typeof window === "undefined") return;
@@ -440,7 +600,8 @@ function pushToGtmDataLayer(gtmEvent: string, eventData: Record<string, unknown>
  */
 function dispatchToAdPlatforms(
   eventName: AnalyticsEventType,
-  metadata?: Record<string, unknown>
+  metadata?: Record<string, unknown>,
+  onFlushed?: () => void
 ): void {
   if (typeof window === "undefined") return;
 
@@ -466,19 +627,13 @@ function dispatchToAdPlatforms(
     }
   }
 
+  const gaTarget = pixelConfig.gaMeasurementId ? { send_to: pixelConfig.gaMeasurementId } : {};
+
   // --- 1. GOOGLE TAG MANAGER (dataLayer) & GOOGLE ADS / GA4 (gtag.js) ---
   switch (eventName) {
     case ANALYTICS_EVENTS.VIEW_HOME:
-      pushToGtmDataLayer("page_view", {
-        page_title: document.title,
-        page_location: window.location.href,
-      });
-      if (typeof window.gtag === "function") {
-        window.gtag("event", "page_view", {
-          page_title: document.title,
-          page_location: window.location.href,
-        });
-      }
+      // Evita page_view duplicado quando RouteWatcherInner já notificou "/" na montagem SPA
+      trackSpaPageView(window.location.pathname || "/", `${window.location.pathname || "/"}${window.location.search || ""}`);
       break;
 
     case ANALYTICS_EVENTS.START_CONFIGURATOR:
@@ -488,6 +643,7 @@ function dispatchToAdPlatforms(
       });
       if (typeof window.gtag === "function") {
         window.gtag("event", "select_content", {
+          ...gaTarget,
           content_type: "configurator",
           item_id: data.modelId,
         });
@@ -508,7 +664,16 @@ function dispatchToAdPlatforms(
         ecommerce: { currency, value: valueNumber, items },
       });
       if (typeof window.gtag === "function") {
-        window.gtag("event", "view_item", { currency, value: valueNumber, items });
+        window.gtag("event", "view_item", { ...gaTarget, currency, value: valueNumber, items });
+        if (pixelConfig.googleAdsId) {
+          window.gtag("event", "view_item", {
+            send_to: pixelConfig.googleAdsId,
+            currency,
+            value: valueNumber,
+            items,
+            ...buildDynamicRemarketingParams("product", items, valueNumber),
+          });
+        }
       }
       break;
     }
@@ -522,6 +687,7 @@ function dispatchToAdPlatforms(
       });
       if (typeof window.gtag === "function") {
         window.gtag("event", "video_view", {
+          ...gaTarget,
           video_title: `Totem 3D - ${data.modelName || data.modelId || "Gabinete"}`,
           video_provider: "ThreeJS WebGL",
           action: data.action || "interaction",
@@ -539,6 +705,7 @@ function dispatchToAdPlatforms(
       });
       if (typeof window.gtag === "function") {
         window.gtag("event", "view_cart", {
+          ...gaTarget,
           currency,
           value: valueNumber,
           items_count: data.itemsCount,
@@ -553,32 +720,34 @@ function dispatchToAdPlatforms(
         cartItems.reduce((acc, it) => acc + Number(it.price || 1590) * Number(it.quantity || 1), 0) ||
         1590;
       const customSignals = buildGoogleAdsCustomSignals(data, cartItems, userData);
+      const txId = buildAdsTransactionId("atc", String(data.modelId || data.itemId || ""), 3000);
+      const rmktParams = buildDynamicRemarketingParams("cart", cartItems, computedVal);
 
-      pushToGtmDataLayer("add_to_cart", {
+      pushToGtmDataLayer("totem_add_to_cart", {
         ecommerce: { currency, value: computedVal, items: cartItems },
         ...(userData ? { user_data: userData } : {}),
         ...customSignals,
       });
       if (typeof window.gtag === "function") {
         window.gtag("event", "add_to_cart", {
+          ...gaTarget,
           currency,
           value: computedVal,
           items: cartItems,
           ...customSignals,
         });
-
-        const atcLabel = pixelConfig.googleAdsAddToCartLabel || "xAc_CPHtqakdEJ2cmMID";
-        if (pixelConfig.googleAdsId && atcLabel) {
-          window.gtag("event", "conversion", {
-            send_to: `${pixelConfig.googleAdsId}/${atcLabel}`,
-            value: computedVal,
-            currency,
-            items: cartItems,
-            ...(userData ? { user_data: userData } : {}),
-            ...customSignals,
-          });
-        }
       }
+      sendGoogleAdsConversion({
+        label: pixelConfig.googleAdsAddToCartLabel || "xAc_CPHtqakdEJ2cmMID",
+        value: computedVal,
+        currency,
+        transactionId: txId,
+        items: cartItems,
+        userData,
+        customSignals,
+        remarketingParams: rmktParams,
+        transportType: "beacon",
+      });
       break;
     }
 
@@ -592,6 +761,7 @@ function dispatchToAdPlatforms(
       });
       if (typeof window.gtag === "function") {
         window.gtag("event", "remove_from_cart", {
+          ...gaTarget,
           currency,
           value: valueNumber,
           items: [{ item_id: String(data.itemId || "totem") }],
@@ -606,8 +776,10 @@ function dispatchToAdPlatforms(
         checkoutItems.reduce((acc, it) => acc + Number(it.price || 1590) * Number(it.quantity || 1), 0) ||
         1590;
       const customSignals = buildGoogleAdsCustomSignals(data, checkoutItems, userData);
+      const txId = buildAdsTransactionId("bc", String(data.totalItems || checkoutItems.length), 15000);
+      const rmktParams = buildDynamicRemarketingParams("cart", checkoutItems, computedVal);
 
-      pushToGtmDataLayer("begin_checkout", {
+      pushToGtmDataLayer("totem_begin_checkout", {
         ecommerce: {
           currency,
           value: computedVal,
@@ -619,25 +791,25 @@ function dispatchToAdPlatforms(
       });
       if (typeof window.gtag === "function") {
         window.gtag("event", "begin_checkout", {
+          ...gaTarget,
           currency,
           value: computedVal,
           items_count: data.totalItems || data.numItems || checkoutItems.length,
           items: checkoutItems,
           ...customSignals,
         });
-
-        const bcLabel = pixelConfig.googleAdsBeginCheckoutLabel || "JjgUCKfrqakdEJ2cmMID";
-        if (pixelConfig.googleAdsId && bcLabel) {
-          window.gtag("event", "conversion", {
-            send_to: `${pixelConfig.googleAdsId}/${bcLabel}`,
-            value: computedVal,
-            currency,
-            items: checkoutItems,
-            ...(userData ? { user_data: userData } : {}),
-            ...customSignals,
-          });
-        }
       }
+      sendGoogleAdsConversion({
+        label: pixelConfig.googleAdsBeginCheckoutLabel || "JjgUCKfrqakdEJ2cmMID",
+        value: computedVal,
+        currency,
+        transactionId: txId,
+        items: checkoutItems,
+        userData,
+        customSignals,
+        remarketingParams: rmktParams,
+        transportType: "beacon",
+      });
       break;
     }
 
@@ -648,8 +820,14 @@ function dispatchToAdPlatforms(
         leadItems.reduce((acc, it) => acc + Number(it.price || 1590) * Number(it.quantity || 1), 0) ||
         1590;
       const customSignals = buildGoogleAdsCustomSignals(data, leadItems, userData);
+      const txId = buildAdsTransactionId(
+        "lead",
+        String(data.quotePdfRequested ? "pdf" : "checkout"),
+        15000
+      );
+      const rmktParams = buildDynamicRemarketingParams("cart", leadItems, computedVal);
 
-      pushToGtmDataLayer("generate_lead", {
+      pushToGtmDataLayer("totem_generate_lead", {
         currency,
         value: computedVal,
         lead_type: data.quotePdfRequested ? "formal_pdf_quote" : "checkout_registration",
@@ -663,26 +841,25 @@ function dispatchToAdPlatforms(
       });
       if (typeof window.gtag === "function") {
         window.gtag("event", "generate_lead", {
+          ...gaTarget,
           currency,
           value: computedVal,
           lead_type: data.quotePdfRequested ? "formal_pdf_quote" : "checkout_registration",
           items: leadItems,
           ...customSignals,
         });
-
-        // Google Ads Conversion Oficial para Lead com Enhanced Conversions + Valor Real do Carrinho
-        const leadLabel = pixelConfig.googleAdsLeadLabel || "VumdCIjzqakdEJ2cmMID";
-        if (pixelConfig.googleAdsId && leadLabel) {
-          window.gtag("event", "conversion", {
-            send_to: `${pixelConfig.googleAdsId}/${leadLabel}`,
-            value: computedVal,
-            currency,
-            items: leadItems,
-            ...(userData ? { user_data: userData } : {}),
-            ...customSignals,
-          });
-        }
       }
+      sendGoogleAdsConversion({
+        label: pixelConfig.googleAdsLeadLabel || "VumdCIjzqakdEJ2cmMID",
+        value: computedVal,
+        currency,
+        transactionId: txId,
+        items: leadItems,
+        userData,
+        customSignals,
+        remarketingParams: rmktParams,
+        transportType: "beacon",
+      });
       break;
     }
 
@@ -707,6 +884,7 @@ function dispatchToAdPlatforms(
       });
       if (typeof window.gtag === "function") {
         window.gtag("event", "add_payment_info", {
+          ...gaTarget,
           payment_type: "PIX",
           currency,
           value: computedVal,
@@ -727,8 +905,9 @@ function dispatchToAdPlatforms(
       const shippingVal =
         typeof data.shippingCents === "number" ? data.shippingCents / 100 : undefined;
       const customSignals = buildGoogleAdsCustomSignals(data, purchaseItems, userData);
+      const rmktParams = buildDynamicRemarketingParams("purchase", purchaseItems, computedVal);
 
-      pushToGtmDataLayer("purchase", {
+      pushToGtmDataLayer("totem_purchase", {
         ecommerce: {
           transaction_id: orderId,
           value: computedVal,
@@ -742,6 +921,7 @@ function dispatchToAdPlatforms(
       });
       if (typeof window.gtag === "function") {
         window.gtag("event", "purchase", {
+          ...gaTarget,
           transaction_id: orderId,
           value: computedVal,
           ...(shippingVal !== undefined ? { shipping: shippingVal } : {}),
@@ -750,21 +930,18 @@ function dispatchToAdPlatforms(
           items: purchaseItems,
           ...customSignals,
         });
-
-        // Google Ads Conversion Oficial para Venda com Enhanced Conversions Completas
-        const purchaseLabel = pixelConfig.googleAdsPurchaseLabel || "IR8ZCPThqakdEJ2cmMID";
-        if (pixelConfig.googleAdsId && purchaseLabel) {
-          window.gtag("event", "conversion", {
-            send_to: `${pixelConfig.googleAdsId}/${purchaseLabel}`,
-            value: computedVal,
-            currency,
-            transaction_id: orderId,
-            items: purchaseItems,
-            ...(userData ? { user_data: userData } : {}),
-            ...customSignals,
-          });
-        }
       }
+      sendGoogleAdsConversion({
+        label: pixelConfig.googleAdsPurchaseLabel || "IR8ZCPThqakdEJ2cmMID",
+        value: computedVal,
+        currency,
+        transactionId: orderId,
+        items: purchaseItems,
+        userData,
+        customSignals,
+        remarketingParams: rmktParams,
+        transportType: "beacon",
+      });
       break;
     }
 
@@ -779,9 +956,10 @@ function dispatchToAdPlatforms(
         waItems.reduce((acc, it) => acc + Number(it.price || 1590) * Number(it.quantity || 1), 0) ||
         1590;
       const customSignals = buildGoogleAdsCustomSignals(data, waItems, userData);
+      const txId = buildAdsTransactionId("wa", waSource, 10000);
+      const rmktParams = buildDynamicRemarketingParams("other", waItems, waEstimatedVal);
 
-      // 1. Disparo no dataLayer para o GTM (GTM-W4N3KKL7) acionar a Tag de Conversão do WhatsApp
-      pushToGtmDataLayer("contact_whatsapp", {
+      pushToGtmDataLayer("totem_contact_whatsapp", {
         method: "WhatsApp",
         source: waSource,
         button_id: waButtonId,
@@ -796,9 +974,8 @@ function dispatchToAdPlatforms(
       });
 
       if (typeof window.gtag === "function") {
-        // 2. Evento GA4 de contato no WhatsApp com transport_type beacon
-        // (Não disparamos generate_lead aqui para não duplicar [Totem Pro] Lead Cadastro Checkout no Google Ads)
         window.gtag("event", "contact", {
+          ...gaTarget,
           method: "WhatsApp",
           source: waSource,
           button_id: waButtonId,
@@ -807,28 +984,27 @@ function dispatchToAdPlatforms(
           transport_type: "beacon",
           ...customSignals,
         });
-
-        // 3. Google Ads Conversion Oficial para WhatsApp ([Totem Pro] WhatsApp Consultor Engenharia)
-        const waLabel = pixelConfig.googleAdsWhatsappLabel || "2vTuCKyvo6kdEJ2cmMID";
-        if (pixelConfig.googleAdsId && waLabel) {
-          window.gtag("event", "conversion", {
-            send_to: `${pixelConfig.googleAdsId}/${waLabel}`,
-            value: waEstimatedVal,
-            currency: "BRL",
-            items: waItems,
-            ...(userData ? { user_data: userData } : {}),
-            ...customSignals,
-            transport_type: "beacon",
-          });
-        }
       }
+
+      sendGoogleAdsConversion({
+        label: pixelConfig.googleAdsWhatsappLabel || "2vTuCKyvo6kdEJ2cmMID",
+        value: waEstimatedVal,
+        currency: "BRL",
+        transactionId: txId,
+        items: waItems,
+        userData,
+        customSignals,
+        remarketingParams: rmktParams,
+        transportType: "beacon",
+        onFlushed,
+      });
       break;
     }
 
     default:
       pushToGtmDataLayer(eventName, data);
       if (typeof window.gtag === "function") {
-        window.gtag("event", eventName, data);
+        window.gtag("event", eventName, { ...gaTarget, ...data });
       }
       break;
   }
@@ -837,7 +1013,7 @@ function dispatchToAdPlatforms(
   if (typeof window.fbq === "function") {
     switch (eventName) {
       case ANALYTICS_EVENTS.VIEW_HOME:
-        window.fbq("track", "PageView");
+        // PageView já emitido de forma deduplicada por trackSpaPageView acima
         break;
 
       case ANALYTICS_EVENTS.START_CONFIGURATOR:
@@ -1026,6 +1202,34 @@ function dispatchToAdPlatforms(
 
 let lastWhatsappClickTs = 0;
 let lastStartConfiguratorTs = 0;
+let lastAddToCartTs = 0;
+let lastAddToCartSig = "";
+
+function isDuplicateBeginCheckout(metadata?: Record<string, unknown>): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const sig = `${metadata?.totalItems || metadata?.numItems || 1}_${metadata?.totalPriceCents || metadata?.priceCents || 0}`;
+    const raw = window.sessionStorage.getItem("totem_last_begin_checkout_v1");
+    const now = Date.now();
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.ts === "number" && now - parsed.ts < 15000 && parsed.sig === sig) {
+        return true;
+      }
+      // Mesmo se o /checkout não recebeu totalPriceCents (url_route_checkout), suprime disparo imediato em <= 6s
+      if (
+        metadata?.source === "url_route_checkout" &&
+        parsed &&
+        typeof parsed.ts === "number" &&
+        now - parsed.ts < 6000
+      ) {
+        return true;
+      }
+    }
+    window.sessionStorage.setItem("totem_last_begin_checkout_v1", JSON.stringify({ ts: now, sig }));
+  } catch {}
+  return false;
+}
 
 function collectBrowserSnapshots() {
   if (typeof window === "undefined") return {};
@@ -1166,10 +1370,22 @@ export function trackEvent(
 ): void {
   if (typeof window === "undefined") return;
 
+  const rawOnFlushed =
+    metadata && typeof metadata.onFlushed === "function"
+      ? (metadata.onFlushed as () => void)
+      : undefined;
+
+  let cleanMetadata = metadata;
+  if (metadata && "onFlushed" in metadata) {
+    const { onFlushed: _ignoredCallback, ...restMeta } = metadata;
+    cleanMetadata = restMeta;
+  }
+
   // Deduplicação automática de cliques em WhatsApp (evita duplo disparo entre onClick React e listener global)
   if (eventName === ANALYTICS_EVENTS.WHATSAPP_CLICK) {
     const now = Date.now();
     if (now - lastWhatsappClickTs < 800) {
+      rawOnFlushed?.();
       return;
     }
     lastWhatsappClickTs = now;
@@ -1179,9 +1395,28 @@ export function trackEvent(
   if (eventName === ANALYTICS_EVENTS.START_CONFIGURATOR) {
     const now = Date.now();
     if (now - lastStartConfiguratorTs < 2500) {
+      rawOnFlushed?.();
       return;
     }
     lastStartConfiguratorTs = now;
+  }
+
+  // Deduplicação de cliques repetidos no botão Adicionar ao Carrinho
+  if (eventName === ANALYTICS_EVENTS.ADD_TO_CART) {
+    const now = Date.now();
+    const sig = `${cleanMetadata?.modelId || cleanMetadata?.itemId || "totem"}_${cleanMetadata?.totalPriceCents || cleanMetadata?.priceCents || 0}`;
+    if (lastAddToCartSig === sig && now - lastAddToCartTs < 1800) {
+      rawOnFlushed?.();
+      return;
+    }
+    lastAddToCartSig = sig;
+    lastAddToCartTs = now;
+  }
+
+  // Deduplicação de begin_checkout entre clique no carrinho/configurador e montagem da rota /checkout
+  if (eventName === ANALYTICS_EVENTS.BEGIN_CHECKOUT && isDuplicateBeginCheckout(cleanMetadata)) {
+    rawOnFlushed?.();
+    return;
   }
 
   const sessionId = getOrCreateSessionId();
@@ -1192,7 +1427,7 @@ export function trackEvent(
     timestamp: new Date().toISOString(),
     metadata: {
       ...snapshots,
-      ...metadata,
+      ...cleanMetadata,
       pathname: window.location.pathname,
       url: window.location.href,
       referrer: document.referrer || null,
@@ -1200,11 +1435,12 @@ export function trackEvent(
     },
   };
 
-  // 1. Dispara para as plataformas de tráfego pago (GTM dataLayer, Google Ads, GA4, Meta, TikTok)
+  // 1. Dispara para as plataformas de tráfego pago (Google Ads, GA4, Meta, TikTok)
   try {
-    dispatchToAdPlatforms(eventName, metadata);
+    dispatchToAdPlatforms(eventName, cleanMetadata, rawOnFlushed);
   } catch (adErr) {
     console.debug("[Analytics Tracker] Marketing pixel dispatch error:", adErr);
+    rawOnFlushed?.();
   }
 
   // 2. Disparo assíncrono não-bloqueante para a telemetria interna

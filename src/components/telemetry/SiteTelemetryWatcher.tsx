@@ -6,7 +6,10 @@ import {
   initClientTelemetry,
   recordClientBreadcrumb,
 } from "@/lib/telemetry/clientTelemetry";
-import { captureAndPersistAdsAttribution } from "@/lib/analytics/tracker";
+import {
+  captureAndPersistAdsAttribution,
+  trackSpaPageView,
+} from "@/lib/analytics/tracker";
 import {
   clearPendingPurchaseCheck,
   getPendingPurchaseCheck,
@@ -26,6 +29,7 @@ const RouteWatcherInner: React.FC = () => {
     const query = searchParams?.toString() ? `?${searchParams.toString()}` : "";
     const fullRoute = `${pathname}${query}`;
     recordClientBreadcrumb("navigation", `Rota ativa: ${fullRoute}`);
+    trackSpaPageView(pathname, fullRoute);
   }, [pathname, searchParams]);
 
   return null;

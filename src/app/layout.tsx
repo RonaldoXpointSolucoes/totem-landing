@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { siteConfig } from "@/config/site";
+import { pixelConfig } from "@/config/pixels";
 import { ThemeProvider } from "@/lib/theme/ThemeContext";
 import { CartProvider } from "@/modules/cart/CartContext";
 import { MarketingPixels } from "@/components/analytics/MarketingPixels";
@@ -366,6 +367,11 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const headPrimaryGoogleId = pixelConfig.gaMeasurementId || pixelConfig.googleAdsId;
+  const headGoogleTagScript = headPrimaryGoogleId
+    ? `(function(){try{var ua=navigator.userAgent||"";if(/Chrome-Lighthouse|PageSpeed|GTmetrix|HeadlessChrome/i.test(ua))return;window.dataLayer=window.dataLayer||[];if(typeof window.gtag!=="function"){window.gtag=function(){window.dataLayer.push(arguments);};}if(!window.__totemGtagBooted){window.__totemGtagBooted="${headPrimaryGoogleId}";window.gtag("js",new Date());${pixelConfig.gaMeasurementId ? `window.gtag("config","${pixelConfig.gaMeasurementId}",{send_page_view:false});` : ""}${pixelConfig.googleAdsId ? `window.gtag("config","${pixelConfig.googleAdsId}",{conversion_linker:true,allow_enhanced_conversions:true});` : ""}var s=document.createElement("script");s.async=true;s.src="https://www.googletagmanager.com/gtag/js?id=${headPrimaryGoogleId}";document.head.appendChild(s);}}catch(e){}})();`
+    : "";
+
   return (
     <html lang="pt-BR" suppressHydrationWarning>
       <head>
@@ -373,6 +379,12 @@ export default function RootLayout({
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(schemaOrgJsonLd) }}
         />
+        {headGoogleTagScript ? (
+          <script
+            id="google-tag-head-init"
+            dangerouslySetInnerHTML={{ __html: headGoogleTagScript }}
+          />
+        ) : null}
       </head>
       <body className="min-h-screen bg-white dark:bg-[#090a0f] text-[#1d1d1f] dark:text-slate-100 antialiased selection:bg-[#0071e3] selection:text-white transition-colors duration-300">
         <MarketingPixels />

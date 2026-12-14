@@ -61,7 +61,12 @@ import {
   Smartphone,
   RefreshCw,
 } from "lucide-react";
-import { trackEvent, ANALYTICS_EVENTS, getOrCreateSessionId } from "@/lib/analytics/tracker";
+import {
+  trackEvent,
+  ANALYTICS_EVENTS,
+  getOrCreateSessionId,
+  captureAndPersistAdsAttribution,
+} from "@/lib/analytics/tracker";
 import {
   savePendingPurchaseCheck,
   clearPendingPurchaseCheck,
@@ -1275,6 +1280,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
         shippingCents,
         couponCode: appliedCoupon?.code || undefined,
         campaignTracking: campaignTracking || undefined,
+        adsAttribution: captureAndPersistAdsAttribution(),
         items: items.map((i) => ({
           id: i.id,
           modelId: i.configuration.model.id,

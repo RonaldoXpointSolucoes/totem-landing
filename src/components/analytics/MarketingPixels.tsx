@@ -13,6 +13,7 @@ declare global {
   interface Window {
     dataLayer?: unknown[];
     gtag?: (...args: unknown[]) => void;
+    __totemGtagBooted?: string;
     gtag_report_conversion_whatsapp?: (url?: string, source?: string) => boolean;
     fbq?: (...args: unknown[]) => void;
     _fbq?: unknown;
@@ -82,7 +83,7 @@ export const MarketingPixels: React.FC = () => {
     };
 
     events.forEach((ev) => window.addEventListener(ev, triggerLoad, { once: true, passive: true }));
-    const timer = setTimeout(triggerLoad, 6500);
+    const timer = setTimeout(triggerLoad, 1500);
 
     return () => {
       clearTimeout(timer);
@@ -111,6 +112,19 @@ export const MarketingPixels: React.FC = () => {
             metaPixelId: data.metaPixelId || prev.metaPixelId,
             tiktokPixelId: data.tiktokPixelId || prev.tiktokPixelId,
           }));
+
+          // Se admin sobrescreveu um ID Google diferente do padrão embutido no <head>, configura sem sobrescrever window.gtag
+          if (typeof window !== "undefined" && typeof window.gtag === "function") {
+            if (data.gaMeasurementId && data.gaMeasurementId !== pixelConfig.gaMeasurementId) {
+              window.gtag("config", data.gaMeasurementId, { send_page_view: false });
+            }
+            if (data.googleAdsId && data.googleAdsId !== pixelConfig.googleAdsId) {
+              window.gtag("config", data.googleAdsId, {
+                conversion_linker: true,
+                allow_enhanced_conversions: true,
+              });
+            }
+          }
         }
       })
       .catch((err) => {
@@ -122,12 +136,32 @@ export const MarketingPixels: React.FC = () => {
   useEffect(() => {
     if (typeof window === "undefined") return;
 
+    const navigateExternalWhatsApp = (href: string, isBlank: boolean) => {
+      if (!href) return;
+      if (isBlank && !/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || "")) {
+        const opened = window.open(href, "_blank", "noopener,noreferrer");
+        if (!opened) {
+          window.location.href = href;
+        }
+        return;
+      }
+      window.location.href = href;
+    };
+
     window.gtag_report_conversion_whatsapp = (url?: string, source?: string) => {
       setShouldLoadScripts(true);
+      const safeUrl = url || "";
       trackEvent(ANALYTICS_EVENTS.WHATSAPP_CLICK, {
         source: source || "gtag_report_conversion_whatsapp",
-        url: url || "",
+        url: safeUrl,
         number: "5511991649959",
+        ...(safeUrl
+          ? {
+              onFlushed: () => {
+                window.location.href = safeUrl;
+              },
+            }
+          : {}),
       });
       return true;
     };
@@ -162,6 +196,33 @@ export const MarketingPixels: React.FC = () => {
         anchor.getAttribute("data-whatsapp-phone") ||
         (phoneMatch ? phoneMatch[1] : "5511991649959");
 
+      const isBlank = (anchor.getAttribute("target") || "").toLowerCase() === "_blank";
+      const isMobileOrInApp =
+        /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Instagram|FBAN|FBAV|YouTube|WhatsApp/i.test(
+          navigator.userAgent || ""
+        );
+
+      // Em WebViews/Mobile ou links na mesma aba, segura a navegação por até 320ms via event_callback
+      // para garantir entrega do hit de conversão ao googleadservices.com antes de trocar para o app WhatsApp.
+      const shouldDeferNavigation = !e.defaultPrevented && (isMobileOrInApp || !isBlank) && Boolean(href);
+      if (shouldDeferNavigation) {
+        e.preventDefault();
+        let navigated = false;
+        const proceed = () => {
+          if (navigated) return;
+          navigated = true;
+          navigateExternalWhatsApp(href, isBlank);
+        };
+        trackEvent(ANALYTICS_EVENTS.WHATSAPP_CLICK, {
+          source: customSource,
+          buttonId: anchor.id || "whatsapp_link",
+          number: phone,
+          url: href,
+          onFlushed: proceed,
+        });
+        return;
+      }
+
       trackEvent(ANALYTICS_EVENTS.WHATSAPP_CLICK, {
         source: customSource,
         buttonId: anchor.id || "whatsapp_link",
@@ -178,6 +239,14 @@ export const MarketingPixels: React.FC = () => {
 
   const { gaMeasurementId, googleAdsId, metaPixelId, tiktokPixelId, gtmId } = config;
   const primaryGoogleId = gaMeasurementId || googleAdsId;
+  // O container legado GTM-W4N3KKL7 dispara tags __awct sem Enhanced Conversions e com valor fixo R$ 1,00 no WhatsApp,
+  // duplicando/sobrescrevendo o tracking canônico do gtag.js (que já roda diretamente no <head> com Linker + EC).
+  const effectiveGtmId = gtmId && gtmId !== "GTM-W4N3KKL7" ? gtmId : "";
+  const shouldLoadOverrideGtagScript =
+    Boolean(primaryGoogleId) &&
+    typeof window !== "undefined" &&
+    Boolean(window.__totemGtagBooted) &&
+    window.__totemGtagBooted !== primaryGoogleId;
 
   if (!shouldLoadScripts) {
     return null;
@@ -185,8 +254,8 @@ export const MarketingPixels: React.FC = () => {
 
   return (
     <>
-      {/* 1. Google Tag Manager (Script e NoScript - Carregado após interação para TBT zero) */}
-      {gtmId && (
+      {/* 1. Google Tag Manager opcional customizado */}
+      {effectiveGtmId && (
         <>
           <Script
             id="gtm-script"
@@ -197,13 +266,13 @@ export const MarketingPixels: React.FC = () => {
                 new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
                 j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
                 'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
-                })(window,document,'script','dataLayer','${gtmId}');
+                })(window,document,'script','dataLayer','${effectiveGtmId}');
               `,
             }}
           />
           <noscript>
             <iframe
-              src={`https://www.googletagmanager.com/ns.html?id=${gtmId}`}
+              src={`https://www.googletagmanager.com/ns.html?id=${effectiveGtmId}`}
               height="0"
               width="0"
               style={{ display: "none", visibility: "hidden" }}
@@ -212,35 +281,12 @@ export const MarketingPixels: React.FC = () => {
         </>
       )}
 
-      {/* 2. Google Analytics 4 & Google Ads (gtag.js) com Vinculador de Conversões e Conversões Otimizadas */}
-      {primaryGoogleId && (
-        <>
-          <Script
-            src={`https://www.googletagmanager.com/gtag/js?id=${primaryGoogleId}`}
-            strategy="afterInteractive"
-          />
-          <Script
-            id="google-gtag-init"
-            strategy="afterInteractive"
-            dangerouslySetInnerHTML={{
-              __html: `
-                window.dataLayer = window.dataLayer || [];
-                function gtag(){dataLayer.push(arguments);}
-                window.gtag = gtag;
-                gtag('js', new Date());
-                ${gaMeasurementId ? `gtag('config', '${gaMeasurementId}', { send_page_view: true });` : ""}
-                ${
-                  googleAdsId
-                    ? `gtag('config', '${googleAdsId}', {
-                        conversion_linker: true,
-                        allow_enhanced_conversions: true
-                      });`
-                    : ""
-                }
-              `,
-            }}
-          />
-        </>
+      {/* 2. Carregamento dinâmico apenas se admin configurar ID diferente do boot no <head> */}
+      {shouldLoadOverrideGtagScript && primaryGoogleId && (
+        <Script
+          src={`https://www.googletagmanager.com/gtag/js?id=${primaryGoogleId}`}
+          strategy="afterInteractive"
+        />
       )}
 
       {/* 3. Meta (Facebook/Instagram) Pixel */}
