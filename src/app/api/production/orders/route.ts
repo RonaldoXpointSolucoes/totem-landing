@@ -1,7 +1,14 @@
 import { NextResponse } from "next/server";
 import { getProductionSessionFromCookies } from "@/lib/auth/session";
 import { loadConsolidatedOrders } from "@/lib/orders/loadConsolidatedOrders";
-import { loadProductionWorkshopConfig } from "@/lib/production/productionConfig";
+import {
+  loadProductionUserPreferences,
+  loadProductionWorkshopConfig,
+} from "@/lib/production/productionConfig";
+import {
+  normalizeWorkshopUsers,
+  toPublicWorkshopUser,
+} from "@/lib/production/productionUsers";
 import {
   PRODUCTION_STAGE_COLUMNS,
   filterFactoryVisibleColumns,
@@ -26,16 +33,23 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const includeDelivered = searchParams.get("includeDelivered") === "1";
 
-    const [{ allConsolidated }, workshopConfig] = await Promise.all([
+    const [{ allConsolidated }, workshopConfig, userPreferences] = await Promise.all([
       loadConsolidatedOrders(),
       loadProductionWorkshopConfig({ forceRefresh: true }).catch(() => null),
+      loadProductionUserPreferences(session.userKey, { forceRefresh: true }).catch(() => ({
+        collapsedColumns: {},
+        updatedAt: new Date(0).toISOString(),
+      })),
     ]);
 
     const allColumns =
       workshopConfig?.columns && workshopConfig.columns.length > 0
         ? workshopConfig.columns
         : PRODUCTION_STAGE_COLUMNS;
-    const visibleColumns = filterFactoryVisibleColumns(allColumns);
+    const visibleColumns = filterFactoryVisibleColumns(allColumns).map((c) => ({
+      ...c,
+      collapsed: undefined,
+    }));
 
     const deliveredCount = allConsolidated.filter(
       (o) => String(o?.status || "") === "delivered"
@@ -65,10 +79,17 @@ export async function GET(req: Request) {
       stageCounts,
       columns: visibleColumns,
       teamMembers: workshopConfig?.teamMembers || [],
+      workshopUsers: normalizeWorkshopUsers(workshopConfig?.workshopUsers).map(
+        toPublicWorkshopUser
+      ),
       boardTitle: workshopConfig?.boardTitle || "Linha de Produção — Marcenaria CNC",
       canOpenAdmin: session.role === "admin",
       role: session.role,
+      userKey: session.userKey,
+      userId: session.userId,
+      username: session.username,
       operatorLabel: session.operatorLabel,
+      userPreferences,
       orders: visibleOrders,
     });
   } catch (error: any) {

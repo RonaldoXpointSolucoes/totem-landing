@@ -15,9 +15,11 @@ import {
   Minimize,
   Moon,
   RefreshCw,
+  ShieldCheck,
   Smartphone,
   Sun,
   User,
+  UserCheck,
   Volume2,
   VolumeX,
   WifiOff,
@@ -40,11 +42,15 @@ import {
 import {
   ProductionCardAssignee,
   ProductionTeamMember,
+  computeMemberInitials,
 } from "@/lib/production/productionTeam";
+import { ProductionWorkshopUserPublic } from "@/lib/production/productionUsers";
 import { ProductionKanbanBoard } from "@/components/production/ProductionKanbanBoard";
+import { ProductionUsersModal } from "@/components/production/ProductionUsersModal";
 
 const OFFLINE_CACHE_KEY = "totem_production_orders_offline_cache_v1";
 const OPERATOR_STORAGE_KEY = "totem_production_operator_name";
+const LOGIN_USERNAME_STORAGE_KEY = "totem_production_login_username_v1";
 const THEME_STORAGE_KEY = "totem_production_theme";
 const CLEAN_TOP_STORAGE_KEY = "totem_production_clean_top_v1";
 
@@ -52,12 +58,21 @@ export default function ProductionPwaPage() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [role, setRole] = useState<"production" | "admin">("production");
   const [canOpenAdmin, setCanOpenAdmin] = useState(false);
+  const [canEnterAsAdmin, setCanEnterAsAdmin] = useState(false);
+  const [adminDisplayName, setAdminDisplayName] = useState<string | null>(null);
+  const [userKey, setUserKey] = useState<string>("user:u_bancada");
+  const [currentUsername, setCurrentUsername] = useState<string>("bancada");
+  const [workshopUsers, setWorkshopUsers] = useState<ProductionWorkshopUserPublic[]>([]);
+  const [userCollapsedColumns, setUserCollapsedColumns] = useState<Record<string, boolean>>({});
+  const [showUsersModal, setShowUsersModal] = useState(false);
+
   const [boardTitle, setBoardTitle] = useState("Linha de Produção — Marcenaria CNC");
   const [columns, setColumns] = useState<ProductionStageColumnDef[]>(() =>
     filterFactoryVisibleColumns(PRODUCTION_STAGE_COLUMNS)
   );
   const [teamMembers, setTeamMembers] = useState<ProductionTeamMember[]>([]);
 
+  const [loginUsername, setLoginUsername] = useState("ronaldo");
   const [pinInput, setPinInput] = useState("");
   const [operatorName, setOperatorName] = useState("Marcenaria CNC");
   const [loginError, setLoginError] = useState("");
@@ -191,6 +206,13 @@ export default function ProductionPwaPage() {
           !isFactoryHiddenStage(o.delivery_address?.executionOrder?.productionStage)
       );
       setCanOpenAdmin(Boolean(json.canOpenAdmin));
+      if (json.userKey) setUserKey(String(json.userKey));
+      if (json.username) setCurrentUsername(String(json.username));
+      if (json.operatorLabel) setOperatorName(String(json.operatorLabel));
+      if (Array.isArray(json.workshopUsers)) setWorkshopUsers(json.workshopUsers);
+      if (json.userPreferences?.collapsedColumns) {
+        setUserCollapsedColumns(json.userPreferences.collapsedColumns);
+      }
       const nextBoardTitle = json.boardTitle || boardTitle;
       if (json.boardTitle) setBoardTitle(json.boardTitle);
       const nextCols =
@@ -267,6 +289,8 @@ export default function ProductionPwaPage() {
       if (savedTheme === "light" || savedTheme === "dark") setTheme(savedTheme);
       const savedOp = localStorage.getItem(OPERATOR_STORAGE_KEY);
       if (savedOp) setOperatorName(savedOp);
+      const savedLoginUser = localStorage.getItem(LOGIN_USERNAME_STORAGE_KEY);
+      if (savedLoginUser) setLoginUsername(savedLoginUser);
       const savedCleanTop = localStorage.getItem(CLEAN_TOP_STORAGE_KEY);
       if (savedCleanTop === "1") setCleanTopMode(true);
       const cached = localStorage.getItem(OFFLINE_CACHE_KEY);
@@ -333,10 +357,21 @@ export default function ProductionPwaPage() {
     fetch("/api/production/auth")
       .then((r) => r.json())
       .then((data) => {
+        if (Array.isArray(data.profiles)) {
+          setWorkshopUsers(data.profiles);
+        }
+        setCanEnterAsAdmin(Boolean(data.canEnterAsAdmin));
+        setAdminDisplayName(data.adminDisplayName || null);
         if (data.ok && data.authenticated) {
           setIsAuthenticated(true);
           setRole(data.role || "production");
           setCanOpenAdmin(data.role === "admin");
+          if (data.userKey) setUserKey(String(data.userKey));
+          if (data.username) setCurrentUsername(String(data.username));
+          if (data.operatorLabel) setOperatorName(String(data.operatorLabel));
+          if (data.userPreferences?.collapsedColumns) {
+            setUserCollapsedColumns(data.userPreferences.collapsedColumns);
+          }
           if (data.boardTitle) setBoardTitle(data.boardTitle);
           loadProductionOrders();
         } else {
@@ -365,31 +400,48 @@ export default function ProductionPwaPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthenticated, includeDelivered, soundEnabled]);
 
+  const applyAuthenticatedAuthResponse = async (json: any) => {
+    setIsAuthenticated(true);
+    setRole(json.role || "production");
+    setCanOpenAdmin(json.role === "admin");
+    if (json.userKey) setUserKey(String(json.userKey));
+    if (json.username) setCurrentUsername(String(json.username));
+    const displayOp = String(json.operatorLabel || operatorName || "Marcenaria CNC");
+    setOperatorName(displayOp);
+    setUserCollapsedColumns(json.userPreferences?.collapsedColumns || {});
+    if (Array.isArray(json.profiles)) setWorkshopUsers(json.profiles);
+    try {
+      localStorage.setItem(OPERATOR_STORAGE_KEY, displayOp);
+      if (json.username) localStorage.setItem(LOGIN_USERNAME_STORAGE_KEY, String(json.username));
+    } catch {}
+    await loadProductionOrders();
+  };
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError("");
     setIsLoggingIn(true);
     try {
-      const cleanOp = operatorName.trim() || "Marcenaria CNC";
-      try {
-        localStorage.setItem(OPERATOR_STORAGE_KEY, cleanOp);
-      } catch {}
+      const selectedProfile = workshopUsers.find((u) => u.username === loginUsername);
+      const cleanOp =
+        selectedProfile?.displayName || operatorName.trim() || "Marcenaria CNC";
 
       const res = await fetch("/api/production/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pin: pinInput, operatorLabel: cleanOp }),
+        body: JSON.stringify({
+          username: loginUsername.trim(),
+          pin: pinInput,
+          operatorLabel: cleanOp,
+        }),
       });
       const json = await res.json();
       if (!res.ok || !json.ok) {
         setLoginError(json.error || "PIN incorreto.");
         return;
       }
-      setIsAuthenticated(true);
-      setRole("production");
-      setCanOpenAdmin(false);
       setPinInput("");
-      await loadProductionOrders();
+      await applyAuthenticatedAuthResponse(json);
     } catch (err: any) {
       setLoginError(err?.message || "Erro de conexão.");
     } finally {
@@ -397,10 +449,84 @@ export default function ProductionPwaPage() {
     }
   };
 
-  const handleMoveStage = async (orderId: string, targetStage: ProductionStageKey) => {
+  const handleSwitchWorkshopUser = async (params: { username: string; pin: string }) => {
+    const profile = workshopUsers.find((u) => u.username === params.username);
+    const res = await fetch("/api/production/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: params.username,
+        pin: params.pin,
+        operatorLabel: profile?.displayName || params.username,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      throw new Error(json.error || "Credenciais incorretas.");
+    }
+    await applyAuthenticatedAuthResponse(json);
+    setFeedbackMsg({
+      type: "ok",
+      text: `👤 Login alternado para ${json.operatorLabel} — dobras pessoais carregadas!`,
+    });
+    setTimeout(() => setFeedbackMsg(null), 3500);
+  };
+
+  const handleSwitchToAdmin = async () => {
+    const res = await fetch("/api/production/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "admin" }),
+    });
+    const json = await res.json();
+    if (res.ok && json.ok) {
+      await applyAuthenticatedAuthResponse(json);
+      setFeedbackMsg({
+        type: "ok",
+        text: `🛡️ Alternado para ${json.operatorLabel} (Admin Escritório)!`,
+      });
+      setTimeout(() => setFeedbackMsg(null), 3500);
+    }
+  };
+
+  const handleRefreshWorkshopUsers = async () => {
+    try {
+      const res = await fetch("/api/production/users", { cache: "no-store" });
+      const json = await res.json();
+      if (res.ok && json.ok && Array.isArray(json.users)) {
+        setWorkshopUsers(json.users);
+      }
+    } catch {}
+  };
+
+  const handleMoveStage = async (
+    orderId: string,
+    targetStage: ProductionStageKey,
+    targetSortOrder?: number
+  ) => {
     const prevSnapshot = orders;
     setOrders((curr) =>
-      curr.map((o) => (o.$id === orderId ? { ...o, production_stage: targetStage } : o))
+      curr.map((o) =>
+        o.$id === orderId
+          ? {
+              ...o,
+              production_stage: targetStage,
+              ...(typeof targetSortOrder === "number"
+                ? {
+                    delivery_address: {
+                      ...(o.delivery_address || {}),
+                      executionOrder: {
+                        ...(o.delivery_address?.executionOrder || {}),
+                        sortOrder: targetSortOrder,
+                        odooSequence: targetSortOrder,
+                        productionStage: targetStage,
+                      },
+                    },
+                  }
+                : {}),
+            }
+          : o
+      )
     );
 
     try {
@@ -423,7 +549,23 @@ export default function ProductionPwaPage() {
         return;
       }
       if (json.order) {
-        setOrders((curr) => curr.map((o) => (o.$id === orderId ? json.order : o)));
+        setOrders((curr) =>
+          curr.map((o) => {
+            if (o.$id !== orderId) return o;
+            if (typeof targetSortOrder !== "number") return json.order;
+            return {
+              ...json.order,
+              delivery_address: {
+                ...(json.order.delivery_address || {}),
+                executionOrder: {
+                  ...(json.order.delivery_address?.executionOrder || {}),
+                  sortOrder: targetSortOrder,
+                  odooSequence: targetSortOrder,
+                },
+              },
+            };
+          })
+        );
       }
     } catch {
       setOrders(prevSnapshot);
@@ -585,18 +727,17 @@ export default function ProductionPwaPage() {
     colKey: string,
     collapsed: boolean
   ) => {
-    setColumns((curr) =>
-      curr.map((c) => (c.key === colKey ? { ...c, collapsed } : c))
-    );
+    // Salva exclusivamente nas preferências do login atual (nunca altera a visualização dos outros usuários)
+    setUserCollapsedColumns((prev) => ({ ...prev, [colKey]: collapsed }));
     try {
-      const res = await fetch("/api/production/columns", {
+      const res = await fetch("/api/production/preferences", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: colKey, collapsed }),
+        body: JSON.stringify({ columnKey: colKey, collapsed }),
       });
       const json = await res.json();
-      if (res.ok && json.ok && Array.isArray(json.columns) && json.columns.length > 0) {
-        setColumns(json.columns);
+      if (res.ok && json.ok && json.preferences?.collapsedColumns) {
+        setUserCollapsedColumns(json.preferences.collapsedColumns);
       }
     } catch {}
   };
@@ -856,22 +997,69 @@ export default function ProductionPwaPage() {
           </div>
 
           <form onSubmit={handleLoginSubmit} className="space-y-4">
+            {workshopUsers.length > 0 && (
+              <div className="space-y-1.5">
+                <span className="block text-[11px] font-bold uppercase text-slate-300">
+                  <UserCheck className="w-3.5 h-3.5 inline mr-1 text-cyan-400" />
+                  Selecione seu Login (suas dobras ficam salvas só no seu acesso)
+                </span>
+                <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-0.5">
+                  {workshopUsers
+                    .filter((u) => u.active !== false)
+                    .map((u) => {
+                      const active = loginUsername.toLowerCase() === u.username.toLowerCase();
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => {
+                            setLoginUsername(u.username);
+                            setOperatorName(u.displayName);
+                            setLoginError("");
+                          }}
+                          className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-left flex items-center gap-2 cursor-pointer transition-all active:scale-95 ${
+                            active
+                              ? "bg-cyan-500/20 border-cyan-400 text-white ring-2 ring-cyan-400/35"
+                              : "bg-slate-950/90 border-slate-800 text-slate-300 hover:border-slate-700"
+                          }`}
+                        >
+                          <span
+                            className="w-7 h-7 rounded-lg flex items-center justify-center text-[11px] font-black text-slate-950 shrink-0"
+                            style={{ backgroundColor: u.accentHex || "#06b6d4" }}
+                          >
+                            {computeMemberInitials(u.displayName)}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-black leading-tight truncate">
+                              {u.displayName.split(" ")[0]}
+                            </p>
+                            <p className="text-[9px] text-slate-400 truncate">
+                              {u.hasCustomPin ? "🔒 Senha próp." : "🔑 PIN oficina"}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
+
             <div>
               <label
                 htmlFor="production-operator-name"
                 className="block text-[11px] font-bold uppercase text-slate-300 mb-1.5"
               >
                 <User className="w-3.5 h-3.5 inline mr-1 text-cyan-400" />
-                Nome da Bancada / Marceneiro (opcional)
+                Usuário (Login)
               </label>
               <input
                 id="production-operator-name"
-                name="operatorName"
+                name="username"
                 type="text"
-                value={operatorName}
-                onChange={(e) => setOperatorName(e.target.value)}
-                placeholder="Ex: Bancada CNC 01"
-                className="w-full min-h-[46px] px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white text-sm font-semibold focus:outline-none focus:border-cyan-500"
+                value={loginUsername}
+                onChange={(e) => setLoginUsername(e.target.value)}
+                placeholder="Ex: ronaldo, paulo, ivan, bancada"
+                className="w-full min-h-[46px] px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono text-sm font-semibold focus:outline-none focus:border-cyan-500"
               />
             </div>
 
@@ -881,7 +1069,9 @@ export default function ProductionPwaPage() {
                 className="block text-[11px] font-bold uppercase text-slate-300 mb-1.5"
               >
                 <Lock className="w-3.5 h-3.5 inline mr-1 text-emerald-400" />
-                PIN de Acesso da Marcenaria
+                {workshopUsers.find((u) => u.username === loginUsername)?.hasCustomPin
+                  ? `Senha / PIN Individual (${workshopUsers.find((u) => u.username === loginUsername)?.displayName})`
+                  : "PIN / Senha da Marcenaria"}
               </label>
               <input
                 id="production-workshop-pin"
@@ -891,7 +1081,7 @@ export default function ProductionPwaPage() {
                 required
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value)}
-                placeholder="Digite o PIN da oficina..."
+                placeholder="Digite seu PIN ou senha..."
                 className="w-full min-h-[48px] px-4 py-3 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono text-base tracking-widest focus:outline-none focus:border-cyan-500"
               />
             </div>
@@ -906,20 +1096,31 @@ export default function ProductionPwaPage() {
             <button
               type="submit"
               disabled={isLoggingIn || !pinInput.trim()}
-              className="w-full min-h-[48px] py-3 bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 font-black rounded-xl text-sm shadow-lg shadow-cyan-500/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              className="w-full min-h-[48px] py-3 bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 font-black rounded-xl text-sm shadow-lg shadow-cyan-500/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 active:scale-95 transition-transform"
             >
               {isLoggingIn ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Liberando Bancada...</span>
+                  <span>Liberando Tela Pessoal...</span>
                 </>
               ) : (
                 <>
-                  <span>Entrar na Linha de Produção</span>
+                  <span>Entrar com Meu Login</span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
+
+            {canEnterAsAdmin && (
+              <button
+                type="button"
+                onClick={handleSwitchToAdmin}
+                className="w-full min-h-[42px] py-2 bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/50 text-indigo-200 font-black rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Entrar como Admin Escritório ({adminDisplayName || "Admin"})</span>
+              </button>
+            )}
           </form>
 
           {installPrompt && (
@@ -1097,6 +1298,16 @@ export default function ProductionPwaPage() {
                 <RefreshCw className={`w-3.5 h-3.5 ${isLoadingOrders ? "animate-spin text-cyan-400" : ""}`} />
               </button>
 
+              <button
+                type="button"
+                onClick={() => setShowUsersModal(true)}
+                className="px-2.5 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/50 text-indigo-200 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer transition-all"
+                title={`Logado como ${operatorName} (${currentUsername}) — Clique para trocar ou criar logins`}
+              >
+                <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                <span className="max-w-[115px] truncate">{operatorName.split(" ")[0]}</span>
+              </button>
+
               {canOpenAdmin && (
                 <a
                   href="/admin?tab=orders"
@@ -1108,17 +1319,15 @@ export default function ProductionPwaPage() {
                 </a>
               )}
 
-              {role === "production" && (
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="p-2 sm:px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                  title="Sair da Marcenaria"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Sair</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="p-2 sm:px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                title="Sair / Trocar usuário de login"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Sair</span>
+              </button>
             </div>
           </div>
         </header>
@@ -1159,6 +1368,9 @@ export default function ProductionPwaPage() {
             columns={columns}
             teamMembers={teamMembers}
             operatorDefaultName={operatorName}
+            userKey={userKey}
+            userCollapsedColumns={userCollapsedColumns}
+            onOpenUsersModal={() => setShowUsersModal(true)}
             boardTitle={boardTitle}
             lastSyncTimeStr={lastSyncTimeStr}
             isOnline={isOnline}
@@ -1285,6 +1497,22 @@ export default function ProductionPwaPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {showUsersModal && (
+        <ProductionUsersModal
+          currentUserKey={userKey}
+          currentUsername={currentUsername}
+          currentDisplayName={operatorName}
+          currentRole={role}
+          canEnterAsAdmin={canEnterAsAdmin}
+          adminDisplayName={adminDisplayName}
+          users={workshopUsers}
+          onClose={() => setShowUsersModal(false)}
+          onSwitchToUser={handleSwitchWorkshopUser}
+          onSwitchToAdmin={handleSwitchToAdmin}
+          onRefreshUsers={handleRefreshWorkshopUsers}
+        />
       )}
     </div>
   );

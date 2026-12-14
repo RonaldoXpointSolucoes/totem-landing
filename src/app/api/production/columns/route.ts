@@ -43,7 +43,10 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     boardTitle: config.boardTitle,
-    columns: filterFactoryVisibleColumns(config.columns),
+    columns: filterFactoryVisibleColumns(config.columns).map((c) => ({
+      ...c,
+      collapsed: undefined,
+    })),
   });
 }
 

@@ -14,6 +14,15 @@ import {
   ProductionTeamMember,
   normalizeProductionTeamMembers,
 } from "./productionTeam";
+import {
+  DEFAULT_WORKSHOP_USERS,
+  ProductionUserPreferences,
+  ProductionWorkshopUser,
+  buildWorkshopUserFromInput,
+  normalizeUserPreferencesRecord,
+  normalizeWorkshopUsername,
+  normalizeWorkshopUsers,
+} from "./productionUsers";
 
 export const PRODUCTION_SETTINGS_DOC_ID = "production_workshop_config";
 
@@ -22,6 +31,7 @@ export interface ProductionWorkshopConfig {
   boardTitle: string;
   columns: ProductionStageColumnDef[];
   teamMembers: ProductionTeamMember[];
+  workshopUsers: ProductionWorkshopUser[];
   updatedAt: string;
   updatedBy?: string;
 }
@@ -29,6 +39,12 @@ export interface ProductionWorkshopConfig {
 const CACHE_TTL_MS = 15_000;
 let cachedWorkshopConfig: ProductionWorkshopConfig | null = null;
 let cachedWorkshopAtMs = 0;
+
+// Cache em memória por usuário para preferências individuais (dobras, visualização)
+const userPrefsMemoryCache = new Map<
+  string,
+  { prefs: ProductionUserPreferences; atMs: number }
+>();
 
 function getFallbackPin(): string {
   return (process.env.PRODUCTION_PIN || "cnc2026").trim() || "cnc2026";
@@ -40,6 +56,7 @@ function getDefaultWorkshopConfig(): ProductionWorkshopConfig {
     boardTitle: "Linha de Produção — Marcenaria CNC",
     columns: PRODUCTION_STAGE_COLUMNS.map((c) => ({ ...c })),
     teamMembers: [],
+    workshopUsers: DEFAULT_WORKSHOP_USERS.map((u) => ({ ...u })),
     updatedAt: new Date(0).toISOString(),
     updatedBy: "Sistema Padrão",
   };
@@ -114,6 +131,7 @@ export async function loadProductionWorkshopConfig(options?: {
             : "Linha de Produção — Marcenaria CNC",
         columns: normalizeProductionColumns(parsed.columns),
         teamMembers: normalizeProductionTeamMembers(parsed.teamMembers),
+        workshopUsers: normalizeWorkshopUsers(parsed.workshopUsers),
         updatedAt: String(parsed.updatedAt || new Date().toISOString()),
         updatedBy: parsed.updatedBy ? String(parsed.updatedBy) : "Admin",
       };
@@ -158,6 +176,9 @@ export async function saveProductionWorkshopConfig(
     teamMembers: next.teamMembers
       ? normalizeProductionTeamMembers(next.teamMembers)
       : normalizeProductionTeamMembers(current.teamMembers),
+    workshopUsers: next.workshopUsers
+      ? normalizeWorkshopUsers(next.workshopUsers)
+      : normalizeWorkshopUsers(current.workshopUsers),
     updatedAt: new Date().toISOString(),
     updatedBy: actor,
   };
@@ -232,4 +253,252 @@ export async function saveProductionTeamMembers(
 export async function verifyWorkshopPin(candidatePin: string): Promise<boolean> {
   const config = await loadProductionWorkshopConfig({ forceRefresh: true });
   return verifyCandidatePinConstantTime(candidatePin, config.pin);
+}
+
+export function hashWorkshopUserPin(plainPin: string): string {
+  const clean = String(plainPin || "").trim();
+  if (clean.length < 3) {
+    throw new Error("A senha/PIN pessoal deve ter pelo menos 3 caracteres.");
+  }
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(clean, salt, 32).toString("hex");
+  return `scrypt:${salt}:${hash}`;
+}
+
+export function verifyWorkshopUserPinHash(candidatePin: string, storedHash: string): boolean {
+  const clean = String(candidatePin || "").trim();
+  const raw = String(storedHash || "").trim();
+  if (!clean || !raw.startsWith("scrypt:")) return false;
+  const parts = raw.split(":");
+  if (parts.length !== 3 || !parts[1] || !parts[2]) return false;
+  try {
+    const derived = crypto.scryptSync(clean, parts[1], 32);
+    const expected = Buffer.from(parts[2], "hex");
+    return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+export async function authenticateProductionWorkshopLogin(params: {
+  username?: string;
+  pin: string;
+  operatorLabel?: string;
+}): Promise<{
+  ok: boolean;
+  status: number;
+  error?: string;
+  user?: ProductionWorkshopUser;
+}> {
+  const config = await loadProductionWorkshopConfig({ forceRefresh: true });
+  const candidatePin = String(params.pin || "").trim();
+  const rawUserInput = String(params.username || "").trim();
+  const normUsername = normalizeWorkshopUsername(rawUserInput);
+
+  if (!candidatePin) {
+    return { ok: false, status: 400, error: "Informe o PIN ou senha para acessar." };
+  }
+
+  const users = normalizeWorkshopUsers(config.workshopUsers);
+  let targetUser: ProductionWorkshopUser | undefined;
+
+  if (!normUsername || normUsername === "geral") {
+    targetUser =
+      users.find((u) => u.username === "bancada") ||
+      users[users.length - 1];
+  } else {
+    targetUser = users.find(
+      (u) =>
+        u.username === normUsername ||
+        normalizeWorkshopUsername(u.displayName) === normUsername ||
+        u.id.toLowerCase() === rawUserInput.toLowerCase()
+    );
+    if (!targetUser) {
+      return {
+        ok: false,
+        status: 401,
+        error: `Login "${rawUserInput}" não encontrado. Escolha um usuário da lista ou crie após entrar.`,
+      };
+    }
+  }
+
+  if (targetUser && targetUser.active === false) {
+    return {
+      ok: false,
+      status: 403,
+      error: `O login "${targetUser.displayName}" está desativado.`,
+    };
+  }
+
+  if (targetUser?.pinHash) {
+    const personalValid = verifyWorkshopUserPinHash(candidatePin, targetUser.pinHash);
+    if (!personalValid) {
+      return {
+        ok: false,
+        status: 401,
+        error: `Senha/PIN pessoal incorreto para ${targetUser.displayName}.`,
+      };
+    }
+  } else {
+    const sharedValid = verifyCandidatePinConstantTime(candidatePin, config.pin);
+    if (!sharedValid) {
+      return {
+        ok: false,
+        status: 401,
+        error: "PIN da Marcenaria incorreto. Solicite ao escritório.",
+      };
+    }
+  }
+
+  const resolvedUser =
+    targetUser ||
+    buildWorkshopUserFromInput({
+      id: "u_bancada",
+      username: "bancada",
+      displayName: String(params.operatorLabel || "Bancada Geral CNC"),
+      role: "Chão de Fábrica",
+    });
+
+  return { ok: true, status: 200, user: resolvedUser };
+}
+
+export async function saveProductionWorkshopUsers(
+  workshopUsers: ReadonlyArray<ProductionWorkshopUser>,
+  actor = "Marcenaria / Gestão"
+): Promise<ProductionWorkshopConfig> {
+  return saveProductionWorkshopConfig(
+    {
+      workshopUsers: normalizeWorkshopUsers(workshopUsers),
+    },
+    actor
+  );
+}
+
+function getUserPreferencesDocId(userKey: string): string {
+  const hash = crypto
+    .createHash("sha256")
+    .update(String(userKey || "op:bancada").trim().toLowerCase())
+    .digest("hex")
+    .slice(0, 20);
+  return `prod_prefs_${hash}`;
+}
+
+export async function loadProductionUserPreferences(
+  userKey: string,
+  options?: { forceRefresh?: boolean }
+): Promise<ProductionUserPreferences> {
+  const cleanKey = String(userKey || "op:bancada").trim().toLowerCase();
+  const cached = userPrefsMemoryCache.get(cleanKey);
+  if (
+    !options?.forceRefresh &&
+    cached &&
+    Date.now() - cached.atMs < CACHE_TTL_MS
+  ) {
+    return cached.prefs;
+  }
+
+  const emptyPrefs: ProductionUserPreferences = {
+    collapsedColumns: {},
+    updatedAt: new Date(0).toISOString(),
+  };
+
+  if (!hasUsableAppwriteServerConfig()) {
+    return cached?.prefs || emptyPrefs;
+  }
+
+  try {
+    const ready = await ensureAppSettingsCollection();
+    if (!ready) return cached?.prefs || emptyPrefs;
+
+    const db = getServerDatabases();
+    const docId = getUserPreferencesDocId(cleanKey);
+    const doc = await db.getDocument(
+      APPWRITE_CONFIG.databaseId,
+      APP_SETTINGS_COLLECTION_ID,
+      docId
+    );
+    if (doc?.value_json) {
+      const parsed = JSON.parse(String(doc.value_json));
+      const normMap = normalizeUserPreferencesRecord({ [cleanKey]: parsed });
+      const resolved = normMap[cleanKey] || emptyPrefs;
+      userPrefsMemoryCache.set(cleanKey, { prefs: resolved, atMs: Date.now() });
+      return resolved;
+    }
+  } catch (err: any) {
+    if (err?.code !== 404 && err?.type !== "document_not_found") {
+      console.warn("[PRODUCTION_PREFS] Erro ao carregar preferências do usuário:", err?.message || err);
+    }
+  }
+
+  return cached?.prefs || emptyPrefs;
+}
+
+export async function saveProductionUserPreferences(
+  userKey: string,
+  patch: Partial<ProductionUserPreferences>
+): Promise<ProductionUserPreferences> {
+  const cleanKey = String(userKey || "op:bancada").trim().toLowerCase();
+  const current = await loadProductionUserPreferences(cleanKey, { forceRefresh: true });
+
+  const nextCollapsed: Record<string, boolean> = { ...current.collapsedColumns };
+  if (patch.collapsedColumns && typeof patch.collapsedColumns === "object") {
+    for (const [colKey, val] of Object.entries(patch.collapsedColumns)) {
+      if (typeof val === "boolean") {
+        nextCollapsed[String(colKey).slice(0, 60)] = val;
+      }
+    }
+  }
+
+  const merged: ProductionUserPreferences = {
+    collapsedColumns: nextCollapsed,
+    ...(patch.theme === "light" || patch.theme === "dark"
+      ? { theme: patch.theme }
+      : current.theme
+      ? { theme: current.theme }
+      : {}),
+    ...(typeof patch.compactMode === "boolean"
+      ? { compactMode: patch.compactMode }
+      : typeof current.compactMode === "boolean"
+      ? { compactMode: current.compactMode }
+      : {}),
+    updatedAt: new Date().toISOString(),
+  };
+
+  userPrefsMemoryCache.set(cleanKey, { prefs: merged, atMs: Date.now() });
+
+  if (!hasUsableAppwriteServerConfig()) {
+    return merged;
+  }
+
+  const ready = await ensureAppSettingsCollection();
+  if (!ready) return merged;
+
+  const db = getServerDatabases();
+  const docId = getUserPreferencesDocId(cleanKey);
+  const payload = {
+    key: docId,
+    value_json: JSON.stringify(merged),
+    updated_at: merged.updatedAt,
+  };
+
+  try {
+    await db.updateDocument(
+      APPWRITE_CONFIG.databaseId,
+      APP_SETTINGS_COLLECTION_ID,
+      docId,
+      payload
+    );
+  } catch (err: any) {
+    if (err?.code !== 404 && err?.type !== "document_not_found") {
+      throw err;
+    }
+    await db.createDocument(
+      APPWRITE_CONFIG.databaseId,
+      APP_SETTINGS_COLLECTION_ID,
+      docId,
+      payload
+    );
+  }
+
+  return merged;
 }

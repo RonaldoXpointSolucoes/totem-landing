@@ -1,10 +1,12 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { WhitelistUser } from "./whitelistStore";
+import { resolveProductionUserKey } from "@/lib/production/productionUsers";
 
 export const AUTH_COOKIE_NAME = "totem_auth_session";
 export const LEGACY_ADMIN_COOKIE = "totem_admin_token";
 export const PRODUCTION_COOKIE_NAME = "totem_production_token";
+export const PRODUCTION_MANUAL_GATE_COOKIE = "totem_production_manual_gate";
 export const ADMIN_MASTER_USER_ID = "admin-master";
 
 function getStaffSigningSecret(): string {
@@ -62,6 +64,8 @@ export interface SessionPayload {
 export interface ProductionSessionPayload {
   role: "production";
   operatorLabel: string;
+  userId?: string;
+  username?: string;
   issuedAt: number;
   expiresAt: number;
 }
@@ -81,12 +85,16 @@ function getProductionSigningSecret(): string {
  */
 export function encodeProductionToken(options?: {
   operatorLabel?: string;
+  userId?: string;
+  username?: string;
   ttlMs?: number;
 }): string {
   const now = Date.now();
   const payload: ProductionSessionPayload = {
     role: "production",
     operatorLabel: (options?.operatorLabel || "Marcenaria CNC").trim().slice(0, 60) || "Marcenaria CNC",
+    ...(options?.userId ? { userId: String(options.userId).trim().slice(0, 48) } : {}),
+    ...(options?.username ? { username: String(options.username).trim().slice(0, 32) } : {}),
     issuedAt: now,
     expiresAt: now + (options?.ttlMs ?? 1000 * 60 * 60 * 24 * 30), // 30 dias para tablet de bancada
   };
@@ -125,6 +133,8 @@ export function decodeProductionToken(token: string): ProductionSessionPayload |
       return {
         role: "production",
         operatorLabel: String(parsed.operatorLabel || "Marcenaria CNC"),
+        ...(parsed.userId ? { userId: String(parsed.userId) } : {}),
+        ...(parsed.username ? { username: String(parsed.username) } : {}),
         issuedAt: Number(parsed.issuedAt) || 0,
         expiresAt: parsed.expiresAt,
       };
@@ -253,9 +263,16 @@ export async function getAuthorizedStaffSession(
   return session;
 }
 
-export async function setProductionSession(operatorLabel?: string): Promise<void> {
+export async function setProductionSession(
+  operatorLabel?: string,
+  userMeta?: { userId?: string; username?: string }
+): Promise<void> {
   const cookieStore = await cookies();
-  const token = encodeProductionToken({ operatorLabel });
+  const token = encodeProductionToken({
+    operatorLabel,
+    userId: userMeta?.userId,
+    username: userMeta?.username,
+  });
   cookieStore.set(PRODUCTION_COOKIE_NAME, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -263,20 +280,37 @@ export async function setProductionSession(operatorLabel?: string): Promise<void
     maxAge: 60 * 60 * 24 * 30,
     path: "/",
   });
+  cookieStore.delete(PRODUCTION_MANUAL_GATE_COOKIE);
 }
 
-export async function clearProductionSession(): Promise<void> {
+export async function clearProductionSession(options?: {
+  setManualGate?: boolean;
+}): Promise<void> {
   const cookieStore = await cookies();
   cookieStore.delete(PRODUCTION_COOKIE_NAME);
+  if (options?.setManualGate) {
+    cookieStore.set(PRODUCTION_MANUAL_GATE_COOKIE, "1", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      maxAge: 60 * 60 * 24,
+      path: "/",
+    });
+  } else {
+    cookieStore.delete(PRODUCTION_MANUAL_GATE_COOKIE);
+  }
 }
 
 /**
  * Valida acesso ao PWA da Marcenaria (/producao e /api/production/*).
- * Aceita token isolado da oficina OU sessão administrativa do escritório.
+ * Aceita token isolado do usuário/operador da oficina OU sessão administrativa do escritório.
  */
 export async function getProductionSessionFromCookies(): Promise<{
   authenticated: boolean;
   role: "production" | "admin";
+  userKey: string;
+  userId: string;
+  username: string;
   operatorLabel: string;
 } | null> {
   const cookieStore = await cookies();
@@ -284,20 +318,46 @@ export async function getProductionSessionFromCookies(): Promise<{
   if (prodRaw) {
     const decoded = decodeProductionToken(prodRaw);
     if (decoded) {
+      const username = decoded.username || "";
+      const userId = decoded.userId || "";
+      const userKey = resolveProductionUserKey({
+        role: "production",
+        userId,
+        username,
+        operatorLabel: decoded.operatorLabel,
+      });
       return {
         authenticated: true,
         role: "production",
+        userKey,
+        userId: userId || userKey,
+        username: username || decoded.operatorLabel,
         operatorLabel: decoded.operatorLabel,
       };
     }
   }
 
+  // Se o operador saiu explicitamente da Marcenaria para trocar de login, não reentra no Admin automaticamente
+  const manualGate = cookieStore.get(PRODUCTION_MANUAL_GATE_COOKIE)?.value === "1";
+  if (manualGate) {
+    return null;
+  }
+
   const adminSession = await getAuthSession();
   if (adminSession && adminSession.role === "admin") {
+    const operatorLabel = adminSession.name || "Admin Escritório";
+    const userKey = resolveProductionUserKey({
+      role: "admin",
+      username: adminSession.email,
+      operatorLabel,
+    });
     return {
       authenticated: true,
       role: "admin",
-      operatorLabel: adminSession.name || "Admin Escritório",
+      userKey,
+      userId: adminSession.userId || "admin",
+      username: adminSession.email || "admin",
+      operatorLabel,
     };
   }
 

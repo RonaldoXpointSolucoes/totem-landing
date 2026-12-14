@@ -266,19 +266,20 @@ export function ProductionKanbanCard({
   if (compactMode) {
     return (
       <div
+        data-kanban-card-id={order.$id}
         draggable
         onDragStart={(e) => onDragStart(e, order.$id)}
         onDragEnd={onDragEnd}
         onDragOver={handleCardDragOver}
         onDragLeave={handleCardDragLeave}
         onDrop={handleCardDrop}
-        className={`relative group rounded-2xl bg-slate-900/95 border-2 transition-all duration-200 overflow-visible cursor-grab active:cursor-grabbing ${
+        className={`relative group rounded-2xl bg-slate-900/95 border-2 transition-[opacity,border-color,box-shadow] duration-150 overflow-visible cursor-grab active:cursor-grabbing ${
           isFileDropHover
-            ? "border-emerald-400 ring-4 ring-emerald-500/35 scale-[1.01]"
+            ? "border-emerald-400 ring-4 ring-emerald-500/35"
             : isDragging
-            ? "opacity-35 scale-[0.97] rotate-[0.5deg] border-dashed border-cyan-400 shadow-2xl"
+            ? "opacity-40 border-dashed border-cyan-400 ring-2 ring-cyan-400/30 shadow-inner"
             : isCelebrating
-            ? "ring-4 ring-emerald-400 border-emerald-400 scale-[1.01] shadow-xl shadow-emerald-500/25"
+            ? "ring-4 ring-emerald-400 border-emerald-400 shadow-xl shadow-emerald-500/25"
             : !order.is_payment_confirmed
             ? "border-orange-500/75 shadow-sm"
             : isUrgent
@@ -646,19 +647,20 @@ export function ProductionKanbanCard({
 
   return (
     <div
+      data-kanban-card-id={order.$id}
       draggable
       onDragStart={(e) => onDragStart(e, order.$id)}
       onDragEnd={onDragEnd}
       onDragOver={handleCardDragOver}
       onDragLeave={handleCardDragLeave}
       onDrop={handleCardDrop}
-      className={`relative group rounded-2xl bg-slate-900/95 border-2 transition-all duration-200 overflow-hidden cursor-grab active:cursor-grabbing ${
+      className={`relative group rounded-2xl bg-slate-900/95 border-2 transition-[opacity,border-color,box-shadow] duration-150 overflow-hidden cursor-grab active:cursor-grabbing ${
         isFileDropHover
-          ? "border-emerald-400 ring-4 ring-emerald-500/35 scale-[1.01]"
+          ? "border-emerald-400 ring-4 ring-emerald-500/35"
           : isDragging
-          ? "opacity-35 scale-[0.97] rotate-[0.5deg] border-dashed border-cyan-400 shadow-2xl"
+          ? "opacity-40 border-dashed border-cyan-400 ring-2 ring-cyan-400/30 shadow-inner"
           : isCelebrating
-          ? "ring-4 ring-emerald-400 border-emerald-400 scale-[1.01] shadow-xl shadow-emerald-500/25"
+          ? "ring-4 ring-emerald-400 border-emerald-400 shadow-xl shadow-emerald-500/25"
           : !order.is_payment_confirmed
           ? "border-orange-500/75 shadow-lg shadow-orange-950/30"
           : isUrgent
