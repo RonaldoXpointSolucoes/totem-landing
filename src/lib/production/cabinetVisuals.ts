@@ -749,23 +749,285 @@ export function extractProductionCardSummary(
     }
   }
 
-  const odooTags = rawOdooTags.filter((tag) => {
-    const cleanTagNorm = tag
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .trim()
-      .toLowerCase()
-      .replace(/\.+$/, "");
-    if (!cleanTagNorm) return false;
-    // Ignora tags puramente de data (ex: "03/12", "11/12.") pois a data já aparece no topo do card
-    if (/^\d{1,2}\/\d{1,2}(?:\/\d{2,4})?$/.test(cleanTagNorm)) return false;
-    // Ignora redundância pura de quantidade/modo quando já destacados em pílulas principais
-    if (/^\d+\s*unidades?!?$/.test(cleanTagNorm)) return false;
-    if (/^\(?so\s*gabinete\)?$/.test(cleanTagNorm)) return false;
-    if (hasReaderSignal && /^com\s+leitor$/.test(cleanTagNorm)) return false;
-    if (hasCameraSignal && /^com\s+camera$/.test(cleanTagNorm)) return false;
+function normalizeTagComparisonText(raw: unknown): string {
+  return String(raw || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\baytek\b/g, "aitek")
+    .replace(/\belgin\s*i\s*9\b/g, "elgin i9")
+    .replace(/\bi\s*9\b/g, "elgin i9")
+    .replace(/\btm[\s-]?t20x?(?:[\s-]?ii)?\b/g, "epson tmt20")
+    .replace(/\b(?:vt[\s-]?8360|vt8360|impressora\s+laranja|impr\s+laranja|laranja)\b/g, "vt8360 laranja")
+    .replace(/\bk[\s-]?mex\b/g, "kmex")
+    .replace(/\ball[\s-]*in[\s-]*one\b/g, "aio")
+    .replace(/\bbleck\s*w[h]?ite\b|\bblock\s*w[h]?ite\b|\bblack\s*(?:&|e|and)?\s*white\b/g, "blackwhite")
+    .replace(/[.,!?:;"'()\-_/\\]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function isGenericOrMissingMonitorLabel(normMonitor: string): boolean {
+  if (!normMonitor) return true;
+  return (
+    normMonitor === "nenhum" ||
+    normMonitor === "s tela" ||
+    normMonitor === "sem tela" ||
+    normMonitor.includes("a confirmar") ||
+    normMonitor.includes("a conf") ||
+    normMonitor.includes("tela diferente") ||
+    normMonitor.includes("gabinete liso")
+  );
+}
+
+function isGenericOrMissingPrinterLabel(normPrinter: string): boolean {
+  if (!normPrinter) return true;
+  return (
+    normPrinter === "nenhum" ||
+    normPrinter.includes("a confirmar") ||
+    normPrinter.includes("a conf") ||
+    normPrinter === "s impr" ||
+    normPrinter.includes("sem impressora") ||
+    normPrinter.includes("nao inclusa") ||
+    normPrinter.includes("gabinete liso")
+  );
+}
+
+function extractSignificantSpecTokens(normSpec: string): string[] {
+  const stopWords = new Set([
+    "de",
+    "da",
+    "do",
+    "para",
+    "p",
+    "com",
+    "sem",
+    "e",
+    "ou",
+    "a",
+    "o",
+    "no",
+    "na",
+    "gabinete",
+    "totem",
+    "completo",
+    "completa",
+    "hardware",
+    "config",
+    "kit",
+    "montagem",
+    "tela",
+    "monitor",
+    "impressora",
+    "impr",
+    "sup",
+    "suporte",
+    "touch",
+    "full",
+    "hd",
+    "padrao",
+    "corte",
+    "aio",
+    "pos",
+    "base",
+    "piso",
+    "parede",
+    "balcao",
+  ]);
+  return normSpec
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !stopWords.has(t));
+}
+
+function isOdooTagRedundantWithCardSpecs(params: {
+  rawTag: string;
+  itemsSummary: ProductionItemVisualSummary[];
+  hasReaderSignal: boolean;
+  hasCameraSignal: boolean;
+}): boolean {
+  const { rawTag, itemsSummary, hasReaderSignal, hasCameraSignal } = params;
+  const cleanTagNorm = normalizeTagComparisonText(rawTag);
+  if (!cleanTagNorm) return true;
+
+  // 1. Datas puras (ex: "03/12", "11/12.") já aparecem no topo direito do card
+  const rawCompact = rawTag
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/\.+$/, "");
+  if (/^\d{1,2}\/\d{1,2}(?:\/\d{2,4})?$/.test(rawCompact)) return true;
+
+  // 2. Quantidade / modo "Só Gabinete" já destacados na barra principal
+  if (/^\d+\s*unidades?$/.test(cleanTagNorm)) return true;
+  if (/^so gabinete$/.test(cleanTagNorm)) return true;
+
+  const firstItem = itemsSummary[0];
+  const cabinetNorm = normalizeTagComparisonText(firstItem?.cabinetName || "");
+
+  // "gabinete balcao", "gabinete + base" se o gabinete do card já mostra o tipo
+  if (cleanTagNorm === "gabinete balcao" && cabinetNorm.includes("balcao")) return true;
+  if (cleanTagNorm === "gabinete base" && cabinetNorm.includes("piso")) return true;
+
+  // 3. Cor padrão (Branco / Preto / Black & White) já demonstrada visualmente na foto real
+  if (firstItem && isStandardVisualColor(firstItem.color?.label)) {
+    if (
+      /^(?:cor\s+)?(?:preto|preta|branco|branca|blackwhite|bicolor)$/.test(cleanTagNorm)
+    ) {
+      return true;
+    }
+  }
+
+  // 4. Leitor & Câmera já promovidos a badges específicos (`com: Leitor` / `com: Câmera`)
+  if (
+    hasReaderSignal &&
+    /^(?:com\s+|espaco\s*(?:para|p)?\s*|p\s+)?leitor(?:\s+(?:bematech|gebon|elgin|2d|qr))?$/.test(
+      cleanTagNorm
+    )
+  ) {
     return true;
-  });
+  }
+  if (
+    hasCameraSignal &&
+    /^(?:com\s+|para\s+|espaco\s*(?:para|p)?\s*)?(?:camera(?:\s+embutida)?|logitech\s+brio(?:\s+100(?:\s+full)?)?)$/.test(
+      cleanTagNorm
+    )
+  ) {
+    return true;
+  }
+
+  // 5. Impressora já exibida no badge de Impressora do card
+  const hasRealPrinter = itemsSummary.some(
+    (it) =>
+      !isGenericOrMissingPrinterLabel(
+        normalizeTagComparisonText(`${it.printerShortLabel} ${it.printerLabel}`)
+      )
+  );
+  const cardNoPrinter = itemsSummary.some((it) =>
+    isGenericOrMissingPrinterLabel(
+      normalizeTagComparisonText(`${it.printerShortLabel} ${it.printerLabel}`)
+    )
+  );
+
+  if (hasRealPrinter && /^(?:com\s+)?impressora$/.test(cleanTagNorm)) return true;
+  if (cardNoPrinter && /^sem\s+(?:espaco\s+(?:para\s+)?)?impressora$/.test(cleanTagNorm)) {
+    // Só oculta se NÃO mencionar "pinpad" (ex: mantém "SEM ESPAÇO PINPAD E IMPRESSORA")
+    return true;
+  }
+
+  if (hasRealPrinter) {
+    for (const it of itemsSummary) {
+      const prtNorm = normalizeTagComparisonText(
+        `${it.printerShortLabel} ${it.printerLabel}`
+      );
+      if (isGenericOrMissingPrinterLabel(prtNorm)) continue;
+      const prtTokens = extractSignificantSpecTokens(prtNorm);
+      // Tag de impressora no Odoo normalmente traz "impressora", "epson", "elgin", "laranja", "tomate", etc.
+      const looksLikePrinterTag =
+        cleanTagNorm.includes("impressora") ||
+        cleanTagNorm.includes("epson") ||
+        cleanTagNorm.includes("elgin") ||
+        cleanTagNorm.includes("tomate") ||
+        cleanTagNorm.includes("bematech") ||
+        cleanTagNorm.includes("control id") ||
+        cleanTagNorm.includes("tectoy") ||
+        cleanTagNorm.includes("vt 8360") ||
+        cleanTagNorm.includes("vt8360");
+
+      if (looksLikePrinterTag && prtTokens.length > 0) {
+        const tagTokens = extractSignificantSpecTokens(cleanTagNorm);
+        // Basta coincidir tokens específicos do modelo (ex: "elgin" + "i9", "epson" + "tmt20", "laranja"/"vt8360", "tomate")
+        const matchingTokens = tagTokens.filter((tt) =>
+          prtTokens.some((pt) => pt === tt || pt.includes(tt) || tt.includes(pt))
+        );
+        if (
+          matchingTokens.length > 0 &&
+          matchingTokens.length >= Math.min(tagTokens.length, 1) &&
+          !cleanTagNorm.includes("pinpad") &&
+          !cleanTagNorm.includes("leitor") &&
+          !cleanTagNorm.includes("teclado")
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+
+  // 6. Monitor / Tela já exibido no badge de Monitor do card
+  const hasSpecialAlertTag =
+    cleanTagNorm.includes("diferente") ||
+    cleanTagNorm.includes("errada") ||
+    cleanTagNorm.includes("errado") ||
+    cleanTagNorm.includes("horizontal") ||
+    cleanTagNorm.includes("pos ") ||
+    cleanTagNorm.includes("pinpad") ||
+    cleanTagNorm.includes("teclado") ||
+    cleanTagNorm.includes("mouse") ||
+    cleanTagNorm.includes("suporte");
+
+  if (!hasSpecialAlertTag) {
+    for (const it of itemsSummary) {
+      const monNorm = normalizeTagComparisonText(
+        `${it.monitorShortLabel} ${it.monitorLabel}`
+      );
+      if (isGenericOrMissingMonitorLabel(monNorm)) continue;
+
+      const monTokens = extractSignificantSpecTokens(monNorm);
+      const tagTokens = extractSignificantSpecTokens(cleanTagNorm);
+      const looksLikeMonitorTag =
+        cleanTagNorm.includes("tela") ||
+        cleanTagNorm.includes("monitor") ||
+        cleanTagNorm.includes("gabinete") ||
+        cleanTagNorm.includes("totem") ||
+        cleanTagNorm.startsWith("para ") ||
+        cleanTagNorm.startsWith("p ") ||
+        cleanTagNorm.includes("aitek") ||
+        cleanTagNorm.includes("dell") ||
+        cleanTagNorm.includes("grasep") ||
+        cleanTagNorm.includes("kmex") ||
+        cleanTagNorm.includes("philips") ||
+        cleanTagNorm.includes("uperfect") ||
+        cleanTagNorm.includes("sigma");
+
+      if (looksLikeMonitorTag && monTokens.length > 0 && tagTokens.length > 0) {
+        // Verifica se a marca ou tamanho em polegadas já está no Monitor mostrado pelo card
+        const sizeRegex = /\b(1[579]|21\s*5|215|22|23\s*6|23\s*8|236|238|24\s*5|245|24|27|32)\b/;
+        const monCompact = monNorm.replace(/(\d+)\s+(\d)/g, "$1$2");
+        const tagCompact = cleanTagNorm.replace(/(\d+)\s+(\d)/g, "$1$2");
+
+        const brandTokens = monTokens.filter((t) => !/^\d+$/.test(t) && t !== "sigma");
+        const tagBrands = tagTokens.filter((t) => !/^\d+$/.test(t) && t !== "sigma");
+
+        const brandOverlap =
+          brandTokens.some((bt) =>
+            tagBrands.some((tb) => bt === tb || bt.includes(tb) || tb.includes(bt))
+          ) ||
+          (monTokens.includes("sigma") && tagTokens.includes("sigma"));
+
+        const monSize = monCompact.match(sizeRegex)?.[1];
+        const tagSize = tagCompact.match(sizeRegex)?.[1];
+        const sizeCompatible = !tagSize || !monSize || monSize === tagSize;
+
+        if (brandOverlap && sizeCompatible) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
+  const odooTags = rawOdooTags.filter(
+    (tag) =>
+      !isOdooTagRedundantWithCardSpecs({
+        rawTag: tag,
+        itemsSummary,
+        hasReaderSignal,
+        hasCameraSignal,
+      })
+  );
 
   const odooAttachments: ProductionOdooAttachmentPreview[] = Array.isArray(execOrder?.odooAttachments)
     ? execOrder.odooAttachments
