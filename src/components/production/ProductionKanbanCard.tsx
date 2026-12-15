@@ -106,6 +106,16 @@ function addBusinessDays(startIso: string, businessDays: number): Date {
   return d;
 }
 
+function formatCustomerCardTitle(rawName?: string | null): string {
+  const raw = String(rawName || "").trim();
+  if (!raw) return "Cliente não informado";
+  return raw
+    .replace(/(\S)\s+[-–—]\s*(\S)/g, "$1 - $2")
+    .replace(/(\S)\s*[-–—]\s+(\S)/g, "$1 - $2")
+    .replace(/\b([A-Z0-9]{7,})-([A-ZÀ-Úa-zà-ú])/g, "$1 - $2")
+    .replace(/\s{2,}/g, " ");
+}
+
 interface CardRecentActivityItem {
   id: string;
   actionShort: string;
@@ -339,6 +349,7 @@ export function ProductionKanbanCard({
 }: ProductionKanbanCardProps) {
   const [isFileDropHover, setIsFileDropHover] = useState(false);
   const [isUploadingCutFile, setIsUploadingCutFile] = useState(false);
+  const cutFileInputRef = useRef<HTMLInputElement | null>(null);
   const cardRootRef = useRef<HTMLDivElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
@@ -467,6 +478,30 @@ export function ProductionKanbanCard({
     }
     onDropOnCard?.(e, order.$id);
   };
+
+  const handleCutFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0 || !onUploadCutFiles) {
+      e.target.value = "";
+      return;
+    }
+    const selectedFiles = Array.from(files);
+    e.target.value = "";
+    setIsUploadingCutFile(true);
+    try {
+      await onUploadCutFiles(order.$id, selectedFiles);
+    } finally {
+      setIsUploadingCutFile(false);
+    }
+  };
+
+  const triggerCutFilePicker = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!onUploadCutFiles || isUploadingCutFile) return;
+    cutFileInputRef.current?.click();
+  };
+
   const summary = extractProductionCardSummary(order);
   const firstItem = summary.itemsSummary[0];
   const exec = order.delivery_address?.executionOrder || {};
@@ -511,6 +546,179 @@ export function ProductionKanbanCard({
   const assignees = trace.assignedMembers;
   const recentCardUpdates = extractCardRecentUpdates(order, 2);
   const cardOpStatus = extractOrderCardOperationalStatus(order);
+  const formattedCustomerTitle = formatCustomerCardTitle(order.customer_name);
+
+  const renderHiddenCutFileInput = () =>
+    onUploadCutFiles ? (
+      <input
+        ref={cutFileInputRef}
+        type="file"
+        multiple
+        accept=".dxf,.nc,.tap,.gcode,.cnc,.plt,.svg,.ai,.cdr,.crv,.crv3d,.pdf,.zip,.rar,*/*"
+        className="hidden"
+        onClick={(e) => e.stopPropagation()}
+        onChange={handleCutFileInputChange}
+      />
+    ) : null;
+
+  const renderCardCutFileBar = (isCompactCard: boolean) => {
+    const cutFiles = summary.cutFilesPreview;
+    if (cutFiles.length === 0 && !onUploadCutFiles) return null;
+
+    if (cutFiles.length > 0) {
+      const visibleFiles = isCompactCard ? cutFiles.slice(0, 2) : cutFiles;
+      return (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="card-cutfile-ready-bar rounded-xl bg-emerald-950/55 border border-emerald-400/55 p-1.5 space-y-1 shadow-xs"
+        >
+          <div className="flex items-center justify-between gap-1.5 px-0.5">
+            <span className="inline-flex items-center gap-1 text-[9.5px] font-black uppercase tracking-wide text-emerald-300 min-w-0">
+              <FileCode2 className="w-3 h-3 text-emerald-400 shrink-0" />
+              <span className="truncate">
+                {cutFiles.length === 1
+                  ? "Arquivo de Corte Disponível"
+                  : `${cutFiles.length} Arquivos de Corte Disponíveis`}
+              </span>
+            </span>
+            {onUploadCutFiles && (
+              <button
+                type="button"
+                disabled={isUploadingCutFile}
+                onClick={triggerCutFilePicker}
+                className="px-1.5 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 text-[9.5px] font-black inline-flex items-center gap-0.5 shrink-0 cursor-pointer active:scale-95 transition-all disabled:opacity-50"
+                title="Subir outro arquivo de corte CNC para este card"
+              >
+                {isUploadingCutFile ? (
+                  <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+                ) : (
+                  <Upload className="w-2.5 h-2.5" />
+                )}
+                <span>+ Subir</span>
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-1">
+            {visibleFiles.map((cf) => (
+              <a
+                key={cf.id}
+                href={cf.downloadUrl}
+                download={cf.fileName}
+                onClick={(e) => e.stopPropagation()}
+                className="card-cutfile-download-link w-full px-2 py-1 rounded-lg bg-slate-950/85 hover:bg-emerald-500/25 border border-emerald-500/40 hover:border-emerald-300 flex items-center justify-between gap-1.5 transition-all cursor-pointer group/cf"
+                title={`Clique para baixar o arquivo de corte (${cf.extension}): ${cf.fileName}`}
+              >
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 font-mono text-[9px] font-black leading-none shrink-0">
+                    {cf.extension}
+                  </span>
+                  <span className="text-[11px] font-extrabold text-white truncate">
+                    {cf.fileName}
+                  </span>
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-emerald-500 group-hover/cf:bg-emerald-400 text-slate-950 text-[10px] font-black inline-flex items-center gap-1 shrink-0 shadow-xs">
+                  <Download className="w-3 h-3 shrink-0" />
+                  <span>Baixar</span>
+                </span>
+              </a>
+            ))}
+            {isCompactCard && cutFiles.length > 2 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenModal(order);
+                }}
+                className="w-full py-0.5 text-center text-[10px] font-extrabold text-emerald-300 hover:text-emerald-200 cursor-pointer"
+              >
+                Ver mais +{cutFiles.length - 2} arquivo(s) de corte na ficha
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        disabled={isUploadingCutFile}
+        onClick={triggerCutFilePicker}
+        className="card-cutfile-upload-btn w-full min-h-[30px] px-2.5 py-1 rounded-xl bg-slate-950/75 hover:bg-emerald-500/15 border border-dashed border-slate-700 hover:border-emerald-400/60 text-slate-300 hover:text-emerald-200 text-[10.5px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.99] transition-all disabled:opacity-60"
+        title="Clique para enviar arquivo de corte CNC (.dxf, .nc, .tap, .crv, .pdf) ou arraste sobre o card"
+      >
+        {isUploadingCutFile ? (
+          <>
+            <RefreshCw className="w-3 h-3 animate-spin text-emerald-400 shrink-0" />
+            <span>Salvando arquivo de corte...</span>
+          </>
+        ) : (
+          <>
+            <Upload className="w-3 h-3 text-emerald-400 shrink-0" />
+            <span>Subir Arquivo de Corte</span>
+          </>
+        )}
+      </button>
+    );
+  };
+
+  const renderStageMoveFooter = (isCompactCard: boolean) => {
+    const canMoveLeft = Boolean(prevStage);
+    const canMoveRight = Boolean(nextStage) && Boolean(order.is_payment_confirmed);
+    const btnHeight = isCompactCard ? "min-h-[32px] py-1 px-2 text-[10.5px]" : "min-h-[36px] py-1.5 px-2.5 text-[11px]";
+
+    return (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="grid grid-cols-2 gap-1.5"
+      >
+        <button
+          type="button"
+          disabled={!canMoveLeft}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (prevStage) onMoveStage(order.$id, prevStage.key);
+          }}
+          title={
+            prevStage
+              ? `Mover para o final da lista à esquerda: ${prevStage.title}`
+              : "Este card já está na primeira lista"
+          }
+          className={`card-move-left-btn ${btnHeight} rounded-xl bg-slate-800/90 hover:bg-slate-700 disabled:opacity-30 disabled:pointer-events-none active:scale-95 text-slate-200 border border-slate-700/90 hover:border-slate-500 font-extrabold inline-flex items-center justify-start gap-1 cursor-pointer transition-all min-w-0`}
+        >
+          <ChevronLeft className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+          <span className="truncate">
+            {prevStage ? prevStage.shortTitle : "1ª Lista"}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!canMoveRight}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (nextStage && order.is_payment_confirmed) {
+              onMoveStage(order.$id, nextStage.key);
+            }
+          }}
+          title={
+            !nextStage
+              ? "Este card já está na última lista"
+              : order.is_payment_confirmed
+              ? `Mover para o final da lista à direita: ${nextStage.title}`
+              : "Orçamento aguardando pagamento antes de avançar para corte"
+          }
+          className={`card-move-right-btn ${btnHeight} rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 disabled:opacity-30 disabled:pointer-events-none active:scale-95 text-cyan-200 border border-cyan-500/45 hover:border-cyan-400 font-black inline-flex items-center justify-end gap-1 cursor-pointer transition-all min-w-0`}
+        >
+          <span className="truncate">
+            {nextStage ? nextStage.shortTitle : "Última"}
+          </span>
+          <ChevronRight className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+        </button>
+      </div>
+    );
+  };
 
   const renderUnderPhotoRecentUpdates = (widthClass = "w-[74px]") => {
     if (recentCardUpdates.length === 0) return null;
@@ -627,122 +835,170 @@ export function ProductionKanbanCard({
           </button>
         ) : null}
 
-        <div className="pt-2.5 pl-2.5 pr-2.5 pb-2.5 flex items-start gap-2.5">
-          {/* Badge verde posicionada ACIMA da foto sem cobrir o gabinete */}
-          <div className="shrink-0 flex flex-col items-start gap-1">
-            <span
-              className={`inline-flex items-center justify-center rounded-lg text-white font-black leading-none shadow-sm border ${
-                summary.totalUnits > 1
-                  ? "px-2 py-0.5 text-[12px] bg-emerald-500 border-emerald-200 ring-1 ring-emerald-300/75"
-                  : "px-1.5 py-0.5 text-[10px] bg-emerald-600 border-emerald-300/70"
-              }`}
-              title={`Quantidade: ${summary.totalUnits} unidade(s)`}
+        <div className="p-2.5 space-y-2">
+          {renderHiddenCutFileInput()}
+
+          {/* TOPO FULL-WIDTH DO CARD: Quantidade + Nome do Cliente com amplo espaço + Controles rápidos */}
+          <div className="flex items-start justify-between gap-2 pb-1.5 border-b border-slate-800/80">
+            <div
+              onClick={() => onOpenModal(order)}
+              className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer"
             >
-              {summary.totalUnits}x
-            </span>
-            <div className="relative group/img">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (onQuickEditSpec) {
-                    onQuickEditSpec(order, "cabinet_color");
-                  } else {
-                    onZoomPhoto(
-                      summary.primaryImageUrl,
-                      `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
-                    );
-                  }
-                }}
-                className="w-16 h-16 rounded-xl bg-white border border-slate-700 hover:border-cyan-400 hover:ring-2 hover:ring-cyan-400/40 overflow-hidden flex items-center justify-center p-1 shadow-xs transition-all cursor-pointer"
-                title="Clique na foto para alterar Gabinete / Cor"
-              >
-                <img
-                  src={summary.primaryImageUrl}
-                  alt={firstItem?.cabinetName || "Gabinete"}
-                  draggable={false}
-                  onError={(e) =>
-                    handleCabinetImageError(
-                      e,
-                      firstItem?.cabinetName || order.items?.[0]?.cabinet_name,
-                      firstItem?.color?.label || order.items?.[0]?.color_name
-                    )
-                  }
-                  className="w-full h-full object-contain"
-                />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onZoomPhoto(
-                    summary.primaryImageUrl,
-                    `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
-                  );
-                }}
-                className="absolute bottom-1 right-1 w-5 h-5 rounded-md bg-slate-900/80 hover:bg-cyan-600 text-white opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center cursor-zoom-in shadow"
-                title="Ampliar foto do totem"
-                aria-label="Ampliar foto do totem"
-              >
-                <ZoomIn className="w-3 h-3" />
-              </button>
-            </div>
-            {renderUnderPhotoRecentUpdates("w-[74px]")}
-          </div>
-
-          {/* Conteúdo resumido com DESTAQUE para Nome do Cliente, Monitor e Impressora clicáveis */}
-          <div
-            onClick={() => onOpenModal(order)}
-            className="min-w-0 flex-1 space-y-1 cursor-pointer"
-          >
-            <div className="flex items-start justify-between gap-1.5">
-              <h4 className="font-black text-white text-[15px] leading-snug line-clamp-2 break-words group-hover:text-cyan-200 transition-colors min-w-0">
-                {order.customer_name}
-              </h4>
               <span
-                className="text-[10px] font-mono font-bold text-slate-400 shrink-0 pt-0.5"
-                title={`Pedido de ${orderDateShort} • Na fila atual há ${queueTimeCompact}`}
+                className={`mt-0.5 shrink-0 inline-flex items-center justify-center rounded-lg text-white font-black leading-none shadow-sm border ${
+                  summary.totalUnits > 1
+                    ? "px-2 py-1 text-[12px] bg-emerald-500 border-emerald-200 ring-1 ring-emerald-300/75"
+                    : "px-1.5 py-1 text-[10.5px] bg-emerald-600 border-emerald-300/70"
+                }`}
+                title={`Quantidade: ${summary.totalUnits} unidade(s)`}
               >
-                {orderDateShort}
+                {summary.totalUnits}x
               </span>
+
+              <h4
+                className="font-black text-white text-[14.5px] sm:text-[15.5px] leading-[1.24] tracking-tight line-clamp-2 break-words group-hover:text-cyan-200 transition-colors min-w-0 flex-1"
+                title={formattedCustomerTitle}
+              >
+                {formattedCustomerTitle}
+              </h4>
             </div>
 
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="font-extrabold text-[11px] text-cyan-300 leading-tight truncate">
-                {firstItem ? firstItem.cabinetName : "Gabinete CNC"}
-                {summary.itemsSummary.length > 1 ? ` (+${summary.itemsSummary.length - 1})` : ""}
-              </span>
-              <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 text-[10px] font-extrabold leading-none shrink-0">
-                {firstItem?.kitModeLabel || "Gabinete"}
-              </span>
-              {onQuickEditStatus && (
+            <div className="shrink-0 flex items-center gap-1">
+              {onTouchDragStart && (
+                <button
+                  type="button"
+                  draggable={false}
+                  data-touch-grip="1"
+                  onTouchStart={triggerImmediateGripDrag}
+                  onPointerDown={triggerImmediateGripPointerDown}
+                  onClick={(e) => e.stopPropagation()}
+                  className="lg:hidden w-7 h-7 rounded-lg bg-slate-800/90 hover:bg-cyan-600/30 border border-slate-700 text-slate-300 flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing active:scale-95 transition-all"
+                  title="Arraste por aqui para mover o card"
+                  aria-label="Arrastar card entre listas"
+                >
+                  <GripVertical className="w-3.5 h-3.5 text-cyan-400" />
+                </button>
+              )}
+              {onToggleCompactCard && (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onQuickEditStatus(order);
+                    onToggleCompactCard(order.$id);
                   }}
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-extrabold leading-none shrink-0 cursor-pointer transition-all active:scale-95 ${
-                    cardOpStatus.statusDef
-                      ? cardOpStatus.statusDef.pillClass
-                      : "bg-slate-800/85 hover:bg-emerald-500/20 border-slate-700 hover:border-emerald-400/60 text-slate-300 hover:text-emerald-200"
-                  }`}
-                  title="Selecionar Status do Dia (ex: Em Produção Hoje) e Observação Rápida"
+                  className="shrink-0 w-7 h-7 md:w-6 md:h-6 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-all"
+                  title="Ver card detalhado"
+                  aria-label="Ver card detalhado"
                 >
-                  {cardOpStatus.statusDef ? (
-                    <>
-                      <span>{cardOpStatus.statusDef.emoji}</span>
-                      <span>{cardOpStatus.statusDef.shortLabel}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
-                      <span>+ Status</span>
-                    </>
-                  )}
+                  <ChevronDown className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
+          </div>
+
+          {/* CORPO DO CARD: Foto + Mini-histórico à esquerda | Especificações CNC à direita */}
+          <div className="flex items-start gap-2.5">
+            <div className="shrink-0 flex flex-col items-start gap-1">
+              <div className="relative group/img">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onQuickEditSpec) {
+                      onQuickEditSpec(order, "cabinet_color");
+                    } else {
+                      onZoomPhoto(
+                        summary.primaryImageUrl,
+                        `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
+                      );
+                    }
+                  }}
+                  className="w-16 h-16 rounded-xl bg-white border border-slate-700 hover:border-cyan-400 hover:ring-2 hover:ring-cyan-400/40 overflow-hidden flex items-center justify-center p-1 shadow-xs transition-all cursor-pointer"
+                  title="Clique na foto para alterar Gabinete / Cor"
+                >
+                  <img
+                    src={summary.primaryImageUrl}
+                    alt={firstItem?.cabinetName || "Gabinete"}
+                    draggable={false}
+                    onError={(e) =>
+                      handleCabinetImageError(
+                        e,
+                        firstItem?.cabinetName || order.items?.[0]?.cabinet_name,
+                        firstItem?.color?.label || order.items?.[0]?.color_name
+                      )
+                    }
+                    className="w-full h-full object-contain"
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onZoomPhoto(
+                      summary.primaryImageUrl,
+                      `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
+                    );
+                  }}
+                  className="absolute bottom-1 right-1 w-5 h-5 rounded-md bg-slate-900/80 hover:bg-cyan-600 text-white opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center cursor-zoom-in shadow"
+                  title="Ampliar foto do totem"
+                  aria-label="Ampliar foto do totem"
+                >
+                  <ZoomIn className="w-3 h-3" />
+                </button>
+              </div>
+              {renderUnderPhotoRecentUpdates("w-[74px]")}
+            </div>
+
+            {/* Conteúdo técnico com DESTAQUE para Gabinete, Status, Monitor e Impressora clicáveis */}
+            <div
+              onClick={() => onOpenModal(order)}
+              className="min-w-0 flex-1 space-y-1.5 cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="font-extrabold text-[11.5px] text-cyan-300 leading-tight truncate">
+                  {firstItem ? firstItem.cabinetName : "Gabinete CNC"}
+                  {summary.itemsSummary.length > 1 ? ` (+${summary.itemsSummary.length - 1})` : ""}
+                </span>
+                <span
+                  className="text-[10px] font-mono font-bold text-slate-400 shrink-0"
+                  title={`Pedido de ${orderDateShort} • Na fila atual há ${queueTimeCompact}`}
+                >
+                  {orderDateShort}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 text-[10px] font-extrabold leading-none shrink-0">
+                  {firstItem?.kitModeLabel || "Gabinete"}
+                </span>
+                {onQuickEditStatus && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onQuickEditStatus(order);
+                    }}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-extrabold leading-none shrink-0 cursor-pointer transition-all active:scale-95 ${
+                      cardOpStatus.statusDef
+                        ? cardOpStatus.statusDef.pillClass
+                        : "bg-slate-800/85 hover:bg-emerald-500/20 border-slate-700 hover:border-emerald-400/60 text-slate-300 hover:text-emerald-200"
+                    }`}
+                    title="Selecionar Status do Dia (ex: Em Produção Hoje) e Observação Rápida"
+                  >
+                    {cardOpStatus.statusDef ? (
+                      <>
+                        <span>{cardOpStatus.statusDef.emoji}</span>
+                        <span>{cardOpStatus.statusDef.shortLabel}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+                        <span>+ Status</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
 
             {cardOpStatus.statusNote && (
               <button
@@ -953,71 +1209,15 @@ export function ProductionKanbanCard({
                 </span>
               )}
             </div>
-
-            {/* Arquivos de Corte CNC (visão direta e download em 1 clique no card) */}
-            {summary.cutFilesPreview.length > 0 && (
-              <div className="flex items-center gap-1 flex-wrap pt-0.5">
-                {summary.cutFilesPreview.slice(0, 2).map((cf) => (
-                  <a
-                    key={cf.id}
-                    href={cf.downloadUrl}
-                    download={cf.fileName}
-                    onClick={(e) => e.stopPropagation()}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/60 text-emerald-200 text-[10px] font-black shadow-xs transition-all cursor-pointer"
-                    title={`Baixar arquivo de corte (${cf.extension}): ${cf.fileName}`}
-                  >
-                    <FileCode2 className="w-3 h-3 shrink-0" />
-                    <span className="truncate max-w-[115px]">{cf.fileName}</span>
-                    <Download className="w-2.5 h-2.5 shrink-0" />
-                  </a>
-                ))}
-                {summary.cutFilesPreview.length > 2 && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenModal(order);
-                    }}
-                    className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/45 text-emerald-200 text-[10px] font-black cursor-pointer"
-                    title="Ver todos os arquivos de corte na O.S."
-                  >
-                    +{summary.cutFilesPreview.length - 2} corte(s)
-                  </button>
-                )}
-              </div>
-            )}
+          </div>
           </div>
 
-          <div className="shrink-0 flex flex-col items-center gap-1">
-            {onTouchDragStart && (
-              <button
-                type="button"
-                draggable={false}
-                data-touch-grip="1"
-                onTouchStart={triggerImmediateGripDrag}
-                onPointerDown={triggerImmediateGripPointerDown}
-                onClick={(e) => e.stopPropagation()}
-                className="lg:hidden w-8 h-8 rounded-lg bg-slate-800/90 hover:bg-cyan-600/30 border border-slate-700 text-slate-300 flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing active:scale-95 transition-all"
-                title="Arraste por aqui para mover o card"
-                aria-label="Arrastar card entre listas"
-              >
-                <GripVertical className="w-4 h-4 text-cyan-400" />
-              </button>
-            )}
-            {onToggleCompactCard && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleCompactCard(order.$id);
-                }}
-                className="shrink-0 w-8 h-8 md:w-7 md:h-7 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-all"
-                title="Ver card detalhado"
-                aria-label="Ver card detalhado"
-              >
-                <ChevronDown className="w-3.5 h-3.5" />
-              </button>
-            )}
+          {/* FAIXA DIRETA DE ARQUIVO DE CORTE CNC (UPLOAD / DOWNLOAD FÁCIL NO CARD) */}
+          {renderCardCutFileBar(true)}
+
+          {/* RODAPÉ 1-CLIQUE: MOVER PARA A LISTA DA ESQUERDA OU DA DIREITA (SEMPRE NO FINAL DA FILA) */}
+          <div className="pt-1.5 border-t border-slate-800/80">
+            {renderStageMoveFooter(true)}
           </div>
         </div>
       </div>
@@ -1108,6 +1308,8 @@ export function ProductionKanbanCard({
       ) : null}
 
       <div className={tvMacro ? "p-3.5 space-y-2.5" : "p-3 space-y-2.5"}>
+        {renderHiddenCutFileInput()}
+
         {/* 1. TOPO: QUANTIDADE EM MEGA DESTAQUE + CÓDIGO + DATA + SLA */}
         <div className="flex items-center justify-between gap-1.5 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -1275,8 +1477,9 @@ export function ProductionKanbanCard({
               className={`font-black text-white tracking-tight leading-snug break-words group-hover:text-cyan-200 transition-colors ${
                 tvMacro ? "text-[17px] sm:text-lg" : "text-base sm:text-[17px]"
               }`}
+              title={formattedCustomerTitle}
             >
-              {order.customer_name}
+              {formattedCustomerTitle}
             </h4>
 
             <p
@@ -1325,39 +1528,6 @@ export function ProductionKanbanCard({
                 <span className="break-words">💬 {cardOpStatus.statusNote}</span>
                 <Pencil className="w-3 h-3 opacity-65 shrink-0 mt-0.5" />
               </button>
-            )}
-
-            {/* Arquivos de Corte CNC (visão direta e download em 1 clique no card) */}
-            {summary.cutFilesPreview.length > 0 && (
-              <div className="flex items-center gap-1 flex-wrap pt-0.5">
-                {summary.cutFilesPreview.slice(0, 2).map((cf) => (
-                  <a
-                    key={cf.id}
-                    href={cf.downloadUrl}
-                    download={cf.fileName}
-                    onClick={(e) => e.stopPropagation()}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/60 text-emerald-200 text-[10px] font-black shadow-xs transition-all cursor-pointer"
-                    title={`Baixar arquivo de corte (${cf.extension}): ${cf.fileName}`}
-                  >
-                    <FileCode2 className="w-3 h-3 shrink-0" />
-                    <span className="truncate max-w-[115px]">{cf.fileName}</span>
-                    <Download className="w-2.5 h-2.5 shrink-0" />
-                  </a>
-                ))}
-                {summary.cutFilesPreview.length > 2 && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenModal(order);
-                    }}
-                    className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/45 text-emerald-200 text-[10px] font-black cursor-pointer"
-                    title="Ver todos os arquivos de corte na O.S."
-                  >
-                    +{summary.cutFilesPreview.length - 2} corte(s)
-                  </button>
-                )}
-              </div>
             )}
           </div>
         </div>
@@ -1545,65 +1715,7 @@ export function ProductionKanbanCard({
         )}
 
         {/* Arquivos de Corte CNC (Arrastar / Subir / Baixar na Router) */}
-        {!compactMode && (summary.cutFilesPreview.length > 0 || onUploadCutFiles) && (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="p-2 rounded-xl bg-slate-950/85 border border-emerald-500/35 space-y-1.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-black uppercase text-emerald-300 inline-flex items-center gap-1">
-                <FileCode2 className="w-3.5 h-3.5" />
-                <span>Arquivos de Corte ({summary.cutFilesPreview.length})</span>
-              </span>
-              {onUploadCutFiles && (
-                <label className="px-2 py-0.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[10px] font-black inline-flex items-center gap-1 cursor-pointer">
-                  <Upload className="w-3 h-3" />
-                  <span>Subir</span>
-                  <input
-                    type="file"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => {
-                      if (e.target.files?.length) {
-                        onUploadCutFiles(order.$id, e.target.files);
-                      }
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
-              )}
-            </div>
-
-            {summary.cutFilesPreview.length === 0 ? (
-              <p className="text-[10px] text-slate-400">
-                Arraste arquivos `.dxf`, `.nc`, `.crv` ou `.pdf` sobre este card para salvar.
-              </p>
-            ) : (
-              <div className="space-y-1">
-                {summary.cutFilesPreview.map((cf) => (
-                  <a
-                    key={cf.id}
-                    href={cf.downloadUrl}
-                    download={cf.fileName}
-                    className="w-full px-2 py-1.5 rounded-lg bg-slate-900 hover:bg-emerald-600/20 border border-slate-800 hover:border-emerald-400/60 flex items-center justify-between gap-2 text-[11px] font-bold text-white transition-all cursor-pointer"
-                    title={`Baixar ${cf.fileName}`}
-                  >
-                    <span className="inline-flex items-center gap-1.5 min-w-0">
-                      <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[9px] font-black shrink-0">
-                        {cf.extension}
-                      </span>
-                      <span className="truncate">{cf.fileName}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-emerald-300 text-[10px] font-black shrink-0">
-                      <Download className="w-3 h-3" />
-                      <span>Baixar</span>
-                    </span>
-                  </a>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        {!compactMode && renderCardCutFileBar(false)}
 
         {/* 4. LOGÍSTICA + PRAZO SLA + CHECKLIST + OPERADOR */}
         <div className="flex items-center justify-between gap-1.5 flex-wrap pt-0.5">
@@ -1785,33 +1897,33 @@ export function ProductionKanbanCard({
           </div>
         )}
 
-        {/* 5. RODAPÉ DE AÇÕES ERGONÔMICAS DA MARCENARIA (SEM PREÇOS E SEM EXCLUIR) */}
-        <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onOpenPrintOp(order)}
-              className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-black text-[11px] inline-flex items-center gap-1 cursor-pointer transition-all shadow-sm"
-              title="Imprimir Ordem de Produção A4 (Sem Valores)"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>O.P. A4</span>
-            </button>
+        {/* 5. RODAPÉ DE AÇÕES ERGONÔMICAS DA MARCENARIA + MOVER ESQUERDA / DIREITA EM 1 CLIQUE */}
+        <div className="pt-2 border-t border-slate-800/80 space-y-2">
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onOpenPrintOp(order)}
+                className="min-h-[36px] px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-black text-[11px] inline-flex items-center gap-1 cursor-pointer transition-all shadow-sm"
+                title="Imprimir Ordem de Produção A4 (Sem Valores)"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>O.P. A4</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => onOpenModal(order)}
-              className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-100 border border-slate-700 font-extrabold text-[11px] inline-flex items-center gap-1 cursor-pointer transition-all"
-              title="Abrir Ficha Técnica Completa, Checklist e Anexos"
-            >
-              <Wrench className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Ficha</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => onOpenModal(order)}
+                className="min-h-[36px] px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-100 border border-slate-700 font-extrabold text-[11px] inline-flex items-center gap-1 cursor-pointer transition-all"
+                title="Abrir Ficha Técnica Completa, Checklist e Anexos"
+              >
+                <Wrench className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Ficha</span>
+              </button>
+            </div>
 
-          <div className="flex items-center gap-1">
             {onMoveWithinColumn && (
-              <>
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={(e) => {
@@ -1819,7 +1931,7 @@ export function ProductionKanbanCard({
                     onMoveWithinColumn(order.$id, -1);
                   }}
                   title="Subir posição nesta lista (e atualizar sequência no Odoo)"
-                  className="min-h-[38px] min-w-[32px] px-1.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 border border-slate-700 inline-flex items-center justify-center cursor-pointer transition-all"
+                  className="min-h-[36px] min-w-[32px] px-1.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 border border-slate-700 inline-flex items-center justify-center cursor-pointer transition-all"
                 >
                   <ChevronUp className="w-3.5 h-3.5" />
                 </button>
@@ -1830,39 +1942,15 @@ export function ProductionKanbanCard({
                     onMoveWithinColumn(order.$id, 1);
                   }}
                   title="Descer posição nesta lista (e atualizar sequência no Odoo)"
-                  className="min-h-[38px] min-w-[32px] px-1.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 border border-slate-700 inline-flex items-center justify-center cursor-pointer transition-all"
+                  className="min-h-[36px] min-w-[32px] px-1.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 border border-slate-700 inline-flex items-center justify-center cursor-pointer transition-all"
                 >
                   <ChevronDown className="w-3.5 h-3.5" />
                 </button>
-              </>
-            )}
-            {prevStage && (
-              <button
-                type="button"
-                onClick={() => onMoveStage(order.$id, prevStage.key)}
-                title={`Voltar para: ${prevStage.title}`}
-                className="min-h-[38px] min-w-[38px] px-2 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 border border-slate-700 inline-flex items-center justify-center cursor-pointer transition-all"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-            )}
-            {nextStage && (
-              <button
-                type="button"
-                disabled={!order.is_payment_confirmed}
-                onClick={() => onMoveStage(order.$id, nextStage.key)}
-                title={
-                  order.is_payment_confirmed
-                    ? `Avançar para: ${nextStage.title}`
-                    : "Orçamento aguardando pagamento antes de avançar para corte"
-                }
-                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-cyan-600/25 hover:bg-cyan-600/40 disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 text-cyan-200 border border-cyan-500/45 font-black text-[11px] inline-flex items-center gap-0.5 cursor-pointer transition-all"
-              >
-                <span>Avançar</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
+              </div>
             )}
           </div>
+
+          {renderStageMoveFooter(false)}
         </div>
       </div>
     </div>

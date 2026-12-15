@@ -159,6 +159,64 @@ const TV_HIDE_EMPTY_KEY = "totem_production_tv_hide_empty_v1";
 const TV_MACRO_KEY = "totem_production_tv_macro_v1";
 const COLLAPSED_COLS_STORAGE_PREFIX = "totem_production_collapsed_cols_v2_";
 
+function resolveOrderEffectiveSortRank(
+  ord: SanitizedProductionOrder,
+  fallbackIndex = 0
+): number {
+  const exec = ord.delivery_address?.executionOrder;
+  if (typeof exec?.sortOrder === "number" && Number.isFinite(exec.sortOrder)) {
+    return exec.sortOrder;
+  }
+  if (typeof exec?.odooSequence === "number" && Number.isFinite(exec.odooSequence)) {
+    return exec.odooSequence;
+  }
+  return fallbackIndex;
+}
+
+function compareOrdersByQueueRank(
+  a: SanitizedProductionOrder,
+  b: SanitizedProductionOrder
+): number {
+  const aSort = resolveOrderEffectiveSortRank(a, 0);
+  const bSort = resolveOrderEffectiveSortRank(b, 0);
+  if (aSort !== bSort) return aSort - bSort;
+  const aPrio =
+    a.delivery_address?.executionOrder?.odooPriority === "1" ||
+    a.delivery_address?.executionOrder?.priority === "urgent"
+      ? 1
+      : 0;
+  const bPrio =
+    b.delivery_address?.executionOrder?.odooPriority === "1" ||
+    b.delivery_address?.executionOrder?.priority === "urgent"
+      ? 1
+      : 0;
+  if (bPrio !== aPrio) return bPrio - aPrio;
+  const aTime = new Date(resolveOrderEntryDateIso(a)).getTime();
+  const bTime = new Date(resolveOrderEntryDateIso(b)).getTime();
+  return bTime - aTime;
+}
+
+function getOrderedStageOrderIds(
+  allOrders: SanitizedProductionOrder[],
+  stageKey: ProductionStageKey,
+  excludeOrderId?: string
+): { ids: string[]; nextBottomSortOrder: number } {
+  const stageOrders = allOrders
+    .filter((o) => o.production_stage === stageKey && o.$id !== excludeOrderId)
+    .sort(compareOrdersByQueueRank);
+
+  let maxSort = stageOrders.length;
+  stageOrders.forEach((o, idx) => {
+    const rank = resolveOrderEffectiveSortRank(o, idx);
+    if (rank > maxSort) maxSort = rank;
+  });
+
+  return {
+    ids: stageOrders.map((o) => o.$id),
+    nextBottomSortOrder: maxSort + 10,
+  };
+}
+
 function isPointInsideRect(
   rect: DOMRect,
   clientX: number,
@@ -660,8 +718,7 @@ export function ProductionKanbanBoard({
 
   const handleMove = async (orderId: string, targetStage: ProductionStageKey) => {
     const target = orders.find((o) => o.$id === orderId);
-    setDraggedOrderId(null);
-    setDragOverStage(null);
+    clearAllDragStates();
     if (!target || target.production_stage === targetStage) return;
 
     if (["ready_collection", "ready_pickup", "dispatched"].includes(targetStage)) {
@@ -669,7 +726,19 @@ export function ProductionKanbanBoard({
       setTimeout(() => setCelebratingId(null), 1600);
     }
 
-    await onMoveStage(orderId, targetStage);
+    // Sempre que entra em qualquer lista, entra obrigatoriamente como o ÚLTIMO da lista (preservando o topo)
+    const { ids: existingTargetIds, nextBottomSortOrder } = getOrderedStageOrderIds(
+      orders,
+      targetStage,
+      orderId
+    );
+    const orderedBottomIds = [...existingTargetIds, orderId];
+
+    setColumnSortBy((prev) => ({ ...prev, [targetStage]: "odoo_order" }));
+    await onMoveStage(orderId, targetStage, nextBottomSortOrder);
+    if (onReorderColumn) {
+      await onReorderColumn(targetStage, orderedBottomIds);
+    }
   };
 
   const activeModalOrder = useMemo(
@@ -746,24 +815,7 @@ export function ProductionKanbanBoard({
           const aTime = new Date(resolveOrderEntryDateIso(a)).getTime();
           const bTime = new Date(resolveOrderEntryDateIso(b)).getTime();
           if (sortMode === "odoo_order") {
-            const aSort = a.delivery_address?.executionOrder?.sortOrder;
-            const bSort = b.delivery_address?.executionOrder?.sortOrder;
-            const hasA = typeof aSort === "number" && Number.isFinite(aSort);
-            const hasB = typeof bSort === "number" && Number.isFinite(bSort);
-            if (hasA && hasB && aSort !== bSort) return aSort - bSort;
-            if (hasA !== hasB) return hasA ? -1 : 1;
-            const aPrio =
-              a.delivery_address?.executionOrder?.odooPriority === "1" ||
-              a.delivery_address?.executionOrder?.priority === "urgent"
-                ? 1
-                : 0;
-            const bPrio =
-              b.delivery_address?.executionOrder?.odooPriority === "1" ||
-              b.delivery_address?.executionOrder?.priority === "urgent"
-                ? 1
-                : 0;
-            if (bPrio !== aPrio) return bPrio - aPrio;
-            return bTime - aTime;
+            return compareOrdersByQueueRank(a, b);
           }
           if (sortMode === "today_first") {
             const aOp = extractOrderCardOperationalStatus(a);
@@ -821,6 +873,13 @@ export function ProductionKanbanBoard({
     const sourceOrder = orders.find((o) => o.$id === sourceOrderId);
     if (!sourceOrder) return;
 
+    // Regra estrita: sempre que mover para OUTRA lista, entra obrigatoriamente como o último (embaixo), sem mexer no topo
+    if (sourceOrder.production_stage !== stageKey) {
+      await handleMove(sourceOrderId, stageKey);
+      return;
+    }
+
+    // Dentro da MESMA lista, permite reposicionar livremente (inclusive colocar prioridade no topo)
     const colData = columnsWithDataRef.current.find((c) => c.stageCol.key === stageKey);
     const colOrders = colData?.colOrders || [];
     const currentIds = colOrders.map((o) => o.$id);
@@ -831,20 +890,21 @@ export function ProductionKanbanBoard({
         ? resolvedInsertIdx - 1
         : resolvedInsertIdx;
     const targetIdx = Math.max(0, Math.min(withoutSource.length, adjustedIndex));
+    if (sourceIdxInCol === targetIdx) {
+      return;
+    }
     withoutSource.splice(targetIdx, 0, sourceOrderId);
+
+    const visibleSet = new Set(withoutSource);
+    const hiddenSameStageIds = getOrderedStageOrderIds(orders, stageKey).ids.filter(
+      (id) => !visibleSet.has(id)
+    );
+    const fullOrderedIds = [...withoutSource, ...hiddenSameStageIds];
 
     setColumnSortBy((prev) => ({ ...prev, [stageKey]: "odoo_order" }));
 
-    if (sourceOrder.production_stage !== stageKey) {
-      setCelebratingId(sourceOrderId);
-      setTimeout(() => setCelebratingId(null), 1100);
-      await onMoveStage(sourceOrderId, stageKey, targetIdx);
-    } else if (sourceIdxInCol === targetIdx) {
-      return;
-    }
-
     if (onReorderColumn) {
-      await onReorderColumn(stageKey, withoutSource);
+      await onReorderColumn(stageKey, fullOrderedIds);
     }
   };
 
@@ -927,7 +987,10 @@ export function ProductionKanbanBoard({
           quickDropHoverStageRef.current = hoveredQuickStage;
           setQuickDropHoverStage(hoveredQuickStage);
         }
-        setDragTargetSynced(hoveredQuickStage, 0);
+        const qLen =
+          columnsWithDataRef.current.find((c) => c.stageCol.key === hoveredQuickStage)?.colOrders
+            .length || 0;
+        setDragTargetSynced(hoveredQuickStage, qLen);
         return;
       }
 
@@ -961,16 +1024,19 @@ export function ProductionKanbanBoard({
           (c) => c.stageCol.key === matchedStage
         );
         const colLen = colData?.colOrders.length || 0;
-        const nextIdx = matchedScrollEl
-          ? resolveDropInsertIndexFromPointer(
-              matchedScrollEl,
-              clientX,
-              clientY,
-              colLen,
-              dropSlotRef.current,
-              matchedStage
-            )
-          : 0;
+        const isSameStageTouchDrag =
+          touchDragRef.current?.order.production_stage === matchedStage;
+        const nextIdx =
+          isSameStageTouchDrag && matchedScrollEl
+            ? resolveDropInsertIndexFromPointer(
+                matchedScrollEl,
+                clientX,
+                clientY,
+                colLen,
+                dropSlotRef.current,
+                matchedStage
+              )
+            : colLen;
         setDragTargetSynced(matchedStage, nextIdx);
         return;
       }
@@ -991,7 +1057,10 @@ export function ProductionKanbanBoard({
         }
       });
       if (matchedSlim) {
-        setDragTargetSynced(matchedSlim, 0);
+        const slimLen =
+          columnsWithDataRef.current.find((c) => c.stageCol.key === matchedSlim)?.colOrders
+            .length || 0;
+        setDragTargetSynced(matchedSlim, slimLen);
       } else {
         setDragTargetSynced(null, null);
       }
@@ -2161,15 +2230,26 @@ export function ProductionKanbanBoard({
               ? activeColumns[colIdx + 1]
               : null;
 
-          // Largura responsiva: no mobile todas as listas ficam lado a lado (84vw + peek da próxima) para arrastar para o lado!
-          const tvColumnWidthClass =
-            tvMode && expandedColumnsCount <= 3
-              ? "md:flex-1 md:min-w-[300px]"
+          // Largura responsiva fluida:
+          // - Mobile (< md): carrossel horizontal 84vw + peek lateral
+          // - Tablet / Desktop (md+): colunas abertas expandem com flex-1 para ocupar toda a largura útil da página
+          //   (especialmente quando apenas 1, 2, 3 ou 4 listas estão abertas e as demais dobradas)
+          const desktopColumnWidthClass =
+            expandedColumnsCount === 1
+              ? tvMode
+                ? "md:flex-1 md:shrink md:w-auto md:min-w-[340px] md:max-w-none"
+                : "md:flex-1 md:shrink md:w-auto md:min-w-[340px] md:max-w-[780px]"
+              : expandedColumnsCount === 2
+              ? "md:flex-1 md:shrink md:w-auto md:min-w-[340px] md:max-w-none"
+              : expandedColumnsCount === 3
+              ? "md:flex-1 md:shrink md:w-auto md:min-w-[320px] md:max-w-none"
+              : expandedColumnsCount === 4
+              ? "md:flex-1 md:shrink md:w-auto md:min-w-[305px] md:max-w-none"
               : tvMode
-              ? "md:flex-1 md:min-w-[260px]"
-              : "md:w-[340px]";
+              ? "md:flex-1 md:shrink md:w-auto md:min-w-[260px] md:max-w-none"
+              : "md:flex-1 md:shrink md:w-auto md:min-w-[310px] xl:min-w-[328px] md:max-w-none";
 
-          const visibilityClass = `flex w-[84vw] max-w-[332px] sm:w-[310px] ${tvColumnWidthClass}`;
+          const visibilityClass = `flex w-[84vw] max-w-[336px] sm:w-[316px] sm:max-w-[336px] ${desktopColumnWidthClass}`;
 
           // No Modo TV com 1 ou 2 colunas ativas, exibe múltiplos cards lado a lado em grid!
           // Nota: auto-rows-max + items-start evita esmagamento vertical de cards overflow-hidden em CSS Grid
@@ -2192,7 +2272,7 @@ export function ProductionKanbanBoard({
                   if (isFileTransfer(e)) return;
                   e.preventDefault();
                   if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-                  setDragTargetSynced(stageCol.key, 0);
+                  setDragTargetSynced(stageCol.key, colOrders.length);
                 }}
                 onDragLeave={(e) => {
                   const rel = e.relatedTarget as Node | null;
@@ -2522,14 +2602,20 @@ export function ProductionKanbanBoard({
                   if (e.clientY < contRect.top + 56) e.currentTarget.scrollTop -= 12;
                   else if (e.clientY > contRect.bottom - 56) e.currentTarget.scrollTop += 12;
 
-                  const nextIdx = resolveDropInsertIndexFromPointer(
-                    e.currentTarget,
-                    e.clientX,
-                    e.clientY,
-                    colOrders.length,
-                    dropSlotRef.current,
-                    stageCol.key
+                  const activeId = draggedOrderIdRef.current || draggedOrderId;
+                  const isSameColDrag = Boolean(
+                    activeId && colOrders.some((o) => o.$id === activeId)
                   );
+                  const nextIdx = isSameColDrag
+                    ? resolveDropInsertIndexFromPointer(
+                        e.currentTarget,
+                        e.clientX,
+                        e.clientY,
+                        colOrders.length,
+                        dropSlotRef.current,
+                        stageCol.key
+                      )
+                    : colOrders.length;
                   setDragTargetSynced(stageCol.key, nextIdx);
                 }}
                 onDrop={async (e) => {
@@ -2538,17 +2624,26 @@ export function ProductionKanbanBoard({
                   if (activeColDrag) return;
                   e.preventDefault();
                   e.stopPropagation();
-                  const targetInsert =
-                    dropSlotRef.current?.stageKey === stageCol.key
-                      ? dropSlotRef.current.insertIndex
-                      : resolveDropInsertIndexFromPointer(
-                          e.currentTarget,
-                          e.clientX,
-                          e.clientY,
-                          colOrders.length,
-                          dropSlotRef.current,
-                          stageCol.key
-                        );
+                  const activeId =
+                    e.dataTransfer.getData("application/x-production-order") ||
+                    e.dataTransfer.getData("text/plain") ||
+                    draggedOrderIdRef.current ||
+                    draggedOrderId;
+                  const isSameColDrag = Boolean(
+                    activeId && colOrders.some((o) => o.$id === activeId)
+                  );
+                  const targetInsert = !isSameColDrag
+                    ? colOrders.length
+                    : dropSlotRef.current?.stageKey === stageCol.key
+                    ? dropSlotRef.current.insertIndex
+                    : resolveDropInsertIndexFromPointer(
+                        e.currentTarget,
+                        e.clientX,
+                        e.clientY,
+                        colOrders.length,
+                        dropSlotRef.current,
+                        stageCol.key
+                      );
                   await handleDropAtSlot(e, stageCol.key, colOrders, targetInsert);
                 }}
                 className="px-2.5 pt-4 pb-8 overflow-y-auto overscroll-y-contain flex-1 min-h-0"

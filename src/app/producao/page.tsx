@@ -1440,24 +1440,27 @@ export default function ProductionPwaPage() {
           }`}
         >
           <div className="h-[2px] w-full bg-gradient-to-r from-cyan-400 via-emerald-400 to-indigo-500" />
-          <div className="max-w-[1840px] mx-auto px-3 sm:px-5 py-2 flex items-center justify-between gap-2 overflow-hidden">
-            {/* Esquerda: Marca e status enxuto sem colisão no celular */}
-            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+          <div className="max-w-[2400px] mx-auto px-3 sm:px-5 py-2 flex items-center justify-between gap-3 overflow-hidden">
+            {/* Esquerda: Marca e título amplo sem compressão pelos botões utilitários */}
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => setShowPwaModal(true)}
-                className="w-9 h-9 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-tr from-cyan-500 to-emerald-500 flex items-center justify-center shadow-md shrink-0 cursor-pointer active:scale-95"
+                className="w-9 h-9 rounded-xl bg-gradient-to-tr from-cyan-500 to-emerald-500 flex items-center justify-center shadow-md shadow-cyan-500/20 shrink-0 cursor-pointer active:scale-95"
                 title="Recursos do App da Marcenaria (Tema, Tela Sempre Acesa, Som, Link e Instalar)"
               >
                 <Wrench className="w-4 h-4 text-slate-950" />
               </button>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                  <span className="font-black text-white text-sm sm:text-base truncate">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className="font-black text-white text-sm sm:text-base lg:text-[17px] tracking-tight truncate"
+                    title={boardTitle}
+                  >
                     <span className="sm:hidden">Marcenaria CNC</span>
                     <span className="hidden sm:inline">{boardTitle}</span>
                   </span>
-                  <span className="hidden lg:inline-flex px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 font-black text-[10px] uppercase shrink-0">
+                  <span className="hidden 2xl:inline-flex px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 font-black text-[10px] uppercase shrink-0">
                     Marcenaria PWA
                   </span>
                   <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono font-bold text-emerald-300 shrink-0">
@@ -1500,16 +1503,16 @@ export default function ProductionPwaPage() {
               </div>
             </div>
 
-            {/* Direita: Somente 4 controles essenciais no mobile; completo no lg+ */}
+            {/* Direita: Controles enxutos que nunca espremem o título do quadro */}
             <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={toggleCleanTopMode}
-                className="hidden lg:inline-flex px-2.5 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-cyan-300 border border-cyan-500/40 text-xs font-extrabold items-center gap-1.5 cursor-pointer"
-                title="Ocultar cabeçalho e barra de filtros para focar no Kanban"
+                className="hidden lg:inline-flex p-2 2xl:px-2.5 2xl:py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-cyan-300 border border-cyan-500/40 text-xs font-extrabold items-center gap-1.5 cursor-pointer"
+                title="Ocultar cabeçalho e barra de filtros para focar no Kanban (Modo Sem Topo)"
               >
                 <EyeOff className="w-3.5 h-3.5" />
-                <span>Sem Topo</span>
+                <span className="hidden 2xl:inline">Sem Topo</span>
               </button>
 
               {canNativeFullscreen && (
@@ -1530,7 +1533,7 @@ export default function ProductionPwaPage() {
               <button
                 type="button"
                 onClick={() => setShowPwaModal(true)}
-                className="min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 p-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-cyan-600/25 hover:bg-cyan-600/40 text-cyan-200 border border-cyan-400/40 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 p-2 2xl:px-2.5 2xl:py-1.5 rounded-xl bg-cyan-600/25 hover:bg-cyan-600/40 text-cyan-200 border border-cyan-400/40 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
                 title="Menu Mobile, Tema, Tela Acesa, Som e App PWA"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 lg:hidden shrink-0" />
@@ -1539,7 +1542,7 @@ export default function ProductionPwaPage() {
                 ) : (
                   <Smartphone className="w-3.5 h-3.5 hidden lg:block shrink-0" />
                 )}
-                <span className="hidden lg:inline">{installPrompt ? "Instalar App" : "PWA"}</span>
+                <span className="hidden 2xl:inline">{installPrompt ? "Instalar App" : "PWA"}</span>
               </button>
 
               <button
@@ -1571,7 +1574,7 @@ export default function ProductionPwaPage() {
               <button
                 type="button"
                 onClick={toggleTheme}
-                className={`admin-theme-toggle-btn hidden lg:inline-flex px-2.5 py-1.5 rounded-xl border text-xs font-extrabold items-center gap-1.5 cursor-pointer transition-all ${
+                className={`admin-theme-toggle-btn hidden lg:inline-flex p-2 2xl:px-2.5 2xl:py-1.5 rounded-xl border text-xs font-extrabold items-center gap-1.5 cursor-pointer transition-all ${
                   theme === "light"
                     ? "bg-indigo-50 hover:bg-indigo-100 border-indigo-300 text-indigo-950"
                     : "bg-slate-800/90 hover:bg-slate-700 border-slate-700 text-slate-200"
@@ -1581,12 +1584,12 @@ export default function ProductionPwaPage() {
                 {theme === "light" ? (
                   <>
                     <Moon className="w-3.5 h-3.5 text-indigo-700" />
-                    <span className="hidden xl:inline text-indigo-950">Escuro</span>
+                    <span className="hidden 2xl:inline text-indigo-950">Escuro</span>
                   </>
                 ) : (
                   <>
                     <Sun className="w-3.5 h-3.5 text-amber-400" />
-                    <span className="hidden xl:inline">Claro</span>
+                    <span className="hidden 2xl:inline">Claro</span>
                   </>
                 )}
               </button>
@@ -1603,7 +1606,7 @@ export default function ProductionPwaPage() {
               <button
                 type="button"
                 onClick={handleCopyMarcenariaLink}
-                className={`min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 p-2 sm:px-2.5 sm:py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                className={`min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 p-2 2xl:px-2.5 2xl:py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
                   copiedPageLink
                     ? "bg-emerald-500/25 border-emerald-400 text-emerald-200"
                     : "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-400/40 text-cyan-200"
@@ -1611,17 +1614,19 @@ export default function ProductionPwaPage() {
                 title="Copiar link direto desta página da Marcenaria (/producao)"
               >
                 {copiedPageLink ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
-                <span className="hidden xl:inline">{copiedPageLink ? "Copiado!" : "Copiar Link"}</span>
+                <span className="hidden 2xl:inline">{copiedPageLink ? "Copiado!" : "Link"}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowUsersModal(true)}
                 className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/50 text-indigo-200 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer transition-all"
-                title={`Logado como ${operatorName} (${currentUsername}) — Clique para trocar, copiar link ou gerenciar logins Google`}
+                title={`Logado como ${operatorName} (${currentUsername}) — Clique para trocar login ou gerenciar acessos`}
               >
                 <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                <span className="max-w-[74px] sm:max-w-[115px] truncate">{operatorName.split(" ")[0]}</span>
+                <span className="max-w-[84px] sm:max-w-[110px] truncate capitalize">
+                  {operatorName.split(/[\s@.]/)[0]}
+                </span>
               </button>
 
               {canOpenAdmin && (
@@ -1629,19 +1634,19 @@ export default function ProductionPwaPage() {
                   <a
                     href="/admin/acessos"
                     target="_blank"
-                    className="hidden lg:inline-flex px-2.5 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-xs font-extrabold items-center gap-1"
+                    className="hidden lg:inline-flex p-2 2xl:px-2.5 2xl:py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-xs font-extrabold items-center gap-1"
                     title="Abrir tela dedicada para criar Logins de Acesso com Google (/admin/acessos)"
                   >
                     <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden xl:inline">Acessos Google</span>
+                    <span className="hidden 2xl:inline">Acessos</span>
                   </a>
                   <a
                     href="/admin?tab=orders"
-                    className="hidden lg:inline-flex px-2.5 py-1.5 rounded-xl bg-indigo-600/35 hover:bg-indigo-600/50 border border-indigo-400/50 text-white text-xs font-extrabold items-center gap-1"
+                    className="hidden lg:inline-flex p-2 2xl:px-2.5 2xl:py-1.5 rounded-xl bg-indigo-600/35 hover:bg-indigo-600/50 border border-indigo-400/50 text-white text-xs font-extrabold items-center gap-1"
                     title="Voltar para o Painel do Escritório (/admin)"
                   >
                     <ExternalLink className="w-3.5 h-3.5 pwa-keep-white" />
-                    <span className="pwa-keep-white hidden xl:inline">Escritório</span>
+                    <span className="pwa-keep-white hidden 2xl:inline">Escritório</span>
                   </a>
                 </>
               )}
@@ -1653,7 +1658,7 @@ export default function ProductionPwaPage() {
                 title="Sair / Trocar usuário de login"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Sair</span>
+                <span className="hidden xl:inline">Sair</span>
               </button>
             </div>
           </div>
@@ -1662,7 +1667,7 @@ export default function ProductionPwaPage() {
 
       {/* FEEDBACK */}
       {feedbackMsg && (
-        <div className="shrink-0 max-w-[1840px] w-full mx-auto px-3 sm:px-5 pt-1.5">
+        <div className="shrink-0 max-w-[2400px] w-full mx-auto px-3 sm:px-5 pt-1.5">
           <div
             className={`p-2.5 rounded-2xl border text-xs font-bold flex items-center justify-between gap-2 shadow-lg ${
               feedbackMsg.type === "error"
@@ -1688,7 +1693,7 @@ export default function ProductionPwaPage() {
 
       {/* CORPO KANBAN */}
       <main
-        className={`flex-1 max-w-[1840px] w-full mx-auto flex flex-col min-h-0 overflow-hidden ${
+        className={`flex-1 max-w-[2400px] w-full mx-auto flex flex-col min-h-0 overflow-hidden ${
           cleanTopMode ? "p-1.5 sm:p-2" : "px-2.5 sm:px-4 pt-2 pb-1.5"
         }`}
       >

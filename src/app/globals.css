@@ -804,6 +804,40 @@ body {
   color: #0f172a !important;
   border-color: #34d399 !important;
 }
+.admin-light .card-cutfile-ready-bar {
+  background-color: #ecfdf5 !important;
+  border-color: #34d399 !important;
+}
+.admin-light .card-cutfile-download-link {
+  background-color: #ffffff !important;
+  border-color: #6ee7b7 !important;
+}
+.admin-light .card-cutfile-upload-btn {
+  background-color: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+  color: #334155 !important;
+}
+.admin-light .card-cutfile-upload-btn:hover {
+  background-color: #ecfdf5 !important;
+  border-color: #34d399 !important;
+  color: #047857 !important;
+}
+.admin-light .card-move-left-btn {
+  background-color: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+  color: #1e293b !important;
+}
+.admin-light .card-move-left-btn:hover {
+  background-color: #e2e8f0 !important;
+}
+.admin-light .card-move-right-btn {
+  background-color: #ecfeff !important;
+  border-color: #67e8f9 !important;
+  color: #0e7490 !important;
+}
+.admin-light .card-move-right-btn:hover {
+  background-color: #cffafe !important;
+}
 
 /* Barra superior do App PWA em Tema Claro: limpa, translúcida e de alto contraste */
 .admin-light .admin-pwa-header {

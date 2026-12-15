@@ -8,7 +8,10 @@ import {
   getAllLocalOrders,
   updateLocalOrderAdmin,
 } from "@/lib/orders/orderStore";
-import { normalizeLocalOrderToConsolidated } from "@/lib/orders/loadConsolidatedOrders";
+import {
+  loadConsolidatedOrders,
+  normalizeLocalOrderToConsolidated,
+} from "@/lib/orders/loadConsolidatedOrders";
 import {
   ProductionStageKey,
   isValidProductionStage,
@@ -179,12 +182,53 @@ export async function PATCH(
       extraExecPatch.productionUpdatedAt = nowIso;
     }
 
+    const prevStageKeyBefore = resolveOrderProductionStage(baseOrder, activeColumns);
+
     if (nextStage) {
       extraExecPatch.localStageMovedAt = nowIso;
       extraExecPatch.odooStageId = resolveOdooStageIdForProductionStage(
         nextStage,
         activeColumns
       );
+
+      // Sempre que o card entra em outra lista, posiciona obrigatoriamente como o ÚLTIMO da lista destino (preservando o topo)
+      if (
+        nextStage !== prevStageKeyBefore &&
+        typeof extraExecPatch.sortOrder !== "number"
+      ) {
+        try {
+          const { allConsolidated } = await loadConsolidatedOrders();
+          const targetColOrders = allConsolidated.filter(
+            (ord: any) =>
+              String(ord.$id || "") !== String(baseOrder.$id || "") &&
+              String(ord.order_number || "") !== String(baseOrder.order_number || "") &&
+              resolveOrderProductionStage(ord, activeColumns) === nextStage
+          );
+          let maxSort = targetColOrders.length;
+          let maxOdooSeq = targetColOrders.length * 10;
+          targetColOrders.forEach((ord: any, idx: number) => {
+            const ordAddr = safeParseJson(ord.delivery_address || ord.delivery_address_json);
+            const ordExec = ordAddr?.executionOrder || {};
+            const sVal =
+              typeof ordExec.sortOrder === "number" && Number.isFinite(ordExec.sortOrder)
+                ? ordExec.sortOrder
+                : typeof ordExec.odooSequence === "number" && Number.isFinite(ordExec.odooSequence)
+                ? ordExec.odooSequence
+                : idx;
+            const oSeq =
+              typeof ordExec.odooSequence === "number" && Number.isFinite(ordExec.odooSequence)
+                ? ordExec.odooSequence
+                : (idx + 1) * 10;
+            if (sVal > maxSort) maxSort = sVal;
+            if (oSeq > maxOdooSeq) maxOdooSeq = oSeq;
+          });
+          extraExecPatch.sortOrder = maxSort + 10;
+          extraExecPatch.odooSequence = maxOdooSeq + 10;
+        } catch {
+          extraExecPatch.sortOrder = 99999;
+          extraExecPatch.odooSequence = 99999;
+        }
+      }
     }
 
     let nextCustomerName: string | undefined;
@@ -943,7 +987,6 @@ export async function PATCH(
       operatorName,
     });
 
-    const prevStageKeyBefore = resolveOrderProductionStage(baseOrder, activeColumns);
     const prevStageTitle =
       (activeColumns || []).find((c) => c.key === prevStageKeyBefore)?.title ||
       prevStageKeyBefore ||
@@ -1055,6 +1098,9 @@ export async function PATCH(
         await syncOrderChangesToOdoo({
           order: updatedMergedOrder,
           targetStageKey: nextStage,
+          ...(typeof extraExecPatch.odooSequence === "number"
+            ? { sequence: extraExecPatch.odooSequence }
+            : {}),
           priority: priorityPatch === "urgent" ? "urgent" : priorityPatch === "normal" ? "normal" : undefined,
           deadlineDate: deadlinePatch,
           columns: activeColumns,
