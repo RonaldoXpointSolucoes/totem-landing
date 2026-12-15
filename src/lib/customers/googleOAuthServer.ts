@@ -365,7 +365,8 @@ export function buildOAuthPopupBridgeHtml(params: {
     email: string;
     name: string;
     avatarUrl?: string;
-    role: "admin" | "seller";
+    role: "admin" | "seller" | "production";
+    linkedWorkshopUsername?: string;
     couponCode?: string;
     discountPercent?: number;
     commissionPercent?: number;

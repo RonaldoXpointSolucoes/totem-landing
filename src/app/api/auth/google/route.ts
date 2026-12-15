@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { findUserByEmail, updateWhitelistUser } from "@/lib/auth/whitelistStore";
-import { setAuthSession } from "@/lib/auth/session";
+import { clearProductionSession, setAuthSession } from "@/lib/auth/session";
 import { getGoogleOAuthCapabilities } from "@/lib/customers/googleOAuthServer";
 
 interface VerifiedGoogleTokenInfo {
@@ -102,6 +102,10 @@ export async function POST(req: Request) {
 
     await setAuthSession(user);
 
+    if (user.role === "production") {
+      await clearProductionSession({ setManualGate: false });
+    }
+
     return NextResponse.json({
       ok: true,
       message: "Autenticação com Google bem-sucedida!",
@@ -111,11 +115,17 @@ export async function POST(req: Request) {
         name: verified.name || user.name,
         avatarUrl: verified.avatarUrl || user.avatarUrl,
         role: user.role,
+        linkedWorkshopUsername: user.linkedWorkshopUsername,
         couponCode: user.couponCode,
         discountPercent: user.discountPercent,
         commissionPercent: user.commissionPercent,
       },
-      redirectTo: user.role === "seller" ? "/vendedor" : "/admin",
+      redirectTo:
+        user.role === "seller"
+          ? "/vendedor"
+          : user.role === "production"
+          ? "/producao"
+          : "/admin",
     });
   } catch (error: any) {
     console.error("Erro na autenticação com Google:", error);

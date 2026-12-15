@@ -28,13 +28,19 @@ export async function GET() {
     .map(toPublicWorkshopUser);
 
   const canEnterAsAdmin = Boolean(adminSession && adminSession.role === "admin");
+  const canEnterWithGoogle = Boolean(
+    adminSession &&
+      (adminSession.role === "admin" || adminSession.role === "production")
+  );
 
   if (!session) {
     return NextResponse.json({
       ok: false,
       authenticated: false,
       canEnterAsAdmin,
-      adminDisplayName: canEnterAsAdmin ? adminSession?.name || "Admin Escritório" : null,
+      canEnterWithGoogle,
+      adminDisplayName: canEnterWithGoogle ? adminSession?.name || adminSession?.email || "Conta Google" : null,
+      googleRole: canEnterWithGoogle ? adminSession?.role : null,
       profiles: publicUsers,
     });
   }
@@ -55,7 +61,9 @@ export async function GET() {
     username: session.username,
     operatorLabel: session.operatorLabel,
     canEnterAsAdmin,
-    adminDisplayName: canEnterAsAdmin ? adminSession?.name || "Admin Escritório" : null,
+    canEnterWithGoogle,
+    adminDisplayName: canEnterWithGoogle ? adminSession?.name || adminSession?.email || "Conta Google" : null,
+    googleRole: canEnterWithGoogle ? adminSession?.role : null,
     boardTitle: config?.boardTitle || "Linha de Produção — Marcenaria CNC",
     userPreferences,
     profiles: publicUsers,
@@ -66,22 +74,37 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
 
-    // Modo especial para voltar do modo operador para conta Admin já autenticada no navegador
-    if (body?.mode === "admin") {
-      const adminSession = await getAuthSession();
-      if (!adminSession || adminSession.role !== "admin") {
+    // Modo especial para voltar do modo operador para conta Google/Admin já autenticada no navegador
+    if (body?.mode === "admin" || body?.mode === "google") {
+      const staffSession = await getAuthSession();
+      const allowed =
+        body?.mode === "google"
+          ? Boolean(staffSession && (staffSession.role === "admin" || staffSession.role === "production"))
+          : Boolean(staffSession && staffSession.role === "admin");
+      if (!allowed || !staffSession) {
         return NextResponse.json(
-          { ok: false, error: "Sessão administrativa não encontrada neste navegador." },
+          { ok: false, error: "Sessão Google/Administrativa não encontrada neste navegador." },
           { status: 401 }
         );
       }
       await clearProductionSession({ setManualGate: false });
-      const operatorLabel = adminSession.name || "Admin Escritório";
-      const userKey = resolveProductionUserKey({
-        role: "admin",
-        username: adminSession.email,
-        operatorLabel,
-      });
+      const isAdmin = staffSession.role === "admin";
+      const operatorLabel =
+        staffSession.name || (isAdmin ? "Admin Escritório" : "Marcenaria Google");
+      const linkedUsername = (staffSession.linkedWorkshopUsername || "")
+        .trim()
+        .toLowerCase();
+      const userKey = linkedUsername
+        ? resolveProductionUserKey({
+            role: "production",
+            username: linkedUsername,
+            operatorLabel,
+          })
+        : resolveProductionUserKey({
+            role: isAdmin ? "admin" : "production",
+            username: staffSession.email,
+            operatorLabel,
+          });
       const [config, userPreferences] = await Promise.all([
         loadProductionWorkshopConfig().catch(() => null),
         loadProductionUserPreferences(userKey, { forceRefresh: true }),
@@ -93,11 +116,15 @@ export async function POST(req: Request) {
       return NextResponse.json({
         ok: true,
         authenticated: true,
-        role: "admin",
+        role: staffSession.role,
         userKey,
-        userId: adminSession.userId || "admin",
-        username: adminSession.email || "admin",
+        userId: staffSession.userId || (isAdmin ? "admin" : "google_prod"),
+        username: linkedUsername || staffSession.email || (isAdmin ? "admin" : "marcenaria"),
         operatorLabel,
+        canEnterAsAdmin: isAdmin,
+        canEnterWithGoogle: true,
+        adminDisplayName: staffSession.name || staffSession.email,
+        googleRole: staffSession.role,
         boardTitle: config?.boardTitle || "Linha de Produção — Marcenaria CNC",
         userPreferences,
         profiles: publicUsers,

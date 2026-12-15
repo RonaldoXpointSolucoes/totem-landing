@@ -6,6 +6,8 @@ import {
   deleteWhitelistUser,
 } from "@/lib/auth/whitelistStore";
 import { getAuthSession } from "@/lib/auth/session";
+import { loadProductionWorkshopConfig } from "@/lib/production/productionConfig";
+import { normalizeWorkshopUsers, toPublicWorkshopUser } from "@/lib/production/productionUsers";
 
 async function requireAdminAuth(): Promise<boolean> {
   const session = await getAuthSession();
@@ -18,8 +20,15 @@ export async function GET() {
     return NextResponse.json({ ok: false, error: "Acesso restrito a administradores." }, { status: 403 });
   }
 
-  const users = await getWhitelistUsers();
-  return NextResponse.json({ ok: true, data: users });
+  const [users, prodConfig] = await Promise.all([
+    getWhitelistUsers({ forceRefresh: true }),
+    loadProductionWorkshopConfig().catch(() => null),
+  ]);
+  const workshopProfiles = normalizeWorkshopUsers(prodConfig?.workshopUsers)
+    .filter((u) => u.active !== false)
+    .map(toPublicWorkshopUser);
+
+  return NextResponse.json({ ok: true, data: users, workshopProfiles });
 }
 
 export async function POST(req: Request) {

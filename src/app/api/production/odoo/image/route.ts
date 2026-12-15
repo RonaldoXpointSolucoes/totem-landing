@@ -30,7 +30,11 @@ function buildDownloadDisposition(fileName: string): string {
 
 export async function GET(req: Request) {
   const prodSession = await getProductionSessionFromCookies();
-  const staffSession = prodSession ? null : await getAuthSession();
+  const rawStaffSession = prodSession ? null : await getAuthSession();
+  const staffSession =
+    rawStaffSession && (rawStaffSession.role === "admin" || rawStaffSession.role === "production")
+      ? rawStaffSession
+      : null;
 
   if (!prodSession && !staffSession) {
     return NextResponse.json(

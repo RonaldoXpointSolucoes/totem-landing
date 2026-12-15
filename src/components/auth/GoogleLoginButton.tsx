@@ -9,7 +9,7 @@ interface GoogleLoginButtonProps {
   onError?: (errorMessage: string) => void;
   buttonText?: string;
   className?: string;
-  targetRole?: "admin" | "seller" | "any";
+  targetRole?: "admin" | "seller" | "production" | "any";
   returnTo?: string;
 }
 
@@ -52,7 +52,11 @@ export const GoogleLoginButton: React.FC<GoogleLoginButtonProps> = ({
 
     const defaultDest =
       returnTo ||
-      (targetRole === "seller" ? "/vendedor" : undefined);
+      (targetRole === "seller"
+        ? "/vendedor"
+        : targetRole === "production"
+        ? "/producao"
+        : undefined);
 
     cancelRef.current = startStaffGoogleOAuth({
       returnTo: defaultDest,
@@ -63,7 +67,12 @@ export const GoogleLoginButton: React.FC<GoogleLoginButtonProps> = ({
         } else if (returnTo) {
           window.location.href = returnTo;
         } else {
-          window.location.href = user?.role === "seller" ? "/vendedor" : "/admin";
+          window.location.href =
+            user?.role === "seller"
+              ? "/vendedor"
+              : user?.role === "production"
+              ? "/producao"
+              : "/admin";
         }
       },
       onError: (err) => {

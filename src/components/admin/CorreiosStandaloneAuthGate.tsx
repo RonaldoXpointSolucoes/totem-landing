@@ -6,11 +6,30 @@ import { useRouter } from "next/navigation";
 import { KeyRound, Lock, ShieldCheck, ArrowLeft } from "lucide-react";
 import { GoogleLoginButton } from "@/components/auth/GoogleLoginButton";
 
-export function CorreiosStandaloneAuthGate() {
+export interface StandaloneAdminAuthGateProps {
+  title?: string;
+  subtitle?: string;
+  returnTo?: string;
+  submitLabel?: string;
+  altLoginHref?: string;
+  altLoginLabel?: string;
+  accentScheme?: "amber" | "indigo";
+}
+
+export function CorreiosStandaloneAuthGate({
+  title = "Acesso Administrativo — Correios CWS",
+  subtitle = "Autentique-se para gerenciar e validar a chave API dos Correios.",
+  returnTo = "/admin/correios",
+  submitLabel = "Entrar na Configuração Correios",
+  altLoginHref = "/admin?tab=correios",
+  altLoginLabel = "Entrar com Google no Admin",
+  accentScheme = "amber",
+}: StandaloneAdminAuthGateProps) {
   const router = useRouter();
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const isIndigo = accentScheme === "indigo";
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,23 +58,29 @@ export function CorreiosStandaloneAuthGate() {
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 text-slate-900">
       <div className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-6 shadow-xl space-y-5">
         <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0 shadow-sm">
-            <KeyRound className="w-6 h-6" />
+          <div
+            className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 shadow-sm ${
+              isIndigo
+                ? "bg-indigo-600 text-white"
+                : "bg-amber-400 text-slate-950"
+            }`}
+          >
+            {isIndigo ? (
+              <ShieldCheck className="w-6 h-6" />
+            ) : (
+              <KeyRound className="w-6 h-6" />
+            )}
           </div>
           <div>
-            <h1 className="text-lg font-black text-slate-900">
-              Acesso Administrativo — Correios CWS
-            </h1>
-            <p className="text-xs text-slate-600">
-              Autentique-se para gerenciar e validar a chave API dos Correios.
-            </p>
+            <h1 className="text-lg font-black text-slate-900">{title}</h1>
+            <p className="text-xs text-slate-600">{subtitle}</p>
           </div>
         </div>
 
         <div className="space-y-3">
           <GoogleLoginButton
             buttonText="Entrar com Conta Google"
-            returnTo="/admin/correios"
+            returnTo={returnTo}
             onSuccess={() => router.refresh()}
             onError={(err) => setError(err)}
           />
@@ -98,20 +123,24 @@ export function CorreiosStandaloneAuthGate() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full min-h-[46px] rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            className={`w-full min-h-[46px] rounded-xl font-black text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 ${
+              isIndigo
+                ? "bg-indigo-600 hover:bg-indigo-500 text-white"
+                : "bg-amber-400 hover:bg-amber-300 text-slate-950"
+            }`}
           >
             <Lock className="w-4 h-4" />
-            <span>{loading ? "Entrando..." : "Entrar na Configuração Correios"}</span>
+            <span>{loading ? "Entrando..." : submitLabel}</span>
           </button>
         </form>
 
         <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-2 text-xs">
           <Link
-            href="/admin?tab=correios"
+            href={altLoginHref}
             className="text-indigo-700 hover:text-indigo-900 font-bold inline-flex items-center gap-1"
           >
             <ShieldCheck className="w-4 h-4" />
-            <span>Entrar com Google no Admin</span>
+            <span>{altLoginLabel}</span>
           </Link>
           <Link
             href="/admin"

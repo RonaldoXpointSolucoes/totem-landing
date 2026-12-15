@@ -26,8 +26,8 @@ export interface SellerOrderRecord {
 export async function GET() {
   const session = await getAuthSession();
 
-  if (!session) {
-    return NextResponse.json({ ok: false, error: "Acesso não autorizado." }, { status: 401 });
+  if (!session || (session.role !== "seller" && session.role !== "admin")) {
+    return NextResponse.json({ ok: false, error: "Acesso restrito a vendedores autorizados." }, { status: 403 });
   }
 
   // Busca dados mais recentes do vendedor

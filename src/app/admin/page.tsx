@@ -1144,6 +1144,10 @@ export default function AdminPage() {
             window.location.href = "/vendedor";
             return;
           }
+          if (data.user?.role === "production") {
+            window.location.href = "/producao";
+            return;
+          }
           setIsAuthenticated(true);
           setCurrentUser(data.user);
           return;
@@ -2606,6 +2610,8 @@ export default function AdminPage() {
               onSuccess={(user) => {
                 if (user.role === "seller") {
                   window.location.href = "/vendedor";
+                } else if (user.role === "production") {
+                  window.location.href = "/producao";
                 } else {
                   setIsAuthenticated(true);
                   setCurrentUser(user);
@@ -3237,8 +3243,8 @@ export default function AdminPage() {
                 : "bg-slate-900/70 lg:bg-transparent border border-slate-800/80 lg:border-transparent text-slate-300 lg:text-slate-400 hover:text-white hover:bg-slate-800/60"
             }`}
           >
-            <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400" />
-            <span>Equipe & Vendedores</span>
+            <Users className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400`} />
+            <span>Acessos Google &amp; Equipe</span>
           </button>
 
           <button

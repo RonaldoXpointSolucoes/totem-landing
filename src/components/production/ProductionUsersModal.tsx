@@ -1,11 +1,16 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import {
   Check,
+  Copy,
+  ExternalLink,
   KeyRound,
+  Link2,
   Lock,
   LogIn,
+  MessageCircle,
   ShieldCheck,
   Trash2,
   UserCheck,
@@ -19,6 +24,8 @@ import {
   computeMemberInitials,
 } from "@/lib/production/productionTeam";
 import { ProductionWorkshopUserPublic } from "@/lib/production/productionUsers";
+import { TeamManager } from "@/components/admin/TeamManager";
+import { GoogleLoginButton } from "@/components/auth/GoogleLoginButton";
 
 export interface ProductionUsersModalProps {
   currentUserKey: string;
@@ -26,11 +33,14 @@ export interface ProductionUsersModalProps {
   currentDisplayName: string;
   currentRole: "production" | "admin";
   canEnterAsAdmin: boolean;
+  canEnterWithGoogle?: boolean;
+  googleRole?: "admin" | "production" | null;
   adminDisplayName?: string | null;
   users: ProductionWorkshopUserPublic[];
   onClose: () => void;
   onSwitchToUser: (params: { username: string; pin: string }) => Promise<void>;
   onSwitchToAdmin: () => Promise<void>;
+  onGoogleSuccess?: () => Promise<void>;
   onRefreshUsers: () => Promise<void>;
 }
 
@@ -40,14 +50,36 @@ export function ProductionUsersModal({
   currentDisplayName,
   currentRole,
   canEnterAsAdmin,
+  canEnterWithGoogle = canEnterAsAdmin,
+  googleRole = null,
   adminDisplayName,
   users,
   onClose,
   onSwitchToUser,
   onSwitchToAdmin,
+  onGoogleSuccess,
   onRefreshUsers,
 }: ProductionUsersModalProps) {
-  const [activeTab, setActiveTab] = useState<"switch" | "create" | "manage">("switch");
+  const [activeTab, setActiveTab] = useState<"switch" | "create" | "manage" | "google">("switch");
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [originUrl, setOriginUrl] = useState("https://totem.xpointsolucoes.com.br");
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location?.origin) {
+      setOriginUrl(window.location.origin.replace(/\/$/, ""));
+    }
+  }, []);
+
+  const marcenariaUrl = `${originUrl}/producao`;
+  const acessosUrl = `${originUrl}/admin/acessos`;
+
+  const handleCopyModalUrl = async (key: string, url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(key);
+      setTimeout(() => setCopiedUrl(null), 2400);
+    } catch {}
+  };
 
   // Aba Trocar Login
   const [selectedSwitchUser, setSelectedSwitchUser] = useState<string>(
@@ -205,7 +237,9 @@ export function ProductionUsersModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto bg-slate-900 border-t sm:border border-cyan-500/35 rounded-t-[28px] sm:rounded-3xl shadow-2xl p-5 sm:p-6 space-y-5"
+        className={`w-full ${
+          activeTab === "google" ? "sm:max-w-4xl" : "sm:max-w-2xl"
+        } max-h-[92vh] overflow-y-auto bg-slate-900 border-t sm:border border-cyan-500/35 rounded-t-[28px] sm:rounded-3xl shadow-2xl p-5 sm:p-6 space-y-5 transition-all`}
       >
         {/* Cabeçalho */}
         <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
@@ -215,7 +249,7 @@ export function ProductionUsersModal({
             </div>
             <div>
               <h2 className="text-base font-black text-white leading-tight">
-                Logins Individuais & Tela Pessoal
+                Logins Individuais, Google &amp; Link da Marcenaria
               </h2>
               <p className="text-[11px] text-slate-400 mt-0.5">
                 Logado como{" "}
@@ -234,8 +268,51 @@ export function ProductionUsersModal({
           </button>
         </div>
 
+        {/* Link Direto da Página da Marcenaria */}
+        <div className="p-3 rounded-2xl bg-slate-950/90 border border-cyan-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <div className="text-[10px] font-black uppercase tracking-wider text-cyan-300 flex items-center gap-1">
+              <Link2 className="w-3 h-3" />
+              <span>Link Direto desta Página da Marcenaria</span>
+            </div>
+            <div className="font-mono text-xs text-slate-200 truncate select-all mt-0.5">
+              {marcenariaUrl}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleCopyModalUrl("marcenaria", marcenariaUrl)}
+              className="px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+            >
+              {copiedUrl === "marcenaria" ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Copiado!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copiar Link</span>
+                </>
+              )}
+            </button>
+            <a
+              href={`https://wa.me/?text=${encodeURIComponent(
+                `Acesse a Marcenaria CNC Totem Pro:\n${marcenariaUrl}`
+              )}`}
+              target="_blank"
+              rel="noreferrer"
+              className="px-2.5 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold inline-flex items-center gap-1"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>WhatsApp</span>
+            </a>
+          </div>
+        </div>
+
         {/* Abas */}
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <button
             type="button"
             onClick={() => setActiveTab("switch")}
@@ -250,6 +327,18 @@ export function ProductionUsersModal({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("google")}
+            className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-black border flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 ${
+              activeTab === "google"
+                ? "bg-amber-500/20 border-amber-400 text-amber-200 shadow-xs"
+                : "bg-slate-950 border-slate-800 text-slate-400 hover:text-white"
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span>Logins Google</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("create")}
             className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-black border flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 ${
               activeTab === "create"
@@ -258,7 +347,7 @@ export function ProductionUsersModal({
             }`}
           >
             <UserPlus className="w-3.5 h-3.5 shrink-0" />
-            <span>Criar Login</span>
+            <span>Login Bancada</span>
           </button>
           <button
             type="button"
@@ -270,7 +359,7 @@ export function ProductionUsersModal({
             }`}
           >
             <Users className="w-3.5 h-3.5 shrink-0" />
-            <span>Contas ({users.length})</span>
+            <span>Bancada ({users.length})</span>
           </button>
         </div>
 
@@ -592,6 +681,86 @@ export function ProductionUsersModal({
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {/* ABA 4: LOGINS COM CONTA GOOGLE & GERENCIAMENTO WHITELIST */}
+        {activeTab === "google" && (
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-black text-white">
+                    Entrar ou Trocar Conta Google nesta Bancada
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Escolha sua conta Google autorizada em 1 clique para carregar suas dobras individuais.
+                  </p>
+                </div>
+                {canEnterAsAdmin && (
+                  <Link
+                    href="/admin/acessos"
+                    target="_blank"
+                    className="px-3 py-2 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/50 text-indigo-200 text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <span>Tela Completa (/admin/acessos)</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </Link>
+                )}
+              </div>
+
+              {canEnterWithGoogle && adminDisplayName && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onSwitchToAdmin();
+                    onClose();
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-400/50 text-indigo-200 text-xs font-black flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>
+                    Voltar para {adminDisplayName} ({googleRole === "admin" ? "Admin Google" : "Conta Google"})
+                  </span>
+                </button>
+              )}
+
+              <GoogleLoginButton
+                buttonText="Entrar com Outra Conta Google (1 Clique)"
+                targetRole="production"
+                returnTo="/producao"
+                onSuccess={async () => {
+                  if (onGoogleSuccess) {
+                    await onGoogleSuccess();
+                  } else {
+                    window.location.reload();
+                  }
+                }}
+              />
+            </div>
+
+            {canEnterAsAdmin ? (
+              <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800">
+                <TeamManager embedded />
+              </div>
+            ) : (
+              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs space-y-2">
+                <p className="font-bold">
+                  Para criar ou editar e-mails Google na Whitelist, acesse com uma conta de Administrador.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-[11px] text-cyan-300 select-all">{acessosUrl}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyModalUrl("acessos", acessosUrl)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Copy className="w-3 h-3" />
+                    <span>{copiedUrl === "acessos" ? "Copiado!" : "Copiar Tela Admin"}</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

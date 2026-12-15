@@ -20,6 +20,10 @@ export default function SellerPage() {
       const data = await res.json();
 
       if (data.ok && data.authenticated) {
+        if (data.user?.role === "production") {
+          window.location.href = "/producao";
+          return;
+        }
         setIsAuthenticated(true);
         loadSellerOrders();
       } else {

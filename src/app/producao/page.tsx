@@ -5,10 +5,12 @@ import {
   AlertCircle,
   ArrowRight,
   Bell,
+  Check,
   Download,
   ExternalLink,
   EyeOff,
   Factory,
+  Link2,
   Lock,
   LogOut,
   Maximize,
@@ -28,6 +30,7 @@ import {
   Zap,
 } from "lucide-react";
 import { siteConfig } from "@/config/site";
+import { GoogleLoginButton } from "@/components/auth/GoogleLoginButton";
 import {
   SanitizedProductionOrder,
   scrubFactorySensitiveText,
@@ -60,7 +63,10 @@ export default function ProductionPwaPage() {
   const [role, setRole] = useState<"production" | "admin">("production");
   const [canOpenAdmin, setCanOpenAdmin] = useState(false);
   const [canEnterAsAdmin, setCanEnterAsAdmin] = useState(false);
+  const [canEnterWithGoogle, setCanEnterWithGoogle] = useState(false);
+  const [googleRole, setGoogleRole] = useState<"admin" | "production" | null>(null);
   const [adminDisplayName, setAdminDisplayName] = useState<string | null>(null);
+  const [copiedPageLink, setCopiedPageLink] = useState(false);
   const [userKey, setUserKey] = useState<string>("user:u_bancada");
   const [currentUsername, setCurrentUsername] = useState<string>("bancada");
   const [workshopUsers, setWorkshopUsers] = useState<ProductionWorkshopUserPublic[]>([]);
@@ -362,6 +368,8 @@ export default function ProductionPwaPage() {
           setWorkshopUsers(data.profiles);
         }
         setCanEnterAsAdmin(Boolean(data.canEnterAsAdmin));
+        setCanEnterWithGoogle(Boolean(data.canEnterWithGoogle ?? data.canEnterAsAdmin));
+        setGoogleRole(data.googleRole || (data.canEnterAsAdmin ? "admin" : null));
         setAdminDisplayName(data.adminDisplayName || null);
         if (data.ok && data.authenticated) {
           setIsAuthenticated(true);
@@ -405,6 +413,10 @@ export default function ProductionPwaPage() {
     setIsAuthenticated(true);
     setRole(json.role || "production");
     setCanOpenAdmin(json.role === "admin");
+    if (typeof json.canEnterAsAdmin === "boolean") setCanEnterAsAdmin(json.canEnterAsAdmin);
+    if (typeof json.canEnterWithGoogle === "boolean") setCanEnterWithGoogle(json.canEnterWithGoogle);
+    if (json.googleRole) setGoogleRole(json.googleRole);
+    if (json.adminDisplayName !== undefined) setAdminDisplayName(json.adminDisplayName);
     if (json.userKey) setUserKey(String(json.userKey));
     if (json.username) setCurrentUsername(String(json.username));
     const displayOp = String(json.operatorLabel || operatorName || "Marcenaria CNC");
@@ -477,17 +489,55 @@ export default function ProductionPwaPage() {
     const res = await fetch("/api/production/auth", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: "admin" }),
+      body: JSON.stringify({ mode: canEnterWithGoogle ? "google" : "admin" }),
     });
     const json = await res.json();
     if (res.ok && json.ok) {
       await applyAuthenticatedAuthResponse(json);
       setFeedbackMsg({
         type: "ok",
-        text: `🛡️ Alternado para ${json.operatorLabel} (Admin Escritório)!`,
+        text: `🛡️ Alternado para ${json.operatorLabel} (${json.role === "admin" ? "Admin Google" : "Conta Google Marcenaria"})!`,
       });
       setTimeout(() => setFeedbackMsg(null), 3500);
     }
+  };
+
+  const handleGoogleLoginSuccess = async () => {
+    setLoginError("");
+    setIsLoggingIn(true);
+    try {
+      const res = await fetch("/api/production/auth", { cache: "no-store" });
+      const json = await res.json();
+      if (res.ok && json.ok && json.authenticated) {
+        await applyAuthenticatedAuthResponse(json);
+        return;
+      }
+      setLoginError(
+        "Esta Conta Google não está autorizada para a Marcenaria CNC (peça ao Admin para cadastrar em Acessos Google)."
+      );
+    } catch {
+      setLoginError("Falha ao validar sua Conta Google na Marcenaria.");
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleCopyMarcenariaLink = async () => {
+    try {
+      const origin =
+        typeof window !== "undefined" && window.location?.origin
+          ? window.location.origin.replace(/\/$/, "")
+          : "https://totem.xpointsolucoes.com.br";
+      const link = `${origin}/producao`;
+      await navigator.clipboard.writeText(link);
+      setCopiedPageLink(true);
+      setFeedbackMsg({
+        type: "ok",
+        text: `🔗 Link da Marcenaria copiado: ${link}`,
+      });
+      setTimeout(() => setCopiedPageLink(false), 2600);
+      setTimeout(() => setFeedbackMsg(null), 3500);
+    } catch {}
   };
 
   const handleRefreshWorkshopUsers = async () => {
@@ -1019,8 +1069,40 @@ export default function ProductionPwaPage() {
               Totem Pro <span className="text-cyan-400">Marcenaria</span>
             </h1>
             <p className="text-xs text-slate-400 mt-1.5 max-w-xs">
-              Linha de corte Router CNC, montagem e expedição. Digite o PIN da oficina para abrir os pedidos em produção.
+              Linha de corte Router CNC, montagem e expedição. Entre com sua Conta Google em 1 clique ou com seu usuário e PIN.
             </p>
+          </div>
+
+          {/* Acesso Rápido em 1 Clique com Conta Google */}
+          <div className="space-y-3">
+            <GoogleLoginButton
+              buttonText="Entrar com Conta Google"
+              targetRole="production"
+              returnTo="/producao"
+              onSuccess={handleGoogleLoginSuccess}
+              onError={(err) => setLoginError(err)}
+            />
+
+            {canEnterWithGoogle && adminDisplayName && (
+              <button
+                type="button"
+                onClick={handleSwitchToAdmin}
+                className="w-full min-h-[42px] py-2 bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/50 text-indigo-200 font-black rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>
+                  Entrar direto como {adminDisplayName} ({googleRole === "admin" ? "Admin" : "Google Marcenaria"})
+                </span>
+              </button>
+            )}
+
+            <div className="relative flex items-center justify-center pt-1">
+              <div className="border-t border-slate-800 w-full" />
+              <span className="px-3 text-[10px] text-slate-400 font-bold uppercase tracking-wider shrink-0 bg-slate-900 rounded-full">
+                ou usuário e PIN da oficina
+              </span>
+              <div className="border-t border-slate-800 w-full" />
+            </div>
           </div>
 
           <form onSubmit={handleLoginSubmit} className="space-y-4">
@@ -1138,15 +1220,10 @@ export default function ProductionPwaPage() {
               )}
             </button>
 
-            {canEnterAsAdmin && (
-              <button
-                type="button"
-                onClick={handleSwitchToAdmin}
-                className="w-full min-h-[42px] py-2 bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/50 text-indigo-200 font-black rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <ShieldCheck className="w-4 h-4" />
-                <span>Entrar como Admin Escritório ({adminDisplayName || "Admin"})</span>
-              </button>
+            {canEnterWithGoogle && adminDisplayName && (
+              <p className="text-[11px] text-center text-cyan-300/90">
+                Logins Google individuais preservam as dobras das colunas só para a sua conta.
+              </p>
             )}
           </form>
 
@@ -1327,23 +1404,48 @@ export default function ProductionPwaPage() {
 
               <button
                 type="button"
+                onClick={handleCopyMarcenariaLink}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                  copiedPageLink
+                    ? "bg-emerald-500/25 border-emerald-400 text-emerald-200"
+                    : "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-400/40 text-cyan-200"
+                }`}
+                title="Copiar link direto desta página da Marcenaria (/producao)"
+              >
+                {copiedPageLink ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+                <span className="hidden xl:inline">{copiedPageLink ? "Copiado!" : "Copiar Link"}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setShowUsersModal(true)}
                 className="px-2.5 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/50 text-indigo-200 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer transition-all"
-                title={`Logado como ${operatorName} (${currentUsername}) — Clique para trocar ou criar logins`}
+                title={`Logado como ${operatorName} (${currentUsername}) — Clique para trocar, copiar link ou gerenciar logins Google`}
               >
                 <UserCheck className="w-3.5 h-3.5 shrink-0" />
                 <span className="max-w-[115px] truncate">{operatorName.split(" ")[0]}</span>
               </button>
 
               {canOpenAdmin && (
-                <a
-                  href="/admin?tab=orders"
-                  className="px-2.5 py-1.5 rounded-xl bg-indigo-600/35 hover:bg-indigo-600/50 border border-indigo-400/50 text-white text-xs font-extrabold inline-flex items-center gap-1"
-                  title="Voltar para o Painel do Escritório (/admin)"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 pwa-keep-white" />
-                  <span className="pwa-keep-white hidden lg:inline">Escritório</span>
-                </a>
+                <>
+                  <a
+                    href="/admin/acessos"
+                    target="_blank"
+                    className="px-2.5 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-xs font-extrabold inline-flex items-center gap-1"
+                    title="Abrir tela dedicada para criar Logins de Acesso com Google (/admin/acessos)"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden lg:inline">Acessos Google</span>
+                  </a>
+                  <a
+                    href="/admin?tab=orders"
+                    className="px-2.5 py-1.5 rounded-xl bg-indigo-600/35 hover:bg-indigo-600/50 border border-indigo-400/50 text-white text-xs font-extrabold inline-flex items-center gap-1"
+                    title="Voltar para o Painel do Escritório (/admin)"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 pwa-keep-white" />
+                    <span className="pwa-keep-white hidden xl:inline">Escritório</span>
+                  </a>
+                </>
               )}
 
               <button
@@ -1534,11 +1636,17 @@ export default function ProductionPwaPage() {
           currentDisplayName={operatorName}
           currentRole={role}
           canEnterAsAdmin={canEnterAsAdmin}
+          canEnterWithGoogle={canEnterWithGoogle}
+          googleRole={googleRole}
           adminDisplayName={adminDisplayName}
           users={workshopUsers}
           onClose={() => setShowUsersModal(false)}
           onSwitchToUser={handleSwitchWorkshopUser}
           onSwitchToAdmin={handleSwitchToAdmin}
+          onGoogleSuccess={async () => {
+            await handleGoogleLoginSuccess();
+            setShowUsersModal(false);
+          }}
           onRefreshUsers={handleRefreshWorkshopUsers}
         />
       )}

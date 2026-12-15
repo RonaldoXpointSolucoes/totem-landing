@@ -9,7 +9,7 @@ import {
   STAFF_GOOGLE_OAUTH_STATE_COOKIE,
 } from "@/lib/customers/googleOAuthServer";
 import { findUserByEmail, updateWhitelistUser } from "@/lib/auth/whitelistStore";
-import { setAuthSession } from "@/lib/auth/session";
+import { clearProductionSession, setAuthSession } from "@/lib/auth/session";
 
 function finishWithError(params: {
   mode: "popup" | "redirect";
@@ -129,9 +129,16 @@ export async function GET(req: Request) {
 
     await setAuthSession(user);
 
+    if (user.role === "production" || returnTo.startsWith("/producao")) {
+      await clearProductionSession({ setManualGate: false });
+    }
+
     const safeDest =
-      user.role === "seller" && returnTo.startsWith("/admin")
+      user.role === "seller" &&
+      (returnTo.startsWith("/admin") || returnTo.startsWith("/producao"))
         ? "/vendedor"
+        : user.role === "production"
+        ? "/producao"
         : returnTo;
 
     const staffUser = {
@@ -140,6 +147,7 @@ export async function GET(req: Request) {
       name: profile.name || user.name,
       avatarUrl: profile.avatarUrl || user.avatarUrl,
       role: user.role,
+      linkedWorkshopUsername: user.linkedWorkshopUsername,
       couponCode: user.couponCode,
       discountPercent: user.discountPercent,
       commissionPercent: user.commissionPercent,

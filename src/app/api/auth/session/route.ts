@@ -38,6 +38,7 @@ export async function GET() {
           name: liveUser.name,
           avatarUrl: liveUser.avatarUrl,
           role: liveUser.role,
+          linkedWorkshopUsername: liveUser.linkedWorkshopUsername,
           couponCode: liveUser.couponCode,
           discountPercent: liveUser.discountPercent,
           commissionPercent: liveUser.commissionPercent,
@@ -48,6 +49,7 @@ export async function GET() {
           email: session.email,
           name: session.name,
           role: session.role,
+          linkedWorkshopUsername: session.linkedWorkshopUsername,
           couponCode: session.couponCode,
         },
   });

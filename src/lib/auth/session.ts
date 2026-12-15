@@ -52,12 +52,15 @@ function constantTimeMatch(actual: string, expected: string): boolean {
   return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
 }
 
+export type StaffRole = "admin" | "seller" | "production";
+
 export interface SessionPayload {
   userId: string;
   email: string;
   name: string;
-  role: "admin" | "seller";
+  role: StaffRole;
   couponCode?: string;
+  linkedWorkshopUsername?: string;
   expiresAt: number;
 }
 
@@ -165,7 +168,7 @@ export function decodeSession(token: string): SessionPayload | null {
     if (
       parsed &&
       parsed.email &&
-      (parsed.role === "admin" || parsed.role === "seller") &&
+      (parsed.role === "admin" || parsed.role === "seller" || parsed.role === "production") &&
       typeof parsed.expiresAt === "number" &&
       parsed.expiresAt > Date.now()
     ) {
@@ -223,6 +226,9 @@ export async function setAuthSession(user: WhitelistUser): Promise<void> {
     name: user.name,
     role: user.role,
     couponCode: user.couponCode,
+    ...(user.linkedWorkshopUsername
+      ? { linkedWorkshopUsername: user.linkedWorkshopUsername }
+      : {}),
     expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 7, // 7 dias
   });
 }
@@ -256,7 +262,7 @@ export async function verifyAdminAuthFromCookies(): Promise<boolean> {
 }
 
 export async function getAuthorizedStaffSession(
-  allowedRoles: Array<"admin" | "seller"> = ["admin"]
+  allowedRoles: Array<StaffRole> = ["admin"]
 ): Promise<SessionPayload | null> {
   const session = await getAuthSession();
   if (!session || !allowedRoles.includes(session.role)) return null;
@@ -343,20 +349,34 @@ export async function getProductionSessionFromCookies(): Promise<{
     return null;
   }
 
-  const adminSession = await getAuthSession();
-  if (adminSession && adminSession.role === "admin") {
-    const operatorLabel = adminSession.name || "Admin Escritório";
-    const userKey = resolveProductionUserKey({
-      role: "admin",
-      username: adminSession.email,
-      operatorLabel,
-    });
+  const staffSession = await getAuthSession();
+  if (
+    staffSession &&
+    (staffSession.role === "admin" || staffSession.role === "production")
+  ) {
+    const isAdmin = staffSession.role === "admin";
+    const operatorLabel =
+      staffSession.name || (isAdmin ? "Admin Escritório" : "Marcenaria Google");
+    const linkedUsername = (staffSession.linkedWorkshopUsername || "")
+      .trim()
+      .toLowerCase();
+    const userKey = linkedUsername
+      ? resolveProductionUserKey({
+          role: "production",
+          username: linkedUsername,
+          operatorLabel,
+        })
+      : resolveProductionUserKey({
+          role: isAdmin ? "admin" : "production",
+          username: staffSession.email,
+          operatorLabel,
+        });
     return {
       authenticated: true,
-      role: "admin",
+      role: staffSession.role,
       userKey,
-      userId: adminSession.userId || "admin",
-      username: adminSession.email || "admin",
+      userId: staffSession.userId || (isAdmin ? "admin" : "google_prod"),
+      username: linkedUsername || staffSession.email || (isAdmin ? "admin" : "marcenaria"),
       operatorLabel,
     };
   }

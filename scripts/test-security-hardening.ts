@@ -57,6 +57,18 @@ async function runTests() {
   assert.equal(decodeSession(prodToken), null);
   assert.equal(decodeProductionToken(validAdminToken), null);
 
+  const prodGoogleToken = encodeSession({
+    userId: "usr_prod_google_1",
+    email: "marceneiro@gmail.com",
+    name: "Marceneiro Teste",
+    role: "production",
+    linkedWorkshopUsername: "paulo",
+    expiresAt: Date.now() + 60_000,
+  });
+  const decodedProdGoogle = decodeSession(prodGoogleToken);
+  assert.equal(decodedProdGoogle?.role, "production");
+  assert.equal(decodedProdGoogle?.linkedWorkshopUsername, "paulo");
+
   // 2. Token de acompanhamento de customização
   const custToken = encodeCustomizationToken("ord_custom_123");
   assert.equal(verifyCustomizationToken("ord_custom_123", custToken), true);
