@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Calendar,
   AlertTriangle,
@@ -15,6 +15,7 @@ import {
   Download,
   FileCode2,
   Flame,
+  GripVertical,
   Home,
   MessageSquare,
   Monitor,
@@ -82,6 +83,13 @@ export interface ProductionKanbanCardProps {
   onDragOverCard?: (e: React.DragEvent<HTMLDivElement>, targetOrderId: string) => void;
   onDropOnCard?: (e: React.DragEvent<HTMLDivElement>, targetOrderId: string) => void;
   onMoveWithinColumn?: (orderId: string, delta: -1 | 1) => void;
+  onTouchDragStart?: (
+    order: SanitizedProductionOrder,
+    clientX: number,
+    clientY: number,
+    cardEl: HTMLDivElement | null,
+    mode: "grip" | "longpress"
+  ) => void;
 }
 
 function addBusinessDays(startIso: string, businessDays: number): Date {
@@ -182,9 +190,93 @@ export function ProductionKanbanCard({
   onDragOverCard,
   onDropOnCard,
   onMoveWithinColumn,
+  onTouchDragStart,
 }: ProductionKanbanCardProps) {
   const [isFileDropHover, setIsFileDropHover] = useState(false);
   const [isUploadingCutFile, setIsUploadingCutFile] = useState(false);
+  const cardRootRef = useRef<HTMLDivElement | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const wasDraggingRef = useRef(false);
+  const lastDraggingTrueAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (isDragging) {
+      wasDraggingRef.current = true;
+      lastDraggingTrueAtRef.current = Date.now();
+    } else if (wasDraggingRef.current) {
+      wasDraggingRef.current = false;
+      lastDraggingTrueAtRef.current = Date.now();
+    }
+  }, [isDragging]);
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    touchOriginRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCardTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!onTouchDragStart || e.touches.length !== 1) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (
+      targetEl?.closest(
+        "button, a, select, input, textarea, [data-no-touch-drag], [data-touch-grip]"
+      )
+    ) {
+      return;
+    }
+    clearLongPressTimer();
+    const t = e.touches[0];
+    const startX = t.clientX;
+    const startY = t.clientY;
+    touchOriginRef.current = { x: startX, y: startY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      touchOriginRef.current = null;
+      lastDraggingTrueAtRef.current = Date.now();
+      onTouchDragStart(order, startX, startY, cardRootRef.current, "longpress");
+    }, 230);
+  };
+
+  const handleCardTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!touchOriginRef.current || e.touches.length !== 1) {
+      clearLongPressTimer();
+      return;
+    }
+    const t = e.touches[0];
+    const dx = t.clientX - touchOriginRef.current.x;
+    const dy = t.clientY - touchOriginRef.current.y;
+    if (dx * dx + dy * dy > 64) {
+      clearLongPressTimer();
+    }
+  };
+
+  const handleCardClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isDragging || Date.now() - lastDraggingTrueAtRef.current < 320) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+
+  const triggerImmediateGripDrag = (e: React.TouchEvent<HTMLButtonElement>) => {
+    if (!onTouchDragStart || e.touches.length !== 1) return;
+    e.stopPropagation();
+    clearLongPressTimer();
+    const t = e.touches[0];
+    lastDraggingTrueAtRef.current = Date.now();
+    onTouchDragStart(order, t.clientX, t.clientY, cardRootRef.current, "grip");
+  };
 
   const isFileTransfer = (e: React.DragEvent) =>
     Array.from(e.dataTransfer?.types || []).includes("Files");
@@ -266,6 +358,7 @@ export function ProductionKanbanCard({
   if (compactMode) {
     return (
       <div
+        ref={cardRootRef}
         data-kanban-card-id={order.$id}
         draggable
         onDragStart={(e) => onDragStart(e, order.$id)}
@@ -273,7 +366,14 @@ export function ProductionKanbanCard({
         onDragOver={handleCardDragOver}
         onDragLeave={handleCardDragLeave}
         onDrop={handleCardDrop}
+        onTouchStart={handleCardTouchStart}
+        onTouchMove={handleCardTouchMove}
+        onTouchEnd={clearLongPressTimer}
+        onTouchCancel={clearLongPressTimer}
+        onClickCapture={handleCardClickCapture}
         className={`relative group rounded-2xl bg-slate-900/95 border-2 transition-[opacity,border-color,box-shadow] duration-150 overflow-visible cursor-grab active:cursor-grabbing ${
+          isDragging ? "touch-none" : "touch-pan-x touch-pan-y"
+        } ${
           isFileDropHover
             ? "border-emerald-400 ring-4 ring-emerald-500/35"
             : isDragging
@@ -626,20 +726,35 @@ export function ProductionKanbanCard({
             )}
           </div>
 
-          {onToggleCompactCard && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleCompactCard(order.$id);
-              }}
-              className="shrink-0 w-7 h-7 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-all"
-              title="Ver card detalhado"
-              aria-label="Ver card detalhado"
-            >
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-          )}
+          <div className="shrink-0 flex flex-col items-center gap-1">
+            {onTouchDragStart && (
+              <button
+                type="button"
+                data-touch-grip="1"
+                onTouchStart={triggerImmediateGripDrag}
+                onClick={(e) => e.stopPropagation()}
+                className="lg:hidden w-8 h-8 rounded-lg bg-slate-800/90 hover:bg-cyan-600/30 border border-slate-700 text-slate-300 flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing active:scale-95 transition-all"
+                title="Arraste por aqui para mover o card"
+                aria-label="Arrastar card entre listas"
+              >
+                <GripVertical className="w-4 h-4 text-cyan-400" />
+              </button>
+            )}
+            {onToggleCompactCard && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleCompactCard(order.$id);
+                }}
+                className="shrink-0 w-8 h-8 md:w-7 md:h-7 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-all"
+                title="Ver card detalhado"
+                aria-label="Ver card detalhado"
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -647,6 +762,7 @@ export function ProductionKanbanCard({
 
   return (
     <div
+      ref={cardRootRef}
       data-kanban-card-id={order.$id}
       draggable
       onDragStart={(e) => onDragStart(e, order.$id)}
@@ -654,7 +770,14 @@ export function ProductionKanbanCard({
       onDragOver={handleCardDragOver}
       onDragLeave={handleCardDragLeave}
       onDrop={handleCardDrop}
+      onTouchStart={handleCardTouchStart}
+      onTouchMove={handleCardTouchMove}
+      onTouchEnd={clearLongPressTimer}
+      onTouchCancel={clearLongPressTimer}
+      onClickCapture={handleCardClickCapture}
       className={`relative group rounded-2xl bg-slate-900/95 border-2 transition-[opacity,border-color,box-shadow] duration-150 overflow-hidden cursor-grab active:cursor-grabbing ${
+        isDragging ? "touch-none" : "touch-pan-x touch-pan-y"
+      } ${
         isFileDropHover
           ? "border-emerald-400 ring-4 ring-emerald-500/35"
           : isDragging
@@ -744,11 +867,24 @@ export function ProductionKanbanCard({
                   e.stopPropagation();
                   onToggleCompactCard(order.$id);
                 }}
-                className="ml-0.5 p-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white cursor-pointer active:scale-95 transition-all"
+                className="ml-0.5 p-1.5 md:p-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white cursor-pointer active:scale-95 transition-all"
                 title="Recolher para resumido"
                 aria-label="Recolher para resumido"
               >
                 <ChevronUp className="w-3 h-3" />
+              </button>
+            )}
+            {onTouchDragStart && (
+              <button
+                type="button"
+                data-touch-grip="1"
+                onTouchStart={triggerImmediateGripDrag}
+                onClick={(e) => e.stopPropagation()}
+                className="lg:hidden ml-0.5 w-8 h-8 rounded-lg bg-slate-800/90 hover:bg-cyan-600/30 border border-slate-700 text-cyan-400 flex items-center justify-center touch-none select-none cursor-grab active:scale-95 transition-all"
+                title="Arraste por aqui para mover o card"
+                aria-label="Arrastar card entre listas"
+              >
+                <GripVertical className="w-4 h-4" />
               </button>
             )}
           </div>

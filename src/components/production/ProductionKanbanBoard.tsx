@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   Flame,
+  GripVertical,
   History,
   LayoutGrid,
   LayoutList,
@@ -356,6 +357,30 @@ export function ProductionKanbanBoard({
     side: "before" | "after";
   } | null>(null);
   const boardViewportRef = useRef<HTMLDivElement | null>(null);
+  const columnWrapperRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const stageTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const syncTabsRafRef = useRef<number | null>(null);
+  const didInitialMobileAlignRef = useRef(false);
+
+  type TouchDragSession = {
+    order: SanitizedProductionOrder;
+    clientX: number;
+    clientY: number;
+    offsetX: number;
+    offsetY: number;
+    ghostWidth: number;
+    cabinetTitle: string;
+    customerName: string;
+    units: number;
+    thumbnailUrl: string;
+  };
+  const [touchDragOrder, setTouchDragOrder] = useState<SanitizedProductionOrder | null>(null);
+  const touchDragRef = useRef<TouchDragSession | null>(null);
+  const ghostOverlayRef = useRef<HTMLDivElement | null>(null);
+  const [quickDropHoverStage, setQuickDropHoverStage] = useState<ProductionStageKey | null>(null);
+  const quickDropHoverStageRef = useRef<ProductionStageKey | null>(null);
+  const [touchMoveNotice, setTouchMoveNotice] = useState<string | null>(null);
+
   const [celebratingId, setCelebratingId] = useState<string | null>(null);
 
   const [activeModalOrderId, setActiveModalOrderId] = useState<string | null>(null);
@@ -404,11 +429,15 @@ export function ProductionKanbanBoard({
     draggingColumnKeyRef.current = null;
     dragOverStageRef.current = null;
     dropSlotRef.current = null;
+    touchDragRef.current = null;
+    quickDropHoverStageRef.current = null;
     setDraggedOrderId(null);
     setDragOverStage(null);
     setDropSlot(null);
     setDraggingColumnKey(null);
     setColumnDropSide(null);
+    setTouchDragOrder(null);
+    setQuickDropHoverStage(null);
   };
 
   const workshopIntel = useMemo(
@@ -616,6 +645,9 @@ export function ProductionKanbanBoard({
     return activeColumns[0]?.key || "pre_production";
   }, [activeColumns, mobileActiveStage]);
 
+  const effectiveMobileStageRef = useRef<ProductionStageKey>(effectiveMobileStage);
+  effectiveMobileStageRef.current = effectiveMobileStage;
+
   const stageCountsMap = useMemo(() => {
     const map: Record<string, number> = {};
     activeColumns.forEach((col) => {
@@ -705,6 +737,335 @@ export function ProductionKanbanBoard({
     });
   }, [activeColumns, filteredOrders, columnSortBy]);
 
+  const columnsWithDataRef = useRef(columnsWithData);
+  columnsWithDataRef.current = columnsWithData;
+
+  useEffect(() => {
+    if (didInitialMobileAlignRef.current || typeof window === "undefined") return;
+    if (window.innerWidth >= 768) {
+      didInitialMobileAlignRef.current = true;
+      return;
+    }
+    const vp = boardViewportRef.current;
+    const colEl = columnWrapperRefs.current[effectiveMobileStage];
+    if (vp && colEl) {
+      didInitialMobileAlignRef.current = true;
+      vp.scrollLeft = Math.max(0, colEl.offsetLeft - 8);
+      stageTabRefs.current[effectiveMobileStage]?.scrollIntoView({
+        inline: "center",
+        block: "nearest",
+      });
+    }
+  }, [effectiveMobileStage, columnsWithData.length]);
+
+  const commitOrderDropToStage = async (
+    sourceOrderId: string,
+    stageKey: ProductionStageKey,
+    resolvedInsertIdx: number
+  ) => {
+    if (!sourceOrderId) return;
+    const sourceOrder = orders.find((o) => o.$id === sourceOrderId);
+    if (!sourceOrder) return;
+
+    const colData = columnsWithDataRef.current.find((c) => c.stageCol.key === stageKey);
+    const colOrders = colData?.colOrders || [];
+    const currentIds = colOrders.map((o) => o.$id);
+    const sourceIdxInCol = currentIds.indexOf(sourceOrderId);
+    const withoutSource = currentIds.filter((id) => id !== sourceOrderId);
+    const adjustedIndex =
+      sourceIdxInCol >= 0 && sourceIdxInCol < resolvedInsertIdx
+        ? resolvedInsertIdx - 1
+        : resolvedInsertIdx;
+    const targetIdx = Math.max(0, Math.min(withoutSource.length, adjustedIndex));
+    withoutSource.splice(targetIdx, 0, sourceOrderId);
+
+    setColumnSortBy((prev) => ({ ...prev, [stageKey]: "odoo_order" }));
+
+    if (sourceOrder.production_stage !== stageKey) {
+      setCelebratingId(sourceOrderId);
+      setTimeout(() => setCelebratingId(null), 1100);
+      await onMoveStage(sourceOrderId, stageKey, targetIdx);
+    } else if (sourceIdxInCol === targetIdx) {
+      return;
+    }
+
+    if (onReorderColumn) {
+      await onReorderColumn(stageKey, withoutSource);
+    }
+  };
+
+  const commitOrderDropRef = useRef(commitOrderDropToStage);
+  commitOrderDropRef.current = commitOrderDropToStage;
+  const handleMoveRef = useRef(handleMove);
+  handleMoveRef.current = handleMove;
+
+  const handleCardTouchDragStart = (
+    order: SanitizedProductionOrder,
+    clientX: number,
+    clientY: number,
+    cardEl: HTMLDivElement | null,
+    mode: "grip" | "longpress"
+  ) => {
+    if (draggingColumnKeyRef.current) return;
+    const rect = cardEl?.getBoundingClientRect();
+    const ghostWidth = Math.min(rect?.width || 276, 286);
+    const offsetX = rect
+      ? Math.max(20, Math.min(ghostWidth - 20, clientX - rect.left))
+      : Math.round(ghostWidth / 2);
+    const offsetY = rect ? Math.max(16, Math.min(58, clientY - rect.top)) : 26;
+    const summary = extractProductionCardSummary(order);
+    const firstIt = summary.itemsSummary[0];
+
+    touchDragRef.current = {
+      order,
+      clientX,
+      clientY,
+      offsetX,
+      offsetY,
+      ghostWidth,
+      cabinetTitle: firstIt?.cabinetName || "Gabinete CNC",
+      customerName: order.customer_name || "Cliente",
+      units: summary.totalUnits,
+      thumbnailUrl: summary.primaryImageUrl,
+    };
+
+    draggedOrderIdRef.current = order.$id;
+    setDraggedOrderId(order.$id);
+    setTouchDragOrder(order);
+
+    try {
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        navigator.vibrate(mode === "grip" ? 14 : 20);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (!touchDragOrder) return;
+
+    const applyGhostTransform = (session: TouchDragSession) => {
+      const ghost = ghostOverlayRef.current;
+      if (!ghost) return;
+      const x = session.clientX - session.offsetX;
+      const y = session.clientY - session.offsetY;
+      ghost.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1.02) rotate(0.7deg)`;
+    };
+
+    const updateTargetFromPointer = (clientX: number, clientY: number) => {
+      // 1. Verifica barra rápida fixa no rodapé ("Soltar na lista")
+      const quickPills = document.querySelectorAll<HTMLElement>("[data-quick-drop-stage]");
+      let hoveredQuickStage: ProductionStageKey | null = null;
+      quickPills.forEach((pill) => {
+        if (hoveredQuickStage) return;
+        const r = pill.getBoundingClientRect();
+        if (
+          clientX >= r.left - 3 &&
+          clientX <= r.right + 3 &&
+          clientY >= r.top - 6 &&
+          clientY <= r.bottom + 6
+        ) {
+          hoveredQuickStage = pill.getAttribute("data-quick-drop-stage") as ProductionStageKey;
+        }
+      });
+
+      if (hoveredQuickStage) {
+        if (quickDropHoverStageRef.current !== hoveredQuickStage) {
+          quickDropHoverStageRef.current = hoveredQuickStage;
+          setQuickDropHoverStage(hoveredQuickStage);
+        }
+        setDragTargetSynced(hoveredQuickStage, 0);
+        return;
+      }
+
+      if (quickDropHoverStageRef.current !== null) {
+        quickDropHoverStageRef.current = null;
+        setQuickDropHoverStage(null);
+      }
+
+      // 2. Verifica coluna expandida visível no viewport
+      const cols = document.querySelectorAll<HTMLElement>("[data-kanban-col-stage]");
+      let matchedStage: ProductionStageKey | null = null;
+      let matchedScrollEl: HTMLElement | null = null;
+
+      cols.forEach((colEl) => {
+        if (matchedStage) return;
+        const r = colEl.getBoundingClientRect();
+        if (
+          clientX >= r.left - 6 &&
+          clientX <= r.right + 6 &&
+          clientY >= r.top - 12 &&
+          clientY <= r.bottom + 20
+        ) {
+          const sk = colEl.getAttribute("data-kanban-col-stage") as ProductionStageKey;
+          matchedStage = sk;
+          matchedScrollEl = colEl.querySelector<HTMLElement>("[data-kanban-stage-scroll]");
+        }
+      });
+
+      if (matchedStage) {
+        const colData = columnsWithDataRef.current.find(
+          (c) => c.stageCol.key === matchedStage
+        );
+        const colLen = colData?.colOrders.length || 0;
+        const nextIdx = matchedScrollEl
+          ? resolveDropInsertIndexFromPointer(
+              matchedScrollEl,
+              clientX,
+              clientY,
+              colLen,
+              dropSlotRef.current,
+              matchedStage
+            )
+          : 0;
+        setDragTargetSynced(matchedStage, nextIdx);
+        return;
+      }
+
+      // 3. Verifica coluna dobrada (slim rail)
+      const slimEls = document.querySelectorAll<HTMLElement>("[data-kanban-slim-stage]");
+      let matchedSlim: ProductionStageKey | null = null;
+      slimEls.forEach((el) => {
+        if (matchedSlim) return;
+        const r = el.getBoundingClientRect();
+        if (
+          clientX >= r.left - 6 &&
+          clientX <= r.right + 6 &&
+          clientY >= r.top &&
+          clientY <= r.bottom
+        ) {
+          matchedSlim = el.getAttribute("data-kanban-slim-stage") as ProductionStageKey;
+        }
+      });
+      if (matchedSlim) {
+        setDragTargetSynced(matchedSlim, 0);
+      } else {
+        setDragTargetSynced(null, null);
+      }
+    };
+
+    if (touchDragRef.current) {
+      applyGhostTransform(touchDragRef.current);
+      updateTargetFromPointer(touchDragRef.current.clientX, touchDragRef.current.clientY);
+    }
+
+    let rafId = 0;
+    const tickAutoScroll = () => {
+      const session = touchDragRef.current;
+      if (!session) return;
+
+      const vp = boardViewportRef.current;
+      let scrolledAny = false;
+
+      if (vp && !quickDropHoverStageRef.current) {
+        const vpRect = vp.getBoundingClientRect();
+        const edgeMargin = 58;
+        const minX = Math.max(vpRect.left, 0);
+        const maxX = Math.min(vpRect.right, window.innerWidth);
+
+        if (session.clientX < minX + edgeMargin && vp.scrollLeft > 0) {
+          const ratio = Math.min(1, (minX + edgeMargin - session.clientX) / edgeMargin);
+          vp.scrollLeft -= Math.max(4, Math.round(ratio * 18));
+          scrolledAny = true;
+        } else if (
+          session.clientX > maxX - edgeMargin &&
+          vp.scrollLeft + vp.clientWidth < vp.scrollWidth - 1
+        ) {
+          const ratio = Math.min(1, (session.clientX - (maxX - edgeMargin)) / edgeMargin);
+          vp.scrollLeft += Math.max(4, Math.round(ratio * 18));
+          scrolledAny = true;
+        }
+
+        const activeStage = dragOverStageRef.current;
+        if (activeStage) {
+          const activeScrollEl = document.querySelector<HTMLElement>(
+            `[data-kanban-stage-scroll="${activeStage}"]`
+          );
+          if (activeScrollEl) {
+            const sr = activeScrollEl.getBoundingClientRect();
+            if (session.clientY < sr.top + 48 && activeScrollEl.scrollTop > 0) {
+              activeScrollEl.scrollTop -= 9;
+              scrolledAny = true;
+            } else if (
+              session.clientY > sr.bottom - 54 &&
+              activeScrollEl.scrollTop + activeScrollEl.clientHeight <
+                activeScrollEl.scrollHeight - 1
+            ) {
+              activeScrollEl.scrollTop += 9;
+              scrolledAny = true;
+            }
+          }
+        }
+      }
+
+      if (scrolledAny) {
+        updateTargetFromPointer(session.clientX, session.clientY);
+      }
+
+      rafId = window.requestAnimationFrame(tickAutoScroll);
+    };
+    rafId = window.requestAnimationFrame(tickAutoScroll);
+
+    const onWindowTouchMove = (ev: TouchEvent) => {
+      const session = touchDragRef.current;
+      if (!session) return;
+      if (ev.cancelable) ev.preventDefault();
+      const t = ev.touches[0];
+      if (!t) return;
+      session.clientX = t.clientX;
+      session.clientY = t.clientY;
+      applyGhostTransform(session);
+      updateTargetFromPointer(t.clientX, t.clientY);
+    };
+
+    const finishTouchDrag = async (ev: TouchEvent) => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      const session = touchDragRef.current;
+      const quickStage = quickDropHoverStageRef.current;
+      const targetSlot = dropSlotRef.current;
+      clearAllDragStates();
+
+      if (ev.type !== "touchend" || !session) return;
+
+      if (quickStage) {
+        const destTitle =
+          columnsWithDataRef.current.find((c) => c.stageCol.key === quickStage)?.stageCol
+            .shortTitle || quickStage;
+        if (session.order.production_stage !== quickStage) {
+          setTouchMoveNotice(`Movido para "${destTitle}"`);
+          setTimeout(() => setTouchMoveNotice(null), 2300);
+        }
+        await handleMoveRef.current(session.order.$id, quickStage);
+        return;
+      }
+
+      if (targetSlot) {
+        const destTitle =
+          columnsWithDataRef.current.find((c) => c.stageCol.key === targetSlot.stageKey)?.stageCol
+            .shortTitle || targetSlot.stageKey;
+        if (session.order.production_stage !== targetSlot.stageKey) {
+          setTouchMoveNotice(`Movido para "${destTitle}"`);
+          setTimeout(() => setTouchMoveNotice(null), 2300);
+        }
+        await commitOrderDropRef.current(
+          session.order.$id,
+          targetSlot.stageKey,
+          targetSlot.insertIndex
+        );
+      }
+    };
+
+    window.addEventListener("touchmove", onWindowTouchMove, { passive: false });
+    window.addEventListener("touchend", finishTouchDrag);
+    window.addEventListener("touchcancel", finishTouchDrag);
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("touchmove", onWindowTouchMove);
+      window.removeEventListener("touchend", finishTouchDrag);
+      window.removeEventListener("touchcancel", finishTouchDrag);
+    };
+  }, [touchDragOrder]);
+
   const handleMoveWithinColumn = async (
     stageKey: ProductionStageKey,
     colOrders: SanitizedProductionOrder[],
@@ -755,32 +1116,7 @@ export function ProductionKanbanBoard({
     clearAllDragStates();
     if (!sourceOrderId) return;
 
-    const sourceOrder = orders.find((o) => o.$id === sourceOrderId);
-    if (!sourceOrder) return;
-
-    const currentIds = colOrders.map((o) => o.$id);
-    const sourceIdxInCol = currentIds.indexOf(sourceOrderId);
-    const withoutSource = currentIds.filter((id) => id !== sourceOrderId);
-    const adjustedIndex =
-      sourceIdxInCol >= 0 && sourceIdxInCol < resolvedInsertIdx
-        ? resolvedInsertIdx - 1
-        : resolvedInsertIdx;
-    const targetIdx = Math.max(0, Math.min(withoutSource.length, adjustedIndex));
-    withoutSource.splice(targetIdx, 0, sourceOrderId);
-
-    setColumnSortBy((prev) => ({ ...prev, [stageKey]: "odoo_order" }));
-
-    if (sourceOrder.production_stage !== stageKey) {
-      setCelebratingId(sourceOrderId);
-      setTimeout(() => setCelebratingId(null), 1100);
-      await onMoveStage(sourceOrderId, stageKey, targetIdx);
-    } else if (sourceIdxInCol === targetIdx) {
-      return;
-    }
-
-    if (onReorderColumn) {
-      await onReorderColumn(stageKey, withoutSource);
-    }
+    await commitOrderDropToStage(sourceOrderId, stageKey, resolvedInsertIdx);
   };
 
   const expandedColumnsCount = useMemo(() => {
@@ -837,6 +1173,49 @@ export function ProductionKanbanBoard({
     </div>
   );
 
+  const scrollToMobileStage = (stageKey: ProductionStageKey) => {
+    setMobileActiveStage(stageKey);
+    const vp = boardViewportRef.current;
+    const colEl = columnWrapperRefs.current[stageKey];
+    if (vp && colEl) {
+      vp.scrollTo({
+        left: Math.max(0, colEl.offsetLeft - 8),
+        behavior: "smooth",
+      });
+    }
+  };
+
+  const handleBoardViewportScroll = () => {
+    if (typeof window === "undefined" || window.innerWidth >= 768) return;
+    if (touchDragRef.current) return;
+    if (syncTabsRafRef.current !== null) return;
+    syncTabsRafRef.current = window.requestAnimationFrame(() => {
+      syncTabsRafRef.current = null;
+      const vp = boardViewportRef.current;
+      if (!vp) return;
+      const vpRect = vp.getBoundingClientRect();
+      const vpCenterX = vpRect.left + vpRect.width / 2;
+      let bestKey: ProductionStageKey | null = null;
+      let bestDist = Infinity;
+      for (const { stageCol } of columnsWithDataRef.current) {
+        const el = columnWrapperRefs.current[stageCol.key];
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        const center = r.left + r.width / 2;
+        const dist = Math.abs(center - vpCenterX);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestKey = stageCol.key;
+        }
+      }
+      if (bestKey && bestKey !== effectiveMobileStageRef.current) {
+        setMobileActiveStage(bestKey);
+        const tabEl = stageTabRefs.current[bestKey];
+        tabEl?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+      }
+    });
+  };
+
   const renderMobileStageTabs = () => (
     <div className="flex md:hidden items-center gap-1.5 overflow-x-auto no-scrollbar scroll-px-2 pr-2 pt-1.5 border-t border-slate-800/70">
       {columnsWithData.map(({ stageCol, colOrders }) => {
@@ -844,8 +1223,11 @@ export function ProductionKanbanBoard({
         return (
           <button
             key={stageCol.key}
+            ref={(el) => {
+              stageTabRefs.current[stageCol.key] = el;
+            }}
             type="button"
-            onClick={() => setMobileActiveStage(stageCol.key)}
+            onClick={() => scrollToMobileStage(stageCol.key)}
             className={`min-h-[38px] px-3 py-1 rounded-xl text-xs font-extrabold shrink-0 whitespace-nowrap border inline-flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 ${
               active
                 ? "bg-cyan-600 text-white border-cyan-400 shadow"
@@ -870,11 +1252,13 @@ export function ProductionKanbanBoard({
     ? "flex-1 flex flex-col min-h-0 space-y-2"
     : "space-y-2.5";
 
+  const snapBehaviorClass = touchDragOrder ? "snap-none" : "snap-x snap-mandatory md:snap-none";
+
   const boardColumnsViewportClass = tvMode
-    ? "flex-1 min-h-0 flex items-stretch gap-2.5 px-2.5 sm:px-3.5 pb-2.5 pt-2 md:overflow-x-auto overflow-y-auto md:overflow-y-hidden select-none"
+    ? `flex-1 min-h-0 flex items-stretch gap-2.5 px-2.5 sm:px-3.5 pb-2.5 pt-2 overflow-x-auto overflow-y-hidden ${snapBehaviorClass} no-scrollbar select-none`
     : cleanTopMode
-    ? "flex-1 flex items-start md:items-stretch gap-3 md:overflow-x-auto pb-2 select-none md:h-[calc(100dvh-70px)]"
-    : "flex items-start md:items-stretch gap-3 md:overflow-x-auto pb-2 select-none md:h-[calc(100dvh-154px)]";
+    ? `flex-1 min-h-0 flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overflow-y-hidden ${snapBehaviorClass} scroll-px-2 no-scrollbar pb-2 select-none h-[calc(100dvh-138px)] min-h-[420px] md:h-[calc(100dvh-70px)]`
+    : `flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overflow-y-hidden ${snapBehaviorClass} scroll-px-2 no-scrollbar pb-2 select-none h-[calc(100dvh-210px)] min-h-[420px] md:h-[calc(100dvh-154px)]`;
 
   return (
     <div className={rootContainerClass}>
@@ -1644,6 +2028,7 @@ export function ProductionKanbanBoard({
       {/* QUADRO DE COLUNAS KANBAN */}
       <div
         ref={boardViewportRef}
+        onScroll={handleBoardViewportScroll}
         onDragOver={(e) => {
           if (isFileTransfer(e)) return;
           const vp = boardViewportRef.current;
@@ -1669,7 +2054,7 @@ export function ProductionKanbanBoard({
               ? activeColumns[colIdx + 1]
               : null;
 
-          // Largura responsiva: em Modo TV colunas ativas expandem proporcionalmente sem sobrar espaço morto
+          // Largura responsiva: no mobile todas as listas ficam lado a lado (84vw + peek da próxima) para arrastar para o lado!
           const tvColumnWidthClass =
             tvMode && expandedColumnsCount <= 3
               ? "md:flex-1 md:min-w-[300px]"
@@ -1677,10 +2062,7 @@ export function ProductionKanbanBoard({
               ? "md:flex-1 md:min-w-[260px]"
               : "md:w-[340px]";
 
-          const visibilityClass =
-            effectiveMobileStage === stageCol.key
-              ? `w-full ${tvColumnWidthClass}`
-              : `hidden md:flex ${tvColumnWidthClass}`;
+          const visibilityClass = `flex w-[84vw] max-w-[332px] sm:w-[310px] ${tvColumnWidthClass}`;
 
           // No Modo TV com 1 ou 2 colunas ativas, exibe múltiplos cards lado a lado em grid!
           // Nota: auto-rows-max + items-start evita esmagamento vertical de cards overflow-hidden em CSS Grid
@@ -1695,6 +2077,10 @@ export function ProductionKanbanBoard({
             return (
               <div
                 key={stageCol.key}
+                ref={(el) => {
+                  columnWrapperRefs.current[stageCol.key] = el;
+                }}
+                data-kanban-slim-stage={stageCol.key}
                 onDragOver={(e) => {
                   if (isFileTransfer(e)) return;
                   e.preventDefault();
@@ -1728,7 +2114,7 @@ export function ProductionKanbanBoard({
                   }
                 }}
                 title={`Expandir coluna: ${stageCol.title} (ou arraste um pedido para cá)`}
-                className={`hidden md:flex w-12 shrink-0 overflow-hidden rounded-2xl bg-slate-900/95 border-2 border-t-4 ${
+                className={`flex w-14 md:w-12 shrink-0 snap-start md:snap-align-none overflow-hidden rounded-2xl bg-slate-900/95 border-2 border-t-4 ${
                   stageCol.borderTopClass
                 } ${
                   isDropTarget ? "border-cyan-400 ring-2 ring-cyan-400/35" : "border-slate-800"
@@ -1763,6 +2149,10 @@ export function ProductionKanbanBoard({
           return (
             <div
               key={stageCol.key}
+              ref={(el) => {
+                columnWrapperRefs.current[stageCol.key] = el;
+              }}
+              data-kanban-col-stage={stageCol.key}
               onDragOver={(e) => {
                 if (isFileTransfer(e)) return;
                 e.preventDefault();
@@ -1817,9 +2207,9 @@ export function ProductionKanbanBoard({
                     : colOrders.length;
                 await handleDropAtSlot(e, stageCol.key, colOrders, insertIdx);
               }}
-              className={`${visibilityClass} shrink-0 rounded-2xl bg-slate-950/90 border-2 border-t-4 ${
+              className={`${visibilityClass} shrink-0 snap-start md:snap-align-none rounded-2xl bg-slate-950/90 border-2 border-t-4 ${
                 stageCol.borderTopClass
-              } flex flex-col md:h-full transition-[border-color,box-shadow,opacity] duration-150 shadow-xl ${
+              } flex flex-col h-full transition-[border-color,box-shadow,opacity] duration-150 shadow-xl ${
                 colDropIndicatorSide === "before"
                   ? "border-l-4 border-l-cyan-400 ring-2 ring-cyan-500/25"
                   : colDropIndicatorSide === "after"
@@ -2011,6 +2401,7 @@ export function ProductionKanbanBoard({
 
               {/* Lista de Cards com Scroll Interno Isolado + Indicador Geométrico Zero-Flicker */}
               <div
+                data-kanban-stage-scroll={stageCol.key}
                 onDragOver={(e) => {
                   if (isFileTransfer(e)) return;
                   const activeColDrag = draggingColumnKeyRef.current || draggingColumnKey;
@@ -2052,7 +2443,7 @@ export function ProductionKanbanBoard({
                         );
                   await handleDropAtSlot(e, stageCol.key, colOrders, targetInsert);
                 }}
-                className="px-2.5 pt-4 pb-8 overflow-y-auto flex-1 min-h-0"
+                className="px-2.5 pt-4 pb-8 overflow-y-auto overscroll-y-contain flex-1 min-h-0"
               >
                 {colOrders.length === 0 ? (
                   <div
@@ -2154,6 +2545,7 @@ export function ProductionKanbanBoard({
                               });
                             }}
                             onDragEnd={clearAllDragStates}
+                            onTouchDragStart={handleCardTouchDragStart}
                             onOpenModal={(o) => setActiveModalOrderId(o.$id)}
                             onOpenPrintOp={(o) => setPrintingOrderId(o.$id)}
                             onMoveStage={handleMove}
@@ -2363,6 +2755,104 @@ export function ProductionKanbanBoard({
               />
             </div>
           </div>
+        </div>
+      )}
+
+      {/* PREVIEW FLUTUANTE GPU 60FPS + BARRA RÁPIDA DE DESTINO NO TOQUE MOBILE */}
+      {touchDragOrder && (
+        <>
+          <div
+            ref={ghostOverlayRef}
+            style={{
+              width: touchDragRef.current?.ghostWidth || 276,
+              transform: `translate3d(${
+                (touchDragRef.current?.clientX || 0) - (touchDragRef.current?.offsetX || 130)
+              }px, ${
+                (touchDragRef.current?.clientY || 0) - (touchDragRef.current?.offsetY || 26)
+              }px, 0) scale(1.02) rotate(0.7deg)`,
+            }}
+            className={`fixed top-0 left-0 z-[95] pointer-events-none will-change-transform rounded-2xl border-2 p-2.5 shadow-2xl backdrop-blur-md transition-opacity ${
+              theme === "light"
+                ? "bg-white/95 border-cyan-500 text-slate-900 shadow-cyan-900/20"
+                : "bg-slate-900/95 border-cyan-400 text-white shadow-black/70"
+            }`}
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="w-11 h-11 rounded-xl bg-white border border-slate-300 p-0.5 shrink-0 overflow-hidden flex items-center justify-center">
+                <img
+                  src={touchDragRef.current?.thumbnailUrl || ""}
+                  alt=""
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-black leading-none shrink-0">
+                    {touchDragRef.current?.units || 1}x
+                  </span>
+                  <span className="font-black text-xs truncate">
+                    {touchDragRef.current?.customerName || touchDragOrder.customer_name}
+                  </span>
+                </div>
+                <p
+                  className={`text-[11px] font-bold truncate mt-0.5 ${
+                    theme === "light" ? "text-cyan-700" : "text-cyan-300"
+                  }`}
+                >
+                  {touchDragRef.current?.cabinetTitle || "Gabinete CNC"}
+                </p>
+                <div className="flex items-center gap-1 mt-0.5 text-[10px] font-extrabold opacity-80">
+                  <GripVertical className="w-3 h-3 text-cyan-500 shrink-0" />
+                  <span>Solte em outra lista ou nas opções abaixo</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div
+            className={`fixed inset-x-2 bottom-2.5 z-[92] lg:hidden rounded-2xl border-2 p-2 shadow-2xl backdrop-blur-md ${
+              theme === "light"
+                ? "bg-white/95 border-cyan-500/80 text-slate-900"
+                : "bg-slate-950/95 border-cyan-500/70 text-white"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 px-1 pb-1.5">
+              <span className="text-[10px] font-black uppercase tracking-wider text-cyan-500">
+                📥 Arraste aqui para enviar direto para outra lista:
+              </span>
+            </div>
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+              {columnsWithData.map(({ stageCol }) => {
+                const isSource = touchDragOrder.production_stage === stageCol.key;
+                const isHover = quickDropHoverStage === stageCol.key;
+                return (
+                  <div
+                    key={stageCol.key}
+                    data-quick-drop-stage={stageCol.key}
+                    className={`min-h-[38px] px-2 py-1.5 rounded-xl border text-[11px] font-black text-center flex items-center justify-center leading-tight transition-transform ${
+                      isHover
+                        ? "bg-gradient-to-r from-cyan-500 to-emerald-500 text-slate-950 border-white scale-105 shadow-lg"
+                        : isSource
+                        ? theme === "light"
+                          ? "bg-slate-100 border-slate-300 text-slate-400"
+                          : "bg-slate-900 border-slate-800 text-slate-500"
+                        : theme === "light"
+                        ? "bg-slate-50 border-slate-300 text-slate-800"
+                        : "bg-slate-900 border-slate-700 text-slate-100"
+                    }`}
+                  >
+                    <span className="truncate">{stageCol.shortTitle}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
+
+      {touchMoveNotice && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[96] px-4 py-2 rounded-full bg-emerald-600 text-white text-xs font-black shadow-2xl border border-emerald-300/70 pointer-events-none whitespace-nowrap">
+          ✅ {touchMoveNotice}
         </div>
       )}
     </div>
