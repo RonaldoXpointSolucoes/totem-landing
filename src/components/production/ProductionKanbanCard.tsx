@@ -227,7 +227,7 @@ export function ProductionKanbanCard({
   }, []);
 
   const handleCardTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!onTouchDragStart || e.touches.length !== 1) return;
+    if (!onTouchDragStart || !e.touches || e.touches.length !== 1) return;
     const targetEl = e.target as HTMLElement | null;
     if (
       targetEl?.closest(
@@ -250,7 +250,7 @@ export function ProductionKanbanCard({
   };
 
   const handleCardTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!touchOriginRef.current || e.touches.length !== 1) {
+    if (!touchOriginRef.current || !e.touches || e.touches.length !== 1) {
       clearLongPressTimer();
       return;
     }
@@ -270,12 +270,22 @@ export function ProductionKanbanCard({
   };
 
   const triggerImmediateGripDrag = (e: React.TouchEvent<HTMLButtonElement>) => {
-    if (!onTouchDragStart || e.touches.length !== 1) return;
+    if (!onTouchDragStart || !e.touches || e.touches.length !== 1) return;
     e.stopPropagation();
     clearLongPressTimer();
     const t = e.touches[0];
     lastDraggingTrueAtRef.current = Date.now();
     onTouchDragStart(order, t.clientX, t.clientY, cardRootRef.current, "grip");
+  };
+
+  const triggerImmediateGripPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!onTouchDragStart) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    clearLongPressTimer();
+    lastDraggingTrueAtRef.current = Date.now();
+    onTouchDragStart(order, e.clientX, e.clientY, cardRootRef.current, "grip");
   };
 
   const isFileTransfer = (e: React.DragEvent) =>
@@ -730,8 +740,10 @@ export function ProductionKanbanCard({
             {onTouchDragStart && (
               <button
                 type="button"
+                draggable={false}
                 data-touch-grip="1"
                 onTouchStart={triggerImmediateGripDrag}
+                onPointerDown={triggerImmediateGripPointerDown}
                 onClick={(e) => e.stopPropagation()}
                 className="lg:hidden w-8 h-8 rounded-lg bg-slate-800/90 hover:bg-cyan-600/30 border border-slate-700 text-slate-300 flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing active:scale-95 transition-all"
                 title="Arraste por aqui para mover o card"
@@ -877,8 +889,10 @@ export function ProductionKanbanCard({
             {onTouchDragStart && (
               <button
                 type="button"
+                draggable={false}
                 data-touch-grip="1"
                 onTouchStart={triggerImmediateGripDrag}
+                onPointerDown={triggerImmediateGripPointerDown}
                 onClick={(e) => e.stopPropagation()}
                 className="lg:hidden ml-0.5 w-8 h-8 rounded-lg bg-slate-800/90 hover:bg-cyan-600/30 border border-slate-700 text-cyan-400 flex items-center justify-center touch-none select-none cursor-grab active:scale-95 transition-all"
                 title="Arraste por aqui para mover o card"

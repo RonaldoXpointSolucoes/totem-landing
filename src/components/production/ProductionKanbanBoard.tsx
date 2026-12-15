@@ -806,7 +806,7 @@ export function ProductionKanbanBoard({
     cardEl: HTMLDivElement | null,
     mode: "grip" | "longpress"
   ) => {
-    if (draggingColumnKeyRef.current) return;
+    if (draggingColumnKeyRef.current || touchDragRef.current) return;
     const rect = cardEl?.getBoundingClientRect();
     const ghostWidth = Math.min(rect?.width || 276, 286);
     const offsetX = rect
@@ -1005,26 +1005,37 @@ export function ProductionKanbanBoard({
     };
     rafId = window.requestAnimationFrame(tickAutoScroll);
 
-    const onWindowTouchMove = (ev: TouchEvent) => {
+    const updatePointerPosition = (clientX: number, clientY: number) => {
       const session = touchDragRef.current;
       if (!session) return;
-      if (ev.cancelable) ev.preventDefault();
-      const t = ev.touches[0];
-      if (!t) return;
-      session.clientX = t.clientX;
-      session.clientY = t.clientY;
+      session.clientX = clientX;
+      session.clientY = clientY;
       applyGhostTransform(session);
-      updateTargetFromPointer(t.clientX, t.clientY);
+      updateTargetFromPointer(clientX, clientY);
     };
 
-    const finishTouchDrag = async (ev: TouchEvent) => {
+    const onWindowTouchMove = (ev: TouchEvent) => {
+      if (!touchDragRef.current) return;
+      if (ev.cancelable) ev.preventDefault();
+      const t = ev.touches?.[0];
+      if (!t) return;
+      updatePointerPosition(t.clientX, t.clientY);
+    };
+
+    const onWindowPointerMove = (ev: PointerEvent) => {
+      if (!touchDragRef.current) return;
+      if (ev.cancelable) ev.preventDefault();
+      updatePointerPosition(ev.clientX, ev.clientY);
+    };
+
+    const finalizeMobileDrag = async (shouldCommit: boolean) => {
       if (rafId) window.cancelAnimationFrame(rafId);
       const session = touchDragRef.current;
       const quickStage = quickDropHoverStageRef.current;
       const targetSlot = dropSlotRef.current;
       clearAllDragStates();
 
-      if (ev.type !== "touchend" || !session) return;
+      if (!shouldCommit || !session) return;
 
       if (quickStage) {
         const destTitle =
@@ -1054,15 +1065,24 @@ export function ProductionKanbanBoard({
       }
     };
 
+    const onWindowTouchEnd = (ev: TouchEvent) => finalizeMobileDrag(ev.type === "touchend");
+    const onWindowPointerEnd = (ev: PointerEvent) => finalizeMobileDrag(ev.type === "pointerup");
+
     window.addEventListener("touchmove", onWindowTouchMove, { passive: false });
-    window.addEventListener("touchend", finishTouchDrag);
-    window.addEventListener("touchcancel", finishTouchDrag);
+    window.addEventListener("touchend", onWindowTouchEnd);
+    window.addEventListener("touchcancel", onWindowTouchEnd);
+    window.addEventListener("pointermove", onWindowPointerMove, { passive: false });
+    window.addEventListener("pointerup", onWindowPointerEnd);
+    window.addEventListener("pointercancel", onWindowPointerEnd);
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener("touchmove", onWindowTouchMove);
-      window.removeEventListener("touchend", finishTouchDrag);
-      window.removeEventListener("touchcancel", finishTouchDrag);
+      window.removeEventListener("touchend", onWindowTouchEnd);
+      window.removeEventListener("touchcancel", onWindowTouchEnd);
+      window.removeEventListener("pointermove", onWindowPointerMove);
+      window.removeEventListener("pointerup", onWindowPointerEnd);
+      window.removeEventListener("pointercancel", onWindowPointerEnd);
     };
   }, [touchDragOrder]);
 
