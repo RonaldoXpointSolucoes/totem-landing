@@ -33,6 +33,8 @@ import {
   buildOrderMutationAuditEntries,
 } from "@/lib/production/productionAudit";
 import { appendProductionAuditLogs } from "@/lib/production/productionAuditServer";
+import { publishProductionRealtimeEvent } from "@/lib/production/productionRealtimeHub";
+import { resolveOdooStageIdForProductionStage } from "@/lib/odoo/odooStageMap";
 import { logEcosystemEvent } from "@/lib/logging/ecosystemLogger";
 
 function safeParseJson(raw: unknown): Record<string, any> {
@@ -125,7 +127,13 @@ export async function PATCH(
       nextStage = statusResult.nextProductionStage;
     }
 
-    const operatorName = String(body?.operatorName || session.operatorLabel || "Marcenaria CNC").trim();
+    const sessionActor = String(session.operatorLabel || session.username || "").trim();
+    const bodyActor = String(body?.operatorName || "").trim();
+    const operatorName = (
+      sessionActor && (!bodyActor || bodyActor === "Marcenaria CNC")
+        ? sessionActor
+        : bodyActor || sessionActor || "Marcenaria CNC"
+    ).slice(0, 64);
     const existingAddr = safeParseJson(
       baseOrder.delivery_address || baseOrder.delivery_address_json
     );
@@ -156,7 +164,7 @@ export async function PATCH(
     const extraTrelloPatch: Record<string, any> | undefined =
       body?.trelloCard && typeof body.trelloCard === "object" ? { ...body.trelloCard } : undefined;
 
-    // Toda edição manual realizada pelo painel da Marcenaria ativa proteção contra sobrescrita pelo Odoo
+    // Toda edição manual realizada pelo painel da Marcenaria ativa proteção contra sobrescrita de especificações pelo Odoo
     if (
       nextStage ||
       body?.itemSpecPatch ||
@@ -169,6 +177,14 @@ export async function PATCH(
     ) {
       extraExecPatch.localDataProtected = true;
       extraExecPatch.productionUpdatedAt = nowIso;
+    }
+
+    if (nextStage) {
+      extraExecPatch.localStageMovedAt = nowIso;
+      extraExecPatch.odooStageId = resolveOdooStageIdForProductionStage(
+        nextStage,
+        activeColumns
+      );
     }
 
     let nextCustomerName: string | undefined;
@@ -1071,6 +1087,23 @@ export async function PATCH(
     } catch {}
 
     const sanitized = sanitizeOrderForProduction(updatedMergedOrder, activeColumns);
+
+    const primaryAudit = auditEntries[0];
+    const rtSummary =
+      nextStage && nextStage !== prevStageKeyBefore
+        ? `${operatorName} moveu "${effectiveCustomerName}" para ${nextStageTitle}`
+        : primaryAudit
+        ? `${operatorName}: ${primaryAudit.action} (${effectiveCustomerName})`
+        : `${operatorName} atualizou "${effectiveCustomerName}"`;
+
+    publishProductionRealtimeEvent({
+      type: "order_updated",
+      actor: operatorName,
+      actorUserKey: session.userKey,
+      orderId: sanitized.$id,
+      orderNumber: sanitized.order_number,
+      summary: rtSummary,
+    });
 
     return NextResponse.json({
       ok: true,

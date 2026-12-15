@@ -103,6 +103,143 @@ function addBusinessDays(startIso: string, businessDays: number): Date {
   return d;
 }
 
+interface CardRecentActivityItem {
+  id: string;
+  actionShort: string;
+  actorTimeShort: string;
+  fullTooltip: string;
+  accentType: "move" | "edit" | "sync";
+}
+
+function formatShortActorName(rawActor?: string | null): string {
+  const clean = String(rawActor || "").trim();
+  if (!clean) return "Oficina";
+  if (/odoo/i.test(clean)) return "Odoo";
+  if (/marcenaria\s*cnc|sistema/i.test(clean)) return "Oficina";
+  const withoutDomain = clean.includes("@") ? clean.split("@")[0] : clean;
+  const firstToken = withoutDomain.split(/[\s._-]+/)[0] || withoutDomain;
+  const formatted = firstToken.charAt(0).toUpperCase() + firstToken.slice(1).toLowerCase();
+  return formatted.slice(0, 10);
+}
+
+function formatShortTimestamp(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const now = new Date();
+  const sameDay =
+    d.getDate() === now.getDate() &&
+    d.getMonth() === now.getMonth() &&
+    d.getFullYear() === now.getFullYear();
+  if (sameDay) {
+    return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  }
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return `${dd}/${mm} ${hh}:${min}`;
+}
+
+function formatFullTimestamp(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function extractCardRecentUpdates(
+  order: SanitizedProductionOrder,
+  maxItems = 2
+): CardRecentActivityItem[] {
+  const exec = order.delivery_address?.executionOrder || {};
+  const result: CardRecentActivityItem[] = [];
+  const seenStageSignatures = new Set<string>();
+
+  const rawAudits: any[] = Array.isArray(exec.auditLog) ? exec.auditLog : [];
+  for (const entry of rawAudits) {
+    if (result.length >= maxItems) break;
+    if (!entry || typeof entry !== "object") continue;
+
+    const changes: any[] = Array.isArray(entry.changes) ? entry.changes : [];
+    const stageChange = changes.find((c) => c?.field === "productionStage");
+    const firstChange = changes[0];
+    let actionShort = String(entry.action || "Atualizado").trim();
+    let accentType: CardRecentActivityItem["accentType"] =
+      /odoo/i.test(String(entry.actor || "")) || /odoo/i.test(actionShort) ? "sync" : "edit";
+
+    if (stageChange?.to) {
+      actionShort = `→ ${stageChange.to}`;
+      accentType = "move";
+      seenStageSignatures.add(
+        `${String(stageChange.to).toLowerCase()}_${String(entry.at || "").slice(0, 13)}`
+      );
+    } else if (firstChange?.field?.startsWith("monitor") && firstChange?.to) {
+      actionShort = `Tela: ${firstChange.to}`;
+    } else if (firstChange?.field?.startsWith("printer") && firstChange?.to) {
+      actionShort = `Impr: ${firstChange.to}`;
+    } else if (firstChange?.field?.startsWith("color") && firstChange?.to) {
+      actionShort = `Cor: ${firstChange.to}`;
+    } else if (firstChange?.field?.startsWith("cabinet") && firstChange?.to) {
+      actionShort = `${firstChange.to}`;
+    } else if (firstChange?.field === "sortOrder" && firstChange?.to) {
+      actionShort = `Fila: ${firstChange.to}`;
+    } else if (/corte/i.test(actionShort)) {
+      actionShort = "Arq. Corte";
+    } else if (/cron[ôo]metro/i.test(actionShort)) {
+      actionShort = actionShort.replace(/cron[ôo]metro:\s*/i, "⏱ ");
+    }
+
+    const actorShort = formatShortActorName(entry.actor);
+    const timeShort = formatShortTimestamp(entry.at);
+    const fullTime = formatFullTimestamp(entry.at);
+
+    result.push({
+      id: String(entry.id || `aud_${result.length}`),
+      actionShort: actionShort.slice(0, 28),
+      actorTimeShort: timeShort ? `${actorShort} • ${timeShort}` : actorShort,
+      fullTooltip: `${fullTime ? `[${fullTime}] ` : ""}${entry.actor || actorShort}: ${
+        entry.action || ""
+      }${entry.details ? ` — ${entry.details}` : ""}`,
+      accentType,
+    });
+  }
+
+  if (result.length < maxItems && Array.isArray(exec.stageHistory)) {
+    const reversedHistory = [...exec.stageHistory].reverse();
+    for (const st of reversedHistory) {
+      if (result.length >= maxItems) break;
+      if (!st || typeof st !== "object") continue;
+      const stTitle = String(st.stageTitle || st.stageKey || "Fila").trim();
+      const sig = `${stTitle.toLowerCase()}_${String(st.enteredAt || "").slice(0, 13)}`;
+      if (seenStageSignatures.has(sig)) continue;
+      seenStageSignatures.add(sig);
+
+      const actorRaw = st.actor || exec.productionUpdatedBy || "Odoo";
+      const actorShort = formatShortActorName(actorRaw);
+      const timeShort = formatShortTimestamp(st.enteredAt);
+      const fullTime = formatFullTimestamp(st.enteredAt);
+
+      result.push({
+        id: String(st.id || `sth_${result.length}`),
+        actionShort: `→ ${stTitle}`.slice(0, 28),
+        actorTimeShort: timeShort ? `${actorShort} • ${timeShort}` : actorShort,
+        fullTooltip: `${fullTime ? `[${fullTime}] ` : ""}${actorRaw}: Entrada em "${stTitle}"${
+          st.note ? ` (${st.note})` : ""
+        }`,
+        accentType: "move",
+      });
+    }
+  }
+
+  return result.slice(0, maxItems);
+}
+
 function getDueBadge(order: SanitizedProductionOrder) {
   if (order.status === "shipped" || order.status === "delivered") {
     return {
@@ -364,6 +501,43 @@ export function ProductionKanbanCard({
   const trace = analyzeOrderTraceability(order, undefined, rawTimerStats.isRunning ? liveNowMs : undefined);
   const queueTimeCompact = formatDurationCompact(trace.currentStageElapsedMs);
   const assignees = trace.assignedMembers;
+  const recentCardUpdates = extractCardRecentUpdates(order, 2);
+
+  const renderUnderPhotoRecentUpdates = (widthClass = "w-[74px]") => {
+    if (recentCardUpdates.length === 0) return null;
+    return (
+      <div
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpenModal(order);
+        }}
+        className={`${widthClass} pt-0.5 flex flex-col gap-1 cursor-pointer`}
+      >
+        {recentCardUpdates.map((upd, uIdx) => (
+          <div
+            key={upd.id}
+            title={upd.fullTooltip}
+            className={`pl-1.5 py-0.5 border-l-2 leading-[1.12] rounded-r bg-slate-950/45 ${
+              uIdx === 0
+                ? upd.accentType === "move"
+                  ? "border-cyan-400/85"
+                  : upd.accentType === "sync"
+                  ? "border-violet-400/85"
+                  : "border-emerald-400/85"
+                : "border-slate-600/80 opacity-85"
+            }`}
+          >
+            <p className="card-mini-history-action text-[8.5px] font-extrabold text-slate-200 line-clamp-2 break-words">
+              {upd.actionShort}
+            </p>
+            <p className="card-mini-history-meta text-[7.5px] font-mono font-bold text-cyan-300/90 truncate">
+              {upd.actorTimeShort}
+            </p>
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   if (compactMode) {
     return (
@@ -483,6 +657,7 @@ export function ProductionKanbanCard({
                 <ZoomIn className="w-3 h-3" />
               </button>
             </div>
+            {renderUnderPhotoRecentUpdates("w-[74px]")}
           </div>
 
           {/* Conteúdo resumido com DESTAQUE para Nome do Cliente, Monitor e Impressora clicáveis */}
@@ -906,60 +1081,63 @@ export function ProductionKanbanCard({
 
         {/* 2. FOTO REAL DO PRODUTO + CLIENTE + GABINETE */}
         <div className="flex items-start gap-2.5">
-          <div className="relative group/img shrink-0">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (onQuickEditSpec) {
-                  onQuickEditSpec(order, "cabinet_color");
-                } else {
+          <div className="shrink-0 flex flex-col items-start gap-1.5">
+            <div className="relative group/img">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onQuickEditSpec) {
+                    onQuickEditSpec(order, "cabinet_color");
+                  } else {
+                    onZoomPhoto(
+                      summary.primaryImageUrl,
+                      `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
+                    );
+                  }
+                }}
+                className={`rounded-xl bg-white border-2 border-slate-700 hover:border-cyan-400 hover:ring-2 hover:ring-cyan-400/40 overflow-hidden flex items-center justify-center p-1 shadow-md transition-all cursor-pointer ${
+                  tvMacro ? "w-[82px] h-[82px]" : "w-[70px] h-[70px] sm:w-[76px] sm:h-[76px]"
+                }`}
+                title="Clique na foto para alterar Gabinete / Cor"
+              >
+                <img
+                  src={summary.primaryImageUrl}
+                  alt={firstItem?.cabinetName || "Gabinete"}
+                  draggable={false}
+                  onError={(e) =>
+                    handleCabinetImageError(
+                      e,
+                      firstItem?.cabinetName || order.items?.[0]?.cabinet_name,
+                      firstItem?.color?.label || order.items?.[0]?.color_name
+                    )
+                  }
+                  className="w-full h-full object-contain"
+                />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
                   onZoomPhoto(
                     summary.primaryImageUrl,
                     `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
                   );
-                }
-              }}
-              className={`rounded-xl bg-white border-2 border-slate-700 hover:border-cyan-400 hover:ring-2 hover:ring-cyan-400/40 overflow-hidden flex items-center justify-center p-1 shadow-md transition-all cursor-pointer ${
-                tvMacro ? "w-[82px] h-[82px]" : "w-[70px] h-[70px] sm:w-[76px] sm:h-[76px]"
-              }`}
-              title="Clique na foto para alterar Gabinete / Cor"
-            >
-              <img
-                src={summary.primaryImageUrl}
-                alt={firstItem?.cabinetName || "Gabinete"}
-                draggable={false}
-                onError={(e) =>
-                  handleCabinetImageError(
-                    e,
-                    firstItem?.cabinetName || order.items?.[0]?.cabinet_name,
-                    firstItem?.color?.label || order.items?.[0]?.color_name
-                  )
-                }
-                className="w-full h-full object-contain"
-              />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onZoomPhoto(
-                  summary.primaryImageUrl,
-                  `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
-                );
-              }}
-              className="absolute bottom-1 right-1 p-1 rounded-md bg-slate-900/80 hover:bg-cyan-600 text-white opacity-0 group-hover/img:opacity-100 transition-opacity cursor-zoom-in shadow"
-              title="Ampliar foto"
-              aria-label="Ampliar foto"
-            >
-              <ZoomIn className="w-3 h-3" />
-            </button>
-            {summary.attachmentCount > 0 && (
-              <span className="pointer-events-none absolute top-1 left-1 px-1.5 py-0.2 rounded bg-indigo-600 text-white font-black text-[9px] inline-flex items-center gap-0.5 shadow">
-                <Camera className="w-2.5 h-2.5" />
-                <span>{summary.attachmentCount}</span>
-              </span>
-            )}
+                }}
+                className="absolute bottom-1 right-1 p-1 rounded-md bg-slate-900/80 hover:bg-cyan-600 text-white opacity-0 group-hover/img:opacity-100 transition-opacity cursor-zoom-in shadow"
+                title="Ampliar foto"
+                aria-label="Ampliar foto"
+              >
+                <ZoomIn className="w-3 h-3" />
+              </button>
+              {summary.attachmentCount > 0 && (
+                <span className="pointer-events-none absolute top-1 left-1 px-1.5 py-0.2 rounded bg-indigo-600 text-white font-black text-[9px] inline-flex items-center gap-0.5 shadow">
+                  <Camera className="w-2.5 h-2.5" />
+                  <span>{summary.attachmentCount}</span>
+                </span>
+              )}
+            </div>
+            {renderUnderPhotoRecentUpdates(tvMacro ? "w-[82px]" : "w-[76px]")}
           </div>
 
           <div

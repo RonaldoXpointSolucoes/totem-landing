@@ -29,8 +29,13 @@ import {
   applyStageTransitionTelemetry,
 } from "@/lib/production/productionTelemetryServer";
 import { mergeProductionExecutionPatch } from "@/lib/production/sanitizeOrderForProduction";
-import { createProductionAuditEntry } from "@/lib/production/productionAudit";
+import {
+  appendCardAuditEntriesToExec,
+  createProductionAuditEntry,
+  ProductionAuditEntry,
+} from "@/lib/production/productionAudit";
 import { appendProductionAuditLogs } from "@/lib/production/productionAuditServer";
+import { publishProductionRealtimeEvent } from "@/lib/production/productionRealtimeHub";
 import { logEcosystemEvent } from "@/lib/logging/ecosystemLogger";
 import {
   OdooTaskRecord,
@@ -275,6 +280,7 @@ export async function syncProductionBoardWithOdoo(options?: {
   const movedDetails: OdooSyncSummary["details"]["moved"] = [];
   const createdDetails: OdooSyncSummary["details"]["created"] = [];
   const dispatchedDetails: OdooSyncSummary["details"]["dispatched"] = [];
+  const perCardAuditEntries: ProductionAuditEntry[] = [];
   let reorderedCount = 0;
   let linkedArchiveCount = 0;
 
@@ -318,9 +324,11 @@ export async function syncProductionBoardWithOdoo(options?: {
       );
       const prevExec = prevAddr?.executionOrder || {};
 
-      // Proteção rigorosa de dados locais: a sincronização com o Odoo NUNCA sobrescreve
+      // Proteção rigorosa de especificações locais: a sincronização com o Odoo NUNCA sobrescreve
       // nome do cliente, itens, ficha técnica, tela, impressora, cor, prazos, notas ou equipe local.
+      // Já a etapa/coluna (`stage_id`) acompanha o Odoo sempre que o card muda de coluna lá no Odoo!
       const odooWriteMs = parseTimestampMs(task.writeDate);
+      const localStageMovedMs = parseTimestampMs(prevExec.localStageMovedAt);
       const localEditedMs = Math.max(
         parseTimestampMs(prevExec.localSpecsEditedAt),
         parseTimestampMs(prevExec.productionUpdatedAt)
@@ -331,12 +339,23 @@ export async function syncProductionBoardWithOdoo(options?: {
           prevExec.localSpecsEditedAt ||
           prevAddr?.manualImportSource === "manual_production_ui"
       );
+      const isUnlinkedManualCard =
+        !hasExistingOdooLink && prevAddr?.manualImportSource === "manual_production_ui";
+
+      const odooStageChangedSinceLastKnown =
+        hasExistingOdooLink &&
+        Number(prevExec.odooStageId || 0) > 0 &&
+        Number(prevExec.odooStageId) !== Number(task.stageId);
+      const odooNewerThanLocalStageMove =
+        localStageMovedMs === 0 || (odooWriteMs > 0 && odooWriteMs > localStageMovedMs + 5_000);
       const odooIsNewerThanLocal =
         odooWriteMs > 0 && (localEditedMs === 0 || odooWriteMs > localEditedMs + 10_000);
 
       const stageChangedInOdoo = currentStageKey !== targetStageKey;
       const allowStageFromOdoo =
-        stageChangedInOdoo && (!hasExistingOdooLink ? !isProtectedLocally : odooIsNewerThanLocal);
+        stageChangedInOdoo &&
+        !isUnlinkedManualCard &&
+        (odooStageChangedSinceLastKnown || odooNewerThanLocalStageMove);
 
       const effectiveStageKey = allowStageFromOdoo ? targetStageKey : currentStageKey;
       const statusUpdate = buildStatusUpdateForProductionStage(
@@ -370,6 +389,32 @@ export async function syncProductionBoardWithOdoo(options?: {
 
       if (allowStageFromOdoo || metaLinkMissingOrChanged || rankChanged || odooMirrorChanged) {
         let baseAddrForPatch = prevAddr;
+        let stageMoveAudit: ProductionAuditEntry | null = null;
+        if (allowStageFromOdoo) {
+          const fromTitle =
+            activeColumns.find((c) => c.key === currentStageKey)?.shortTitle || currentStageKey;
+          const toTitle =
+            activeColumns.find((c) => c.key === targetStageKey)?.shortTitle || targetStageKey;
+          stageMoveAudit = createProductionAuditEntry({
+            actor: "Odoo 18",
+            scope: "card",
+            orderId: String(matchedOrder.$id || matchedOrder.order_number),
+            orderNumber: String(matchedOrder.order_number || ""),
+            customerName: String(matchedOrder.customer_name || "Cliente"),
+            action: "Movido via Odoo",
+            details: `Movido de "${fromTitle}" para "${toTitle}" (Odoo: ${task.stageName}).`,
+            changes: [
+              {
+                field: "productionStage",
+                label: "Lista / Etapa",
+                from: fromTitle,
+                to: toTitle,
+              },
+            ],
+          });
+          perCardAuditEntries.push(stageMoveAudit);
+        }
+
         if (allowStageFromOdoo && wipSnapshot) {
           baseAddrForPatch = applyStageTransitionTelemetry(prevAddr, {
             targetStage: targetStageKey,
@@ -387,6 +432,13 @@ export async function syncProductionBoardWithOdoo(options?: {
             odooTaskId: task.id,
             ...(allowStageFromOdoo || !prevExec.odooStageId
               ? { odooStageId: task.stageId, odooStageName: task.stageName }
+              : {}),
+            ...(stageMoveAudit
+              ? {
+                  auditLog: appendCardAuditEntriesToExec(baseAddrForPatch?.executionOrder, [
+                    stageMoveAudit,
+                  ]),
+                }
               : {}),
             ...(rankChanged
               ? {
@@ -463,6 +515,19 @@ export async function syncProductionBoardWithOdoo(options?: {
       },
     ];
 
+    const initialStageTitle =
+      activeColumns.find((c) => c.key === parsed.stageKey)?.shortTitle || task.stageName;
+    const initialCardAudit = createProductionAuditEntry({
+      at: nowIso,
+      actor: "Odoo 18",
+      scope: "card",
+      orderNumber: parsed.orderNumber,
+      customerName: parsed.customerName,
+      action: "Importado do Odoo",
+      details: `Card sincronizado na lista "${initialStageTitle}" (Odoo #${task.id}).`,
+      changes: [{ field: "productionStage", label: "Lista Inicial", from: "Odoo", to: initialStageTitle }],
+    });
+
     const deliveryAddressPayload: any = {
       cep: "",
       street: "Importado automaticamente do Odoo (Projeto 62)",
@@ -484,6 +549,7 @@ export async function syncProductionBoardWithOdoo(options?: {
         enteredQueueAt: `${parsed.originalEntryDate}T12:00:00.000Z`,
         ...(wipSnapshot ? { entryWipSnapshot: wipSnapshot } : {}),
         stageHistory: initialHistory,
+        auditLog: [initialCardAudit],
         odooTaskId: task.id,
         odooStageId: task.stageId,
         odooStageName: task.stageName,
@@ -645,23 +711,52 @@ export async function syncProductionBoardWithOdoo(options?: {
         continue;
       }
 
-      // Pedido ainda estava em produção/coleta/retirada no Totem mas saiu das filas ativas do Odoo -> Despachado,
-      // EXCETO quando editado ou movido localmente depois da última alteração no Odoo.
+      // Pedido estava em etapa ativa no Totem (ex: Disponível — Coleta), mas saiu das filas ativas do Odoo -> Despachado!
+      // Preserva 100% das especificações locais (Tela, Impressora, Cor, Foto, Arquivos), movendo apenas a etapa
+      // para acompanhar o Odoo. Pedidos locais sem nenhum vínculo com o Odoo não são afetados.
       const prevExecArch = prevAddr?.executionOrder || {};
+      const hasOdooOriginOrLink =
+        Number(prevExecArch.odooTaskId) > 0 ||
+        prevAddr?.manualImportSource === "odoo_project_62" ||
+        Boolean(archiveMatch);
+      if (!hasOdooOriginOrLink) {
+        continue;
+      }
+
       const archiveWriteMs = parseTimestampMs(archiveMatch?.writeDate);
-      const localEditedMsArch = Math.max(
-        parseTimestampMs(prevExecArch.localSpecsEditedAt),
-        parseTimestampMs(prevExecArch.productionUpdatedAt)
-      );
-      const localMovedAfterLastSync =
-        localEditedMsArch > 0 &&
-        (!archiveMatch ? localEditedMsArch > parseTimestampMs(prevExecArch.odooSyncedAt) + 5_000 : archiveWriteMs <= localEditedMsArch + 10_000);
-      if (prevExecArch.localDataProtected && (!archiveMatch || archiveWriteMs <= localEditedMsArch + 10_000)) {
+      const localStageMovedMsArch = parseTimestampMs(prevExecArch.localStageMovedAt);
+      const justMovedLocally =
+        localStageMovedMsArch > 0 &&
+        Date.now() - localStageMovedMsArch < 20_000 &&
+        (!archiveWriteMs || archiveWriteMs <= localStageMovedMsArch);
+      if (justMovedLocally) {
         continue;
       }
-      if (localMovedAfterLastSync) {
-        continue;
-      }
+
+      const fromArchTitle =
+        activeColumns.find((c) => c.key === currentStageKey)?.shortTitle || currentStageKey;
+      const toArchTitle =
+        activeColumns.find((c) => c.key === "dispatched")?.shortTitle || "Despachado";
+      const dispatchAudit = createProductionAuditEntry({
+        actor: "Odoo 18",
+        scope: "card",
+        orderId: String(order.$id || order.order_number),
+        orderNumber: String(order.order_number || ""),
+        customerName: String(order.customer_name || "Cliente"),
+        action: "Despachado via Odoo",
+        details: archiveMatch
+          ? `Movido de "${fromArchTitle}" para "${toArchTitle}" (Odoo: ${archiveMatch.stageName}).`
+          : `Saiu de "${fromArchTitle}" nas filas ativas do Odoo → "${toArchTitle}".`,
+        changes: [
+          {
+            field: "productionStage",
+            label: "Lista / Etapa",
+            from: fromArchTitle,
+            to: toArchTitle,
+          },
+        ],
+      });
+      perCardAuditEntries.push(dispatchAudit);
 
       let baseAddrForPatch = prevAddr;
       if (wipSnapshot) {
@@ -681,11 +776,11 @@ export async function syncProductionBoardWithOdoo(options?: {
         productionStage: "dispatched",
         operatorName: actor,
         executionOrderPatch: {
+          odooStageId: archiveMatch?.stageId ?? 269,
+          ...(archiveMatch?.stageName ? { odooStageName: archiveMatch.stageName } : {}),
           ...(archiveMatch
             ? {
                 odooTaskId: archiveMatch.id,
-                odooStageId: archiveMatch.stageId,
-                odooStageName: archiveMatch.stageName,
                 odooTagNames: Array.isArray(archiveMatch.tagNames) ? archiveMatch.tagNames : [],
                 ...(archiveMatch.descriptionHtml
                   ? {
@@ -696,6 +791,9 @@ export async function syncProductionBoardWithOdoo(options?: {
                   : {}),
               }
             : {}),
+          auditLog: appendCardAuditEntriesToExec(baseAddrForPatch?.executionOrder, [
+            dispatchAudit,
+          ]),
           odooSyncedAt: new Date().toISOString(),
         },
       });
@@ -727,14 +825,23 @@ export async function syncProductionBoardWithOdoo(options?: {
 
   try {
     if (movedDetails.length > 0 || createdDetails.length > 0 || dispatchedDetails.length > 0 || reorderedCount > 0) {
+      const summaryText = `Movidos: ${movedDetails.length}, Reordenados: ${reorderedCount}, Criados: ${createdDetails.length}, Despachados: ${dispatchedDetails.length}`;
       await appendProductionAuditLogs([
+        ...perCardAuditEntries.slice(0, 30),
         createProductionAuditEntry({
           actor,
           scope: "sync",
           action: "Sincronização Odoo Concluída",
-          details: `Movidos: ${movedDetails.length}, Reordenados: ${reorderedCount}, Criados: ${createdDetails.length}, Despachados: ${dispatchedDetails.length} (dados locais preservados).`,
+          details: `${summaryText} (dados locais preservados).`,
         }),
       ]);
+      publishProductionRealtimeEvent({
+        type: "odoo_synced",
+        actor,
+        summary: `Odoo atualizado (${movedDetails.length + dispatchedDetails.length} movido(s)${
+          createdDetails.length > 0 ? `, ${createdDetails.length} novo(s)` : ""
+        })`,
+      });
     } else {
       logEcosystemEvent({
         category: "orders",
@@ -1005,6 +1112,32 @@ export async function reorderProductionColumnAndOdoo(params: {
     if (!match) continue;
 
     const prevAddr = safeParseJson(match.delivery_address || match.delivery_address_json || match.deliveryAddress);
+    const prevRank = prevAddr?.executionOrder?.sortOrder;
+    const prevStage = prevAddr?.executionOrder?.productionStage;
+    const rankReallyChanged = Number(prevRank) !== idx;
+    const colTitle = activeCols.find((c) => c.key === params.stageKey)?.shortTitle || params.stageKey;
+    const reorderCardAudit =
+      rankReallyChanged && prevStage === params.stageKey
+        ? createProductionAuditEntry({
+            actor,
+            scope: "card",
+            orderId: String(match.$id || match.order_number || oid),
+            orderNumber: String(match.order_number || match.orderNumber || oid),
+            customerName: String(match.customer_name || match.customer?.name || "Cliente"),
+            action: `Posição ${idx + 1}º na Fila`,
+            details: `Reposicionado para ${idx + 1}º lugar em "${colTitle}".`,
+            changes: [
+              {
+                field: "sortOrder",
+                label: "Posição",
+                from: typeof prevRank === "number" ? `${prevRank + 1}º` : "—",
+                to: `${idx + 1}º`,
+              },
+            ],
+          })
+        : null;
+
+    const nowReorderIso = new Date().toISOString();
     const mergedAddr = mergeProductionExecutionPatch(prevAddr, {
       productionStage: params.stageKey,
       operatorName: actor,
@@ -1012,8 +1145,16 @@ export async function reorderProductionColumnAndOdoo(params: {
         sortOrder: idx,
         odooSequence: idx,
         odooStageId: targetOdooStageId,
-        odooSyncedAt: new Date().toISOString(),
+        odooSyncedAt: nowReorderIso,
+        ...(prevStage !== params.stageKey ? { localStageMovedAt: nowReorderIso } : {}),
         localDataProtected: true,
+        ...(reorderCardAudit
+          ? {
+              auditLog: appendCardAuditEntriesToExec(prevAddr?.executionOrder, [
+                reorderCardAudit,
+              ]),
+            }
+          : {}),
       },
     });
 
@@ -1058,6 +1199,11 @@ export async function reorderProductionColumnAndOdoo(params: {
           changes: [{ field: "sortOrder", label: "Lista Reordenada", from: "Anterior", to: `${colTitle} (${updatedCount} cards)` }],
         }),
       ]);
+      publishProductionRealtimeEvent({
+        type: "column_reordered",
+        actor,
+        summary: `${actor} reordenou a fila "${colTitle}"`,
+      });
     }
   } catch {}
 

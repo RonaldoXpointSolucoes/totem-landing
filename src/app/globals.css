@@ -735,6 +735,70 @@ body {
   scrollbar-width: none;
 }
 
+/* Barra horizontal sempre visível na base do Kanban em Desktop / Monitores Pequenos (oculta apenas em telas < 768px) */
+@media (max-width: 767px) {
+  .kanban-x-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .kanban-x-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
+
+@media (min-width: 768px) {
+  .kanban-x-scrollbar {
+    scrollbar-width: auto;
+    scrollbar-color: #06b6d4 rgba(15, 23, 42, 0.92);
+  }
+  .kanban-x-scrollbar::-webkit-scrollbar {
+    height: 14px;
+    display: block;
+  }
+  .kanban-x-scrollbar::-webkit-scrollbar-track {
+    background: rgba(15, 23, 42, 0.92);
+    border-radius: 9999px;
+    border: 1px solid rgba(51, 65, 85, 0.85);
+    margin-inline: 4px;
+  }
+  .kanban-x-scrollbar::-webkit-scrollbar-thumb {
+    background: linear-gradient(90deg, #0891b2, #10b981);
+    border-radius: 9999px;
+    border: 2px solid rgba(15, 23, 42, 0.92);
+    min-width: 84px;
+    cursor: grab;
+  }
+  .kanban-x-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: linear-gradient(90deg, #22d3ee, #34d399);
+  }
+  .kanban-x-scrollbar::-webkit-scrollbar-thumb:active {
+    cursor: grabbing;
+    background: linear-gradient(90deg, #06b6d4, #059669);
+  }
+
+  .admin-light .kanban-x-scrollbar {
+    scrollbar-color: #0284c7 #e2e8f0;
+  }
+  .admin-light .kanban-x-scrollbar::-webkit-scrollbar-track {
+    background: #e2e8f0;
+    border: 1px solid #cbd5e1;
+  }
+  .admin-light .kanban-x-scrollbar::-webkit-scrollbar-thumb {
+    background: linear-gradient(90deg, #0284c7, #059669);
+    border: 2px solid #e2e8f0;
+  }
+  .admin-light .kanban-x-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: linear-gradient(90deg, #0369a1, #047857);
+  }
+}
+
+.admin-light .card-mini-history-action {
+  color: #1e293b !important;
+}
+.admin-light .card-mini-history-meta {
+  color: #0369a1 !important;
+}
+
 /* Barra superior do App PWA em Tema Claro: limpa, translúcida e de alto contraste */
 .admin-light .admin-pwa-header {
   background: rgba(255, 255, 255, 0.95) !important;

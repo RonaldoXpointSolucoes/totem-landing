@@ -109,6 +109,14 @@ export default function ProductionPwaPage() {
   const wakeLockRef = useRef<any>(null);
   const knownIdsRef = useRef<Set<string>>(new Set());
   const signatureRef = useRef<string>("");
+  const mutationEpochRef = useRef<number>(0);
+  const userKeyRef = useRef<string>(userKey);
+  userKeyRef.current = userKey;
+
+  const [isRealtimeConnected, setIsRealtimeConnected] = useState(false);
+  const [liveTerminalsCount, setLiveTerminalsCount] = useState<number>(1);
+  const [realtimeToast, setRealtimeToast] = useState<string | null>(null);
+  const realtimeToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const playWorkshopChime = () => {
     try {
@@ -165,17 +173,26 @@ export default function ProductionPwaPage() {
         title,
         cols: (cols || []).map(
           (c, i) =>
-            `${i}:${c.key}:${c.title}:${c.colorPreset || ""}:${c.wipLimit ?? ""}:${c.collapsed ? "1" : "0"}`
+            `${i}:${c.key}:${c.title}:${c.shortTitle || ""}:${c.subtitle || ""}:${c.colorPreset || ""}:${c.wipLimit ?? ""}:${c.collapsed ? "1" : "0"}`
         ),
         team: (team || []).map((t) => `${t.id}:${t.name}:${t.active}:${t.dailyHours}:${t.efficiencyFactor}`),
         rows: list.map((o) => ({
           id: o.$id,
+          cn: o.customer_name,
           st: o.status,
           ps: o.production_stage,
           so: o.delivery_address?.executionOrder?.sortOrder,
           paid: o.is_payment_confirmed,
           up: o.delivery_address?.executionOrder?.updatedAt,
           sh: o.delivery_address?.executionOrder?.stageHistory?.length,
+          aud: o.delivery_address?.executionOrder?.auditLog?.[0]?.id,
+          audLen: o.delivery_address?.executionOrder?.auditLog?.length,
+          cuts: o.delivery_address?.executionOrder?.cutFiles?.length,
+          tags: o.delivery_address?.executionOrder?.odooTagNames?.length,
+          it: (o.items || []).map(
+            (it) =>
+              `${it.quantity}:${it.cabinet_name}:${it.color_name}:${it.monitor_name || ""}:${it.printer_name || ""}:${it.reader_name || ""}`
+          ),
           dc: o.delivery_address?.executionOrder?.delayCause,
           di: o.delivery_address?.executionOrder?.delayIncidents?.length,
           tmRun: o.delivery_address?.executionOrder?.workTimer?.runningSince,
@@ -190,9 +207,15 @@ export default function ProductionPwaPage() {
     }
   };
 
-  const loadProductionOrders = async (options?: { silent?: boolean; incDeliv?: boolean }) => {
+  const loadProductionOrders = async (options?: {
+    silent?: boolean;
+    incDeliv?: boolean;
+    forceApply?: boolean;
+  }) => {
     const isSilent = Boolean(options?.silent);
+    const forceApply = Boolean(options?.forceApply);
     const incDeliv = options?.incDeliv ?? includeDelivered;
+    const reqEpoch = mutationEpochRef.current;
     if (!isSilent && orders.length === 0) setIsLoadingOrders(true);
 
     try {
@@ -206,6 +229,11 @@ export default function ProductionPwaPage() {
       }
       const json = await res.json();
       if (!json.ok) return;
+
+      // Descarta resposta iniciada antes de uma alteração local para nunca sobrescrever nomes/posições recém-salvos
+      if (isSilent && reqEpoch !== mutationEpochRef.current) {
+        return;
+      }
 
       const rawList: SanitizedProductionOrder[] = json.orders || [];
       const list = rawList.filter(
@@ -259,7 +287,7 @@ export default function ProductionPwaPage() {
         nextBoardTitle,
         nextTeam
       );
-      if (!isSilent || nextSig !== signatureRef.current) {
+      if (!isSilent || forceApply || nextSig !== signatureRef.current) {
         signatureRef.current = nextSig;
         setOrders(list);
         setLastSyncTimeStr(
@@ -400,13 +428,119 @@ export default function ProductionPwaPage() {
   }, []);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated) {
+      setIsRealtimeConnected(false);
+      return;
+    }
+
+    let disposed = false;
+    let es: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let refreshDebounce: ReturnType<typeof setTimeout> | null = null;
+
+    const triggerRealtimeReload = () => {
+      if (disposed) return;
+      if (refreshDebounce) clearTimeout(refreshDebounce);
+      refreshDebounce = setTimeout(() => {
+        if (!disposed && navigator.onLine) {
+          void loadProductionOrders({ silent: true, forceApply: true });
+        }
+      }, 90);
+    };
+
+    const connectSse = () => {
+      if (disposed || typeof EventSource === "undefined") return;
+      try {
+        es = new EventSource("/api/production/stream");
+
+        es.addEventListener("connected", (evt: MessageEvent) => {
+          if (disposed) return;
+          setIsRealtimeConnected(true);
+          try {
+            const payload = JSON.parse(evt.data);
+            if (typeof payload?.connectedClients === "number") {
+              setLiveTerminalsCount(Math.max(1, payload.connectedClients));
+            }
+          } catch {}
+        });
+
+        es.addEventListener("presence", (evt: MessageEvent) => {
+          if (disposed) return;
+          try {
+            const payload = JSON.parse(evt.data);
+            if (typeof payload?.connectedClients === "number") {
+              setLiveTerminalsCount(Math.max(1, payload.connectedClients));
+            }
+          } catch {}
+        });
+
+        es.addEventListener("production_update", (evt: MessageEvent) => {
+          if (disposed) return;
+          setIsRealtimeConnected(true);
+          try {
+            const payload = JSON.parse(evt.data);
+            if (typeof payload?.connectedClients === "number") {
+              setLiveTerminalsCount(Math.max(1, payload.connectedClients));
+            }
+            const isFromOtherTerminal =
+              !payload?.actorUserKey ||
+              payload.actorUserKey !== userKeyRef.current ||
+              payload.type === "odoo_synced";
+            if (payload?.summary && isFromOtherTerminal) {
+              const timeStr = new Date(payload.at || Date.now()).toLocaleTimeString("pt-BR", {
+                hour: "2-digit",
+                minute: "2-digit",
+              });
+              setRealtimeToast(`${payload.summary} • ${timeStr}`);
+              if (realtimeToastTimerRef.current) clearTimeout(realtimeToastTimerRef.current);
+              realtimeToastTimerRef.current = setTimeout(() => setRealtimeToast(null), 4500);
+            }
+          } catch {}
+          triggerRealtimeReload();
+        });
+
+        es.onerror = () => {
+          setIsRealtimeConnected(false);
+          try {
+            es?.close();
+          } catch {}
+          es = null;
+          if (!disposed) {
+            reconnectTimer = setTimeout(connectSse, 3000);
+          }
+        };
+      } catch {
+        setIsRealtimeConnected(false);
+      }
+    };
+
+    connectSse();
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        void loadProductionOrders({ silent: true });
+      }
+    };
+    window.addEventListener("focus", onVisibilityOrFocus);
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+
     const timer = setInterval(() => {
       if (document.visibilityState === "visible" && navigator.onLine) {
-        loadProductionOrders({ silent: true });
+        void loadProductionOrders({ silent: true });
       }
-    }, 20000);
-    return () => clearInterval(timer);
+    }, 10000);
+
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (refreshDebounce) clearTimeout(refreshDebounce);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      try {
+        es?.close();
+      } catch {}
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthenticated, includeDelivered, soundEnabled]);
 
@@ -556,6 +690,7 @@ export default function ProductionPwaPage() {
     targetStage: ProductionStageKey,
     targetSortOrder?: number
   ) => {
+    mutationEpochRef.current += 1;
     const prevSnapshot = orders;
     setOrders((curr) =>
       curr.map((o) =>
@@ -639,6 +774,7 @@ export default function ProductionPwaPage() {
       itemSpecPatch?: Record<string, any>;
     }
   ) => {
+    mutationEpochRef.current += 1;
     const res = await fetch(`/api/production/orders/${orderId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -670,6 +806,7 @@ export default function ProductionPwaPage() {
       readerName?: string;
     }
   ) => {
+    mutationEpochRef.current += 1;
     const res = await fetch(`/api/production/orders/${orderId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -747,6 +884,7 @@ export default function ProductionPwaPage() {
     nextColumns: ProductionStageColumnDef[],
     nextBoardTitle?: string
   ) => {
+    mutationEpochRef.current += 1;
     const res = await fetch("/api/production/columns", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -764,13 +902,23 @@ export default function ProductionPwaPage() {
       setTimeout(() => setFeedbackMsg(null), 5000);
       throw new Error(msg);
     }
-    if (Array.isArray(json.columns) && json.columns.length > 0) {
-      setColumns(json.columns);
-    }
+    mutationEpochRef.current += 1;
+    const appliedCols =
+      Array.isArray(json.columns) && json.columns.length > 0 ? json.columns : nextColumns;
+    setColumns(appliedCols);
+    const appliedTitle = json.boardTitle || nextBoardTitle || boardTitle;
     if (json.boardTitle) setBoardTitle(json.boardTitle);
+    signatureRef.current = computeSignature(
+      orders,
+      deliveredCount,
+      includeDelivered,
+      appliedCols,
+      appliedTitle,
+      teamMembers
+    );
     setFeedbackMsg({
       type: "ok",
-      text: `✅ Estrutura atualizada (${json.columns?.length || nextColumns.length} listas salvas).`,
+      text: `✅ Estrutura atualizada (${appliedCols.length} listas salvas).`,
     });
     setTimeout(() => setFeedbackMsg(null), 3500);
   };
@@ -939,6 +1087,7 @@ export default function ProductionPwaPage() {
     stageKey: ProductionStageKey,
     orderedOrderIds: string[]
   ) => {
+    mutationEpochRef.current += 1;
     const rankById = new Map(orderedOrderIds.map((id, idx) => [id, idx]));
     setOrders((curr) =>
       curr.map((o) => {
@@ -1254,14 +1403,14 @@ export default function ProductionPwaPage() {
 
   return (
     <div
-      className={`min-h-screen ${
+      className={`h-[100dvh] overflow-hidden ${
         theme === "light" ? "admin-light bg-slate-50 text-slate-900" : "bg-[#090d16] text-slate-100"
       } flex flex-col antialiased transition-colors duration-200`}
     >
       {/* HEADER DO PWA MARCENARIA (OCULTADO NO MODO SEM TOPO) */}
       {!cleanTopMode && (
         <header
-          className={`admin-pwa-header sticky top-0 z-40 backdrop-blur-xl transition-colors duration-200 ${
+          className={`admin-pwa-header shrink-0 z-40 backdrop-blur-xl transition-colors duration-200 ${
             theme === "light"
               ? "bg-white/95 border-b border-slate-200 shadow-sm"
               : "bg-gradient-to-r from-[#090d16] via-[#0d1e2b] to-[#090d16] border-b border-cyan-500/30 shadow-xl"
@@ -1295,10 +1444,22 @@ export default function ProductionPwaPage() {
                 <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-slate-300 truncate">
                   {isOnline ? (
                     <span className="inline-flex items-center gap-1 truncate">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                      <span className="sm:hidden">Ao Vivo</span>
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full animate-pulse shrink-0 ${
+                          isRealtimeConnected ? "bg-emerald-400" : "bg-cyan-400"
+                        }`}
+                      />
+                      <span className="sm:hidden">
+                        {isRealtimeConnected ? "Tempo Real" : "Ao Vivo"}
+                      </span>
                       <span className="hidden sm:inline">
-                        {lastSyncTimeStr ? `Ao Vivo • Sync ${lastSyncTimeStr}` : "Conectado"}
+                        {isRealtimeConnected
+                          ? `⚡ Tempo Real (${liveTerminalsCount} tela${
+                              liveTerminalsCount > 1 ? "s" : ""
+                            })${lastSyncTimeStr ? ` • Sync ${lastSyncTimeStr}` : ""}`
+                          : lastSyncTimeStr
+                          ? `Ao Vivo • Sync ${lastSyncTimeStr}`
+                          : "Conectado"}
                       </span>
                     </span>
                   ) : (
@@ -1478,9 +1639,9 @@ export default function ProductionPwaPage() {
 
       {/* FEEDBACK */}
       {feedbackMsg && (
-        <div className="max-w-[1840px] w-full mx-auto px-3 sm:px-5 pt-2">
+        <div className="shrink-0 max-w-[1840px] w-full mx-auto px-3 sm:px-5 pt-1.5">
           <div
-            className={`p-3 rounded-2xl border text-xs font-bold flex items-center justify-between gap-2 shadow-lg ${
+            className={`p-2.5 rounded-2xl border text-xs font-bold flex items-center justify-between gap-2 shadow-lg ${
               feedbackMsg.type === "error"
                 ? "bg-rose-500/20 border-rose-500/50 text-rose-200"
                 : "bg-emerald-500/20 border-emerald-500/45 text-emerald-200"
@@ -1494,10 +1655,18 @@ export default function ProductionPwaPage() {
         </div>
       )}
 
+      {/* TOAST DISCRETO DE ATUALIZAÇÃO EM TEMPO REAL DE OUTRO COMPUTADOR / ODOO */}
+      {realtimeToast && (
+        <div className="fixed bottom-4 right-4 z-[85] max-w-sm px-3.5 py-2 rounded-2xl bg-slate-900/95 border border-cyan-400/60 text-cyan-100 text-xs font-extrabold shadow-2xl backdrop-blur-md flex items-center gap-2 pointer-events-none">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0" />
+          <span className="truncate">⚡ {realtimeToast}</span>
+        </div>
+      )}
+
       {/* CORPO KANBAN */}
       <main
-        className={`flex-1 max-w-[1840px] w-full mx-auto flex flex-col min-h-0 ${
-          cleanTopMode ? "p-1.5 sm:p-2.5" : "p-2.5 sm:p-4"
+        className={`flex-1 max-w-[1840px] w-full mx-auto flex flex-col min-h-0 overflow-hidden ${
+          cleanTopMode ? "p-1.5 sm:p-2" : "px-2.5 sm:px-4 pt-2 pb-1.5"
         }`}
       >
         {isLoadingOrders && orders.length === 0 ? (

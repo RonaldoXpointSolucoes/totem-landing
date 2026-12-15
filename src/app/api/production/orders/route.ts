@@ -33,6 +33,7 @@ import { computeCurrentWorkshopWipSnapshot } from "@/lib/production/productionTe
 import { sanitizeCardAssignees } from "@/lib/production/productionTeam";
 import { createProductionAuditEntry } from "@/lib/production/productionAudit";
 import { appendProductionAuditLogs } from "@/lib/production/productionAuditServer";
+import { publishProductionRealtimeEvent } from "@/lib/production/productionRealtimeHub";
 import { ensureOdooTaskForOrder } from "@/lib/odoo/odooSyncService";
 import { isOdooConfigured } from "@/lib/odoo/odooClient";
 import { DEFAULT_KIT_SUB_ITEMS } from "@/modules/catalog/kitDefaults";
@@ -347,6 +348,7 @@ export async function POST(req: Request) {
       executionOrder: {
         localDataProtected: true,
         localSpecsEditedAt: nowIso,
+        localStageMovedAt: nowIso,
         priority,
         technicianName: assignedMembers[0]?.name || "",
         assignedMembers,
@@ -357,6 +359,25 @@ export async function POST(req: Request) {
         enteredQueueAt: nowIso,
         entryWipSnapshot: wipSnapshot,
         stageHistory: initialHistory,
+        auditLog: [
+          createProductionAuditEntry({
+            at: nowIso,
+            actor,
+            scope: "card",
+            orderNumber,
+            customerName,
+            action: "Card Criado Manualmente",
+            details: `Adicionado em "${targetCol?.shortTitle || stageKey}".`,
+            changes: [
+              {
+                field: "productionStage",
+                label: "Lista Inicial",
+                from: "Novo",
+                to: targetCol?.shortTitle || stageKey,
+              },
+            ],
+          }),
+        ],
         sortOrder: targetSortOrder,
         odooSequence: Math.max(0, targetSortOrder),
         odooPriority: priority === "urgent" ? "1" : "0",
@@ -593,6 +614,15 @@ export async function POST(req: Request) {
         }),
       ]);
     } catch {}
+
+    publishProductionRealtimeEvent({
+      type: "order_created",
+      actor,
+      actorUserKey: session.userKey,
+      orderId: sanitizedOrder.$id,
+      orderNumber: sanitizedOrder.order_number,
+      summary: `${actor} criou o card "${customerName}" em "${targetCol?.shortTitle || stageKey}"`,
+    });
 
     return NextResponse.json(
       {

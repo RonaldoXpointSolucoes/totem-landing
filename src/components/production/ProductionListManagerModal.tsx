@@ -21,6 +21,8 @@ import {
   StageColorPresetId,
   buildStageColumnFromInput,
   filterFactoryVisibleColumns,
+  isFactoryHiddenStage,
+  resolveColorPresetByHexOrId,
 } from "@/lib/production/productionStages";
 
 export interface ProductionListManagerModalProps {
@@ -82,25 +84,56 @@ export function ProductionListManagerModal({
     idx: number,
     patch: Partial<ProductionStageColumnDef> & { colorPreset?: string }
   ) => {
+    setErrorMsg("");
     setDraftCols((prev) =>
       prev.map((col, i) => {
         if (i !== idx) return col;
-        return buildStageColumnFromInput({
-          key: col.key,
-          title: patch.title !== undefined ? patch.title : col.title,
-          shortTitle:
-            patch.shortTitle !== undefined ? patch.shortTitle : col.shortTitle,
-          subtitle: patch.subtitle !== undefined ? patch.subtitle : col.subtitle,
-          colorPreset: patch.colorPreset || col.colorPreset,
-          accentHex: patch.colorPreset ? undefined : col.accentHex,
-          wipLimit: patch.wipLimit !== undefined ? patch.wipLimit : col.wipLimit,
-          linkedOrderStatus:
-            patch.linkedOrderStatus !== undefined
-              ? patch.linkedOrderStatus
-              : col.linkedOrderStatus,
-          odooStageId: col.odooStageId,
-          collapsed: col.collapsed,
-        });
+
+        const nextCol: ProductionStageColumnDef = { ...col };
+
+        if (patch.title !== undefined) {
+          const rawNextTitle = patch.title.slice(0, 60);
+          const defaultCol = PRODUCTION_STAGE_COLUMNS.find((d) => d.key === col.key);
+          const shortWasAutoSynced =
+            !col.shortTitle ||
+            col.shortTitle === col.title ||
+            col.shortTitle === col.title.slice(0, 26) ||
+            (defaultCol &&
+              col.shortTitle === defaultCol.shortTitle &&
+              col.title === defaultCol.title);
+
+          nextCol.title = rawNextTitle;
+          if (shortWasAutoSynced && patch.shortTitle === undefined) {
+            nextCol.shortTitle = rawNextTitle.slice(0, 26);
+          }
+        }
+
+        if (patch.shortTitle !== undefined) {
+          nextCol.shortTitle = patch.shortTitle.slice(0, 26);
+        }
+
+        if (patch.subtitle !== undefined) {
+          nextCol.subtitle = patch.subtitle.slice(0, 110);
+        }
+
+        if (patch.wipLimit !== undefined) {
+          nextCol.wipLimit = Math.max(1, Math.min(200, Math.round(Number(patch.wipLimit) || 1)));
+        }
+
+        if (patch.linkedOrderStatus !== undefined) {
+          nextCol.linkedOrderStatus = patch.linkedOrderStatus;
+        }
+
+        if (patch.colorPreset) {
+          const preset = resolveColorPresetByHexOrId(patch.colorPreset);
+          nextCol.colorPreset = preset.id;
+          nextCol.accentHex = preset.accentHex;
+          nextCol.badgeClass = preset.badgeClass;
+          nextCol.borderTopClass = preset.borderTopClass;
+          nextCol.headerGradientClass = preset.headerGradientClass;
+        }
+
+        return nextCol;
       })
     );
   };
@@ -176,10 +209,43 @@ export function ProductionListManagerModal({
   };
 
   const handleSaveAll = async () => {
+    const emptyIdx = draftCols.findIndex((c) => !String(c.title || "").trim());
+    if (emptyIdx >= 0) {
+      setErrorMsg(`Informe o nome da lista #${emptyIdx + 1} antes de salvar.`);
+      setEditingKey(draftCols[emptyIdx].key);
+      return;
+    }
+
+    const sanitizedToSave = draftCols.map((col) => {
+      const cleanTitle = col.title.trim();
+      const cleanShort = col.shortTitle.trim() || cleanTitle.slice(0, 26);
+      return buildStageColumnFromInput({
+        key: col.key,
+        title: cleanTitle,
+        shortTitle: cleanShort,
+        subtitle: col.subtitle,
+        colorPreset: col.colorPreset,
+        accentHex: col.accentHex,
+        wipLimit: col.wipLimit,
+        linkedOrderStatus: col.linkedOrderStatus,
+        odooStageId: col.odooStageId,
+        collapsed: col.collapsed,
+      });
+    });
+
+    const hiddenMatch = sanitizedToSave.find((c) => isFactoryHiddenStage(c));
+    if (hiddenMatch) {
+      setErrorMsg(
+        `O nome "${hiddenMatch.title}" começa com "Negociando" (reservado ao Escritório). Escolha outro nome para exibir na Marcenaria.`
+      );
+      setEditingKey(hiddenMatch.key);
+      return;
+    }
+
     setIsSaving(true);
     setErrorMsg("");
     try {
-      await onSaveAll(draftCols, draftTitle);
+      await onSaveAll(sanitizedToSave, draftTitle);
       onClose();
     } catch (e: any) {
       setErrorMsg(e?.message || "Erro ao salvar listas.");
@@ -480,6 +546,18 @@ export function ProductionListManagerModal({
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
+                      {isEditing && (
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={handleSaveAll}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 border border-emerald-400 text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer shadow"
+                          title="Salvar alterações agora"
+                        >
+                          <Save className="w-3 h-3" />
+                          <span>{isSaving ? "..." : "Salvar"}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() =>
@@ -487,11 +565,11 @@ export function ProductionListManagerModal({
                         }
                         className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
                           isEditing
-                            ? "bg-cyan-600 text-white border-cyan-400"
+                            ? "bg-slate-800 text-slate-200 border-slate-600"
                             : "bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700"
                         }`}
                       >
-                        {isEditing ? "Fechar" : "Editar"}
+                        {isEditing ? "Recolher" : "Editar"}
                       </button>
                       <button
                         type="button"
@@ -517,11 +595,19 @@ export function ProductionListManagerModal({
                         </label>
                         <input
                           type="text"
+                          autoFocus
                           value={col.title}
                           onChange={(e) =>
                             handleUpdateField(idx, { title: e.target.value })
                           }
-                          className="w-full min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-bold"
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void handleSaveAll();
+                            }
+                          }}
+                          placeholder="Ex: Pré-produção Paulo"
+                          className="w-full min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-cyan-400 focus:outline-none text-white font-bold"
                         />
                       </div>
                       <div>
@@ -534,7 +620,14 @@ export function ProductionListManagerModal({
                           onChange={(e) =>
                             handleUpdateField(idx, { shortTitle: e.target.value })
                           }
-                          className="w-full min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white"
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void handleSaveAll();
+                            }
+                          }}
+                          placeholder="Ex: Pré-prod. Paulo"
+                          className="w-full min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-cyan-400 focus:outline-none text-white"
                         />
                       </div>
                       <div className="sm:col-span-2">

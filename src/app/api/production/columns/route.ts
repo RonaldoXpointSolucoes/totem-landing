@@ -17,6 +17,7 @@ import { listAllOrdersAdmin, updateOrderAdmin } from "@/lib/appwrite/server";
 import { getAllLocalOrders, updateLocalOrderAdmin } from "@/lib/orders/orderStore";
 import { createProductionAuditEntry } from "@/lib/production/productionAudit";
 import { appendProductionAuditLogs } from "@/lib/production/productionAuditServer";
+import { publishProductionRealtimeEvent } from "@/lib/production/productionRealtimeHub";
 import { logEcosystemEvent } from "@/lib/logging/ecosystemLogger";
 
 function safeParseAddr(raw: unknown): Record<string, any> {
@@ -102,6 +103,13 @@ export async function PUT(req: Request) {
         }),
       ]);
     } catch {}
+
+    publishProductionRealtimeEvent({
+      type: "columns_updated",
+      actor: session.operatorLabel || "Marcenaria",
+      actorUserKey: session.userKey,
+      summary: `${session.operatorLabel || "Marcenaria"} atualizou as listas do quadro`,
+    });
 
     return NextResponse.json({
       ok: true,
@@ -189,6 +197,13 @@ export async function POST(req: Request) {
         }),
       ]);
     } catch {}
+
+    publishProductionRealtimeEvent({
+      type: "columns_updated",
+      actor: session.operatorLabel || "Marcenaria",
+      actorUserKey: session.userKey,
+      summary: `${session.operatorLabel || "Marcenaria"} criou a lista "${newCol.title}"`,
+    });
 
     return NextResponse.json({
       ok: true,
@@ -312,6 +327,13 @@ export async function PATCH(req: Request) {
         }),
       ]);
     } catch {}
+
+    publishProductionRealtimeEvent({
+      type: "columns_updated",
+      actor: session.operatorLabel || "Marcenaria",
+      actorUserKey: session.userKey,
+      summary: `${session.operatorLabel || "Marcenaria"} editou a lista "${updatedCol.title}"`,
+    });
 
     return NextResponse.json({
       ok: true,
@@ -437,6 +459,13 @@ export async function DELETE(req: Request) {
         }),
       ]);
     } catch {}
+
+    publishProductionRealtimeEvent({
+      type: "columns_updated",
+      actor: session.operatorLabel || "Marcenaria",
+      actorUserKey: session.userKey,
+      summary: `${session.operatorLabel || "Marcenaria"} removeu a lista "${removedCol.title}"`,
+    });
 
     return NextResponse.json({
       ok: true,

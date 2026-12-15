@@ -10,6 +10,7 @@ import {
 } from "@/lib/production/productionTeam";
 import { createProductionAuditEntry } from "@/lib/production/productionAudit";
 import { appendProductionAuditLogs } from "@/lib/production/productionAuditServer";
+import { publishProductionRealtimeEvent } from "@/lib/production/productionRealtimeHub";
 import { logEcosystemEvent } from "@/lib/logging/ecosystemLogger";
 
 export async function GET() {
@@ -55,6 +56,13 @@ export async function PUT(req: Request) {
         }),
       ]);
     } catch {}
+
+    publishProductionRealtimeEvent({
+      type: "team_updated",
+      actor: session.operatorLabel || "Marcenaria",
+      actorUserKey: session.userKey,
+      summary: `${session.operatorLabel || "Marcenaria"} atualizou a equipe de produção`,
+    });
 
     return NextResponse.json({
       ok: true,
@@ -182,6 +190,13 @@ export async function PATCH(req: Request) {
       ]);
     } catch {}
 
+    publishProductionRealtimeEvent({
+      type: "team_updated",
+      actor: session.operatorLabel || "Marcenaria",
+      actorUserKey: session.userKey,
+      summary: `${session.operatorLabel || "Marcenaria"} atualizou "${updatedMember.name}" na equipe`,
+    });
+
     return NextResponse.json({
       ok: true,
       member: updatedMember,
@@ -227,6 +242,13 @@ export async function DELETE(req: Request) {
         }),
       ]);
     } catch {}
+
+    publishProductionRealtimeEvent({
+      type: "team_updated",
+      actor: session.operatorLabel || "Marcenaria",
+      actorUserKey: session.userKey,
+      summary: `${session.operatorLabel || "Marcenaria"} atualizou a equipe de produção`,
+    });
 
     return NextResponse.json({
       ok: true,

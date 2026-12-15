@@ -1268,17 +1268,13 @@ export function ProductionKanbanBoard({
     ? `fixed inset-0 z-50 h-[100dvh] w-screen overflow-hidden flex flex-col ${
         theme === "light" ? "bg-slate-100 text-slate-900" : "bg-[#060a12] text-slate-100"
       }`
-    : cleanTopMode
-    ? "flex-1 flex flex-col min-h-0 space-y-2"
-    : "space-y-2.5";
+    : "flex-1 flex flex-col min-h-0 space-y-2";
 
   const snapBehaviorClass = touchDragOrder ? "snap-none" : "snap-x snap-mandatory md:snap-none";
 
   const boardColumnsViewportClass = tvMode
-    ? `flex-1 min-h-0 flex items-stretch gap-2.5 px-2.5 sm:px-3.5 pb-2.5 pt-2 overflow-x-auto overflow-y-hidden ${snapBehaviorClass} no-scrollbar select-none`
-    : cleanTopMode
-    ? `flex-1 min-h-0 flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overflow-y-hidden ${snapBehaviorClass} scroll-px-2 no-scrollbar pb-2 select-none h-[calc(100dvh-138px)] min-h-[420px] md:h-[calc(100dvh-70px)]`
-    : `flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overflow-y-hidden ${snapBehaviorClass} scroll-px-2 no-scrollbar pb-2 select-none h-[calc(100dvh-210px)] min-h-[420px] md:h-[calc(100dvh-154px)]`;
+    ? `flex-1 min-h-0 flex items-stretch gap-2.5 px-2.5 sm:px-3.5 pb-1.5 pt-2 overflow-x-auto overflow-y-hidden ${snapBehaviorClass} kanban-x-scrollbar select-none`
+    : `flex-1 min-h-0 flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overflow-y-hidden ${snapBehaviorClass} scroll-px-2 kanban-x-scrollbar pb-1.5 select-none`;
 
   return (
     <div className={rootContainerClass}>
