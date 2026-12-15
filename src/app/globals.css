@@ -798,6 +798,12 @@ body {
 .admin-light .card-mini-history-meta {
   color: #0369a1 !important;
 }
+.admin-light .card-status-note-pill {
+  background-color: #f0fdf4 !important;
+  background-image: none !important;
+  color: #0f172a !important;
+  border-color: #34d399 !important;
+}
 
 /* Barra superior do App PWA em Tema Claro: limpa, translúcida e de alto contraste */
 .admin-light .admin-pwa-header {

@@ -26,6 +26,7 @@ import {
   Printer,
   QrCode,
   RefreshCw,
+  Sparkles,
   Truck,
   Upload,
   User,
@@ -53,6 +54,7 @@ import {
 } from "@/lib/production/productionAnalytics";
 import { OrderForecastResult } from "@/lib/production/productionForecasting";
 import { ProductionTeamMember } from "@/lib/production/productionTeam";
+import { extractOrderCardOperationalStatus } from "@/lib/production/cardStatus";
 
 export interface ProductionKanbanCardProps {
   order: SanitizedProductionOrder;
@@ -74,6 +76,7 @@ export interface ProductionKanbanCardProps {
     order: SanitizedProductionOrder,
     tab: "cabinet_color" | "monitor" | "printer"
   ) => void;
+  onQuickEditStatus?: (order: SanitizedProductionOrder) => void;
   onUploadCutFiles?: (orderId: string, files: FileList | File[]) => Promise<void>;
   onTimerAction?: (
     orderId: string,
@@ -179,6 +182,10 @@ function extractCardRecentUpdates(
       seenStageSignatures.add(
         `${String(stageChange.to).toLowerCase()}_${String(entry.at || "").slice(0, 13)}`
       );
+    } else if (firstChange?.field === "cardStatus" && firstChange?.to) {
+      actionShort = `${firstChange.to}`;
+    } else if (firstChange?.field === "cardStatusNote" && firstChange?.to) {
+      actionShort = `💬 ${firstChange.to}`;
     } else if (firstChange?.field?.startsWith("monitor") && firstChange?.to) {
       actionShort = `Tela: ${firstChange.to}`;
     } else if (firstChange?.field?.startsWith("printer") && firstChange?.to) {
@@ -322,6 +329,7 @@ export function ProductionKanbanCard({
   onMoveStage,
   onZoomPhoto,
   onQuickEditSpec,
+  onQuickEditStatus,
   onUploadCutFiles,
   onTimerAction,
   onDragOverCard,
@@ -502,6 +510,7 @@ export function ProductionKanbanCard({
   const queueTimeCompact = formatDurationCompact(trace.currentStageElapsedMs);
   const assignees = trace.assignedMembers;
   const recentCardUpdates = extractCardRecentUpdates(order, 2);
+  const cardOpStatus = extractOrderCardOperationalStatus(order);
 
   const renderUnderPhotoRecentUpdates = (widthClass = "w-[74px]") => {
     if (recentCardUpdates.length === 0) return null;
@@ -566,6 +575,10 @@ export function ProductionKanbanCard({
             ? "ring-4 ring-emerald-400 border-emerald-400 shadow-xl shadow-emerald-500/25"
             : !order.is_payment_confirmed
             ? "border-orange-500/75 shadow-sm"
+            : cardOpStatus.statusDef
+            ? cardOpStatus.statusDef.cardBorderCompactClass
+            : cardOpStatus.statusNote
+            ? "border-cyan-400/80 shadow-sm"
             : isUrgent
             ? "border-rose-500/80 shadow-sm"
             : summary.isMultiUnit
@@ -591,11 +604,28 @@ export function ProductionKanbanCard({
             </span>
           </div>
         )}
-        {!order.is_payment_confirmed && (
+        {!order.is_payment_confirmed ? (
           <div className="px-2.5 py-0.5 rounded-t-[14px] bg-gradient-to-r from-orange-600 to-amber-500 text-slate-950 font-black text-[9px] uppercase tracking-wider flex items-center justify-between gap-1">
             <span>📐 ORÇAMENTO — NÃO CORTAR ATÉ PAGTO</span>
           </div>
-        )}
+        ) : cardOpStatus.statusDef ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onQuickEditStatus) onQuickEditStatus(order);
+              else onOpenModal(order);
+            }}
+            className={`w-full px-2.5 py-1 rounded-t-[14px] font-black text-[10px] uppercase tracking-wide flex items-center justify-between gap-1.5 cursor-pointer transition-opacity hover:opacity-95 ${cardOpStatus.statusDef.topStripClass}`}
+            title="Clique para alterar o Status do Dia ou Observação deste card"
+          >
+            <span className="truncate flex items-center gap-1">
+              <span>{cardOpStatus.statusDef.emoji}</span>
+              <span className="truncate">{cardOpStatus.statusDef.label}</span>
+            </span>
+            <Pencil className="w-2.5 h-2.5 opacity-80 shrink-0" />
+          </button>
+        ) : null}
 
         <div className="pt-2.5 pl-2.5 pr-2.5 pb-2.5 flex items-start gap-2.5">
           {/* Badge verde posicionada ACIMA da foto sem cobrir o gabinete */}
@@ -685,7 +715,54 @@ export function ProductionKanbanCard({
               <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 text-[10px] font-extrabold leading-none shrink-0">
                 {firstItem?.kitModeLabel || "Gabinete"}
               </span>
+              {onQuickEditStatus && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onQuickEditStatus(order);
+                  }}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-extrabold leading-none shrink-0 cursor-pointer transition-all active:scale-95 ${
+                    cardOpStatus.statusDef
+                      ? cardOpStatus.statusDef.pillClass
+                      : "bg-slate-800/85 hover:bg-emerald-500/20 border-slate-700 hover:border-emerald-400/60 text-slate-300 hover:text-emerald-200"
+                  }`}
+                  title="Selecionar Status do Dia (ex: Em Produção Hoje) e Observação Rápida"
+                >
+                  {cardOpStatus.statusDef ? (
+                    <>
+                      <span>{cardOpStatus.statusDef.emoji}</span>
+                      <span>{cardOpStatus.statusDef.shortLabel}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+                      <span>+ Status</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
+
+            {cardOpStatus.statusNote && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onQuickEditStatus) onQuickEditStatus(order);
+                  else onOpenModal(order);
+                }}
+                className={`card-status-note-pill w-full text-left px-2 py-1 rounded-lg border text-[10.5px] font-extrabold leading-snug flex items-start justify-between gap-1.5 cursor-pointer transition-all hover:brightness-110 ${
+                  cardOpStatus.statusDef
+                    ? cardOpStatus.statusDef.noteBoxClass
+                    : "bg-cyan-950/55 border-cyan-500/45 text-cyan-100"
+                }`}
+                title="Clique para editar ou limpar esta observação rápida"
+              >
+                <span className="line-clamp-2 break-words">💬 {cardOpStatus.statusNote}</span>
+                <Pencil className="w-2.5 h-2.5 opacity-65 shrink-0 mt-0.5" />
+              </button>
+            )}
 
             {/* FAIXA DE DESTAQUE CNC: COR CUSTOMIZADA (Padrões Branco/Preto/B&W vêm na foto) + MONITOR + IMPRESSORA CLICÁVEIS */}
             {firstItem && (
@@ -973,6 +1050,10 @@ export function ProductionKanbanCard({
           ? "ring-4 ring-emerald-400 border-emerald-400 shadow-xl shadow-emerald-500/25"
           : !order.is_payment_confirmed
           ? "border-orange-500/75 shadow-lg shadow-orange-950/30"
+          : cardOpStatus.statusDef
+          ? cardOpStatus.statusDef.cardBorderDetailedClass
+          : cardOpStatus.statusNote
+          ? "border-cyan-400/85 shadow-lg"
           : isUrgent
           ? "border-rose-500/80 shadow-lg shadow-rose-950/30"
           : summary.isMultiUnit
@@ -1003,6 +1084,23 @@ export function ProductionKanbanCard({
         <div className="px-3 py-1 bg-gradient-to-r from-orange-600 to-amber-500 text-slate-950 font-black text-[10px] uppercase tracking-wider flex items-center justify-between gap-1">
           <span>📐 ORÇAMENTO — NÃO CORTAR ATÉ PAGTO</span>
         </div>
+      ) : cardOpStatus.statusDef ? (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (onQuickEditStatus) onQuickEditStatus(order);
+            else onOpenModal(order);
+          }}
+          className={`w-full px-3 py-1 font-black text-[11px] uppercase tracking-wide flex items-center justify-between gap-2 cursor-pointer hover:opacity-95 ${cardOpStatus.statusDef.topStripClass}`}
+          title="Clique para alterar o Status do Dia ou Observação deste card"
+        >
+          <span className="truncate flex items-center gap-1.5">
+            <span>{cardOpStatus.statusDef.emoji}</span>
+            <span className="truncate">{cardOpStatus.statusDef.label}</span>
+          </span>
+          <Pencil className="w-3 h-3 opacity-85 shrink-0" />
+        </button>
       ) : isUrgent ? (
         <div className="h-2 w-full bg-gradient-to-r from-rose-600 via-orange-500 to-rose-600 animate-pulse" />
       ) : summary.isMultiUnit ? (
@@ -1033,6 +1131,35 @@ export function ProductionKanbanCard({
                 <AlertTriangle className="w-3 h-3 shrink-0" />
                 <span>ATENÇÃO CNC</span>
               </span>
+            )}
+
+            {onQuickEditStatus && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onQuickEditStatus(order);
+                }}
+                className={`px-2 py-0.5 rounded-lg border text-[10px] font-black inline-flex items-center gap-1 cursor-pointer transition-all active:scale-95 ${
+                  cardOpStatus.statusDef
+                    ? cardOpStatus.statusDef.pillClass
+                    : "bg-slate-800 hover:bg-emerald-500/20 border-slate-700 hover:border-emerald-400/60 text-slate-200 hover:text-emerald-200"
+                }`}
+                title="Selecionar Status do Dia (ex: Em Produção Hoje) e Observação"
+              >
+                {cardOpStatus.statusDef ? (
+                  <>
+                    <span>{cardOpStatus.statusDef.emoji}</span>
+                    <span>{cardOpStatus.statusDef.shortLabel}</span>
+                    <Pencil className="w-2.5 h-2.5 opacity-70" />
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3 h-3 text-emerald-400" />
+                    <span>+ Status do Dia</span>
+                  </>
+                )}
+              </button>
             )}
           </div>
 
@@ -1179,6 +1306,26 @@ export function ProductionKanbanCard({
                 </span>
               )}
             </div>
+
+            {cardOpStatus.statusNote && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onQuickEditStatus) onQuickEditStatus(order);
+                  else onOpenModal(order);
+                }}
+                className={`card-status-note-pill w-full text-left px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold leading-snug flex items-start justify-between gap-1.5 cursor-pointer transition-all hover:brightness-110 mt-1 ${
+                  cardOpStatus.statusDef
+                    ? cardOpStatus.statusDef.noteBoxClass
+                    : "bg-cyan-950/55 border-cyan-500/45 text-cyan-100"
+                }`}
+                title="Clique para editar ou limpar esta observação rápida"
+              >
+                <span className="break-words">💬 {cardOpStatus.statusNote}</span>
+                <Pencil className="w-3 h-3 opacity-65 shrink-0 mt-0.5" />
+              </button>
+            )}
 
             {/* Arquivos de Corte CNC (visão direta e download em 1 clique no card) */}
             {summary.cutFilesPreview.length > 0 && (

@@ -26,6 +26,7 @@ import {
   Search,
   Settings2,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Tv,
   User,
@@ -70,6 +71,12 @@ import {
   ProductionQuickSpecPatch,
   QuickSpecTab,
 } from "./ProductionQuickSpecModal";
+import { ProductionCardStatusModal } from "./ProductionCardStatusModal";
+import {
+  PRODUCTION_CARD_STATUS_LIST,
+  ProductionCardOperationalStatusId,
+  extractOrderCardOperationalStatus,
+} from "@/lib/production/cardStatus";
 import {
   ProductionOrderPrintModal,
   PrintableOrderData,
@@ -298,13 +305,18 @@ export function ProductionKanbanBoard({
   const [searchQuery, setSearchQuery] = useState("");
   const [onlyMultiUnit, setOnlyMultiUnit] = useState(false);
   const [onlyAlerts, setOnlyAlerts] = useState(false);
+  const [onlyTodayFocus, setOnlyTodayFocus] = useState(false);
+  const [cardStatusFilter, setCardStatusFilter] = useState<string>("all");
   const [colorFilter, setColorFilter] = useState("all");
   const [memberFilter, setMemberFilter] = useState("all");
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [statusModalOrderId, setStatusModalOrderId] = useState<string | null>(null);
 
   const activeFiltersCount =
     (colorFilter !== "all" ? 1 : 0) +
     (memberFilter !== "all" ? 1 : 0) +
+    (cardStatusFilter !== "all" ? 1 : 0) +
+    (onlyTodayFocus ? 1 : 0) +
     (onlyMultiUnit ? 1 : 0) +
     (onlyAlerts ? 1 : 0) +
     (includeDelivered ? 1 : 0);
@@ -335,7 +347,7 @@ export function ProductionKanbanBoard({
   });
   const [mobileActiveStage, setMobileActiveStage] = useState<ProductionStageKey>("pre_production");
   const [columnSortBy, setColumnSortBy] = useState<
-    Record<string, "odoo_order" | "fifo" | "newest" | "urgent_first">
+    Record<string, "odoo_order" | "today_first" | "fifo" | "newest" | "urgent_first">
   >({});
 
   const [draggedOrderId, setDraggedOrderId] = useState<string | null>(null);
@@ -549,6 +561,17 @@ export function ProductionKanbanBoard({
     const q = searchQuery.trim().toLowerCase();
     return orders.filter((ord) => {
       const sum = extractProductionCardSummary(ord);
+      const opSt = extractOrderCardOperationalStatus(ord);
+      if (onlyTodayFocus && !opSt.statusDef?.isTodayFocus) return false;
+      if (cardStatusFilter !== "all") {
+        if (cardStatusFilter === "any_status") {
+          if (!opSt.statusDef && !opSt.statusNote) return false;
+        } else if (cardStatusFilter === "no_status") {
+          if (opSt.statusDef || opSt.statusNote) return false;
+        } else if (opSt.statusId !== cardStatusFilter) {
+          return false;
+        }
+      }
       if (onlyMultiUnit && !sum.isMultiUnit) return false;
       if (onlyAlerts && !sum.hasAnyAlert) return false;
       if (colorFilter !== "all") {
@@ -568,6 +591,8 @@ export function ProductionKanbanBoard({
           ord.customer_name,
           ord.delivery_address?.city,
           ord.shipping_method?.name,
+          opSt.statusDef?.label,
+          opSt.statusNote,
           ...sum.itemsSummary.flatMap((it) => [
             it.cabinetName,
             it.color.label,
@@ -584,7 +609,16 @@ export function ProductionKanbanBoard({
       }
       return true;
     });
-  }, [orders, searchQuery, onlyMultiUnit, onlyAlerts, colorFilter, memberFilter]);
+  }, [
+    orders,
+    searchQuery,
+    onlyTodayFocus,
+    cardStatusFilter,
+    onlyMultiUnit,
+    onlyAlerts,
+    colorFilter,
+    memberFilter,
+  ]);
 
   const kpis = useMemo(() => {
     let totalUnits = 0;
@@ -602,14 +636,27 @@ export function ProductionKanbanBoard({
       }
       if (s.hasAnyAlert) alertCount += 1;
     }
+
+    let todayFocusCount = 0;
+    let todayFocusUnits = 0;
+    for (const o of orders) {
+      const opSt = extractOrderCardOperationalStatus(o);
+      if (opSt.statusDef?.isTodayFocus) {
+        todayFocusCount += 1;
+        todayFocusUnits += extractProductionCardSummary(o).totalUnits;
+      }
+    }
+
     return {
       totalCards: filteredOrders.length,
       totalUnits,
       cuttingUnits,
       pickupReadyCount,
       alertCount,
+      todayFocusCount,
+      todayFocusUnits,
     };
-  }, [filteredOrders]);
+  }, [filteredOrders, orders]);
 
   const handleMove = async (orderId: string, targetStage: ProductionStageKey) => {
     const target = orders.find((o) => o.$id === orderId);
@@ -717,6 +764,13 @@ export function ProductionKanbanBoard({
                 : 0;
             if (bPrio !== aPrio) return bPrio - aPrio;
             return bTime - aTime;
+          }
+          if (sortMode === "today_first") {
+            const aOp = extractOrderCardOperationalStatus(a);
+            const bOp = extractOrderCardOperationalStatus(b);
+            const aRank = aOp.statusDef ? aOp.statusDef.sortRank : 99;
+            const bRank = bOp.statusDef ? bOp.statusDef.sortRank : 99;
+            if (aRank !== bRank) return aRank - bRank;
           }
           if (sortMode === "fifo") {
             return aTime - bTime;
@@ -1789,6 +1843,18 @@ export function ProductionKanbanBoard({
                 <span className="px-2 py-1 rounded-xl bg-blue-950/60 border border-blue-500/35 text-[11px] font-bold text-blue-300">
                   ⚙️ CNC: <strong>{kpis.cuttingUnits}</strong>
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setOnlyTodayFocus((p) => !p)}
+                  className={`px-2 py-1 rounded-xl border text-[11px] font-black cursor-pointer transition-all ${
+                    onlyTodayFocus
+                      ? "bg-emerald-500 text-slate-950 border-emerald-200 shadow"
+                      : "bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-300"
+                  }`}
+                  title="Filtrar somente os cards marcados como Em Produção Hoje / Cortando / Saindo Hoje"
+                >
+                  🔥 Hoje: <strong>{kpis.todayFocusCount}</strong>
+                </button>
                 <span className="hidden 2xl:inline-flex px-2 py-1 rounded-xl bg-purple-950/60 border border-purple-500/35 text-[11px] font-bold text-purple-300">
                   🚚 Coleta: <strong>{kpis.pickupReadyCount}</strong>
                 </span>
@@ -1819,6 +1885,31 @@ export function ProductionKanbanBoard({
               mobileToolsOpen ? "flex pt-2 border-t border-slate-800/70" : "hidden md:flex"
             } flex-wrap items-center justify-start md:justify-end gap-1.5`}
           >
+
+              <div className="flex items-center gap-1 px-2 min-h-[32px] bg-slate-950 border border-slate-800 rounded-xl">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <select
+                  value={cardStatusFilter}
+                  onChange={(e) => setCardStatusFilter(e.target.value)}
+                  className="bg-transparent text-xs font-bold text-slate-200 focus:outline-none cursor-pointer"
+                  title="Filtrar cards por Status do Dia"
+                >
+                  <option value="all" className="bg-slate-900">
+                    Status do Dia
+                  </option>
+                  <option value="any_status" className="bg-slate-900">
+                    ✨ Com qualquer status
+                  </option>
+                  {PRODUCTION_CARD_STATUS_LIST.map((st) => (
+                    <option key={st.id} value={st.id} className="bg-slate-900">
+                      {st.emoji} {st.label}
+                    </option>
+                  ))}
+                  <option value="no_status" className="bg-slate-900">
+                    Sem status especial
+                  </option>
+                </select>
+              </div>
 
               {availableColors.length > 0 && (
                 <div className="flex items-center gap-1 px-2 min-h-[32px] bg-slate-950 border border-slate-800 rounded-xl">
@@ -2406,6 +2497,7 @@ export function ProductionKanbanBoard({
                         className="pl-5 pr-1 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-[10px] font-bold text-slate-300 focus:outline-none cursor-pointer"
                       >
                         <option value="odoo_order">Posição Odoo</option>
+                        <option value="today_first">🔥 Produzindo Hoje 1º</option>
                         <option value="fifo">Fila Antigos 1º</option>
                         <option value="newest">Mais Recentes</option>
                         <option value="urgent_first">Atenção CNC 1º</option>
@@ -2571,6 +2663,7 @@ export function ProductionKanbanBoard({
                                 ? (o, tab) => setQuickEditState({ orderId: o.$id, tab })
                                 : undefined
                             }
+                            onQuickEditStatus={(o) => setStatusModalOrderId(o.$id)}
                             onUploadCutFiles={onUploadCutFiles}
                             onMoveWithinColumn={
                               onReorderColumn
@@ -2709,6 +2802,36 @@ export function ProductionKanbanBoard({
             });
           }}
         />
+      )}
+
+      {/* Modal Rápido de Status Operacional & Observação no Card */}
+      {statusModalOrderId && (
+        (() => {
+          const targetOrd = orders.find((o) => o.$id === statusModalOrderId);
+          if (!targetOrd) return null;
+          return (
+            <ProductionCardStatusModal
+              order={targetOrd}
+              onClose={() => setStatusModalOrderId(null)}
+              onSaveStatus={async (
+                oid,
+                payload: {
+                  cardStatus: ProductionCardOperationalStatusId;
+                  cardStatusNote: string;
+                }
+              ) => {
+                await onSaveMetadata(oid, {
+                  executionOrderPatch: {
+                    cardStatus: payload.cardStatus,
+                    cardStatusNote: payload.cardStatusNote,
+                    cardStatusUpdatedAt: new Date().toISOString(),
+                    cardStatusUpdatedBy: operatorDefaultName || "Marcenaria CNC",
+                  },
+                });
+              }}
+            />
+          );
+        })()
       )}
 
       {/* Modal Rápido de Edição (Foto / Gabinete / Cor / Tela / Impressora) */}

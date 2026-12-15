@@ -182,6 +182,8 @@ export default function ProductionPwaPage() {
           st: o.status,
           ps: o.production_stage,
           so: o.delivery_address?.executionOrder?.sortOrder,
+          cs: o.delivery_address?.executionOrder?.cardStatus,
+          csn: o.delivery_address?.executionOrder?.cardStatusNote,
           paid: o.is_payment_confirmed,
           up: o.delivery_address?.executionOrder?.updatedAt,
           sh: o.delivery_address?.executionOrder?.stageHistory?.length,
@@ -775,6 +777,26 @@ export default function ProductionPwaPage() {
     }
   ) => {
     mutationEpochRef.current += 1;
+    const prevSnapshot = orders;
+    if (payload.executionOrderPatch) {
+      setOrders((curr) =>
+        curr.map((o) =>
+          o.$id === orderId
+            ? {
+                ...o,
+                delivery_address: {
+                  ...(o.delivery_address || {}),
+                  executionOrder: {
+                    ...(o.delivery_address?.executionOrder || {}),
+                    ...payload.executionOrderPatch,
+                  },
+                },
+              }
+            : o
+        )
+      );
+    }
+
     const res = await fetch(`/api/production/orders/${orderId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -785,6 +807,7 @@ export default function ProductionPwaPage() {
     });
     const json = await res.json();
     if (!res.ok || !json.ok) {
+      setOrders(prevSnapshot);
       const msg = json?.error || "Não foi possível salvar os dados do card.";
       setFeedbackMsg({ type: "error", text: msg });
       setTimeout(() => setFeedbackMsg(null), 4500);

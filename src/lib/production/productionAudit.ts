@@ -1,3 +1,5 @@
+import { resolveProductionCardStatus } from "./cardStatus";
+
 export type ProductionAuditScope = "card" | "cut_file" | "board" | "team" | "sync";
 
 export interface ProductionAuditFieldChange {
@@ -323,6 +325,53 @@ export function buildOrderMutationAuditEntries(params: {
         action: "Responsáveis do Card Alterados",
         details: `Equipe atribuída atualizada para: ${nextMembers || "Sem operador"}.`,
         changes: [{ field: "assignedMembers", label: "Equipe no Card", from: prevMembers || "Nenhum", to: nextMembers || "Nenhum" }],
+      })
+    );
+  }
+
+  // Status Operacional Diário e Observação Rápida do Card (ex: 🔥 Em Produção Hoje)
+  const prevCardSt = String(prevE.cardStatus || "none");
+  const nextCardSt = String(nextE.cardStatus || "none");
+  const prevCardNote = String(prevE.cardStatusNote || "").trim();
+  const nextCardNote = String(nextE.cardStatusNote || "").trim();
+  if (prevCardSt !== nextCardSt || prevCardNote !== nextCardNote) {
+    const prevDef = resolveProductionCardStatus(prevCardSt);
+    const nextDef = resolveProductionCardStatus(nextCardSt);
+    const prevLabel = prevDef ? `${prevDef.emoji} ${prevDef.shortLabel}` : "Sem status";
+    const nextLabel = nextDef ? `${nextDef.emoji} ${nextDef.shortLabel}` : "Sem status";
+    const statusDiffs: ProductionAuditFieldChange[] = [];
+    if (prevCardSt !== nextCardSt) {
+      statusDiffs.push({
+        field: "cardStatus",
+        label: "Status do Dia",
+        from: prevLabel,
+        to: nextLabel,
+      });
+    }
+    if (prevCardNote !== nextCardNote) {
+      statusDiffs.push({
+        field: "cardStatusNote",
+        label: "Obs. do Card",
+        from: prevCardNote || "Vazio",
+        to: nextCardNote || "Limpa",
+      });
+    }
+    entries.push(
+      createProductionAuditEntry({
+        ...baseMeta,
+        scope: "card",
+        action: nextDef
+          ? `Status: ${nextDef.emoji} ${nextDef.label}`
+          : nextCardNote
+          ? "Observação Rápida no Card"
+          : "Status do Card Limpo",
+        details: [
+          prevCardSt !== nextCardSt ? `${prevLabel} → ${nextLabel}` : "",
+          nextCardNote ? `Obs: "${nextCardNote}"` : "",
+        ]
+          .filter(Boolean)
+          .join(" • "),
+        changes: statusDiffs,
       })
     );
   }
