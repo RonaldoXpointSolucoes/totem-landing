@@ -151,7 +151,9 @@ export default function ClientePage() {
               ) : (
                 <>
                   <GoogleColorIcon className="w-4 h-4 shrink-0" />
-                  <span>Entrar com Conta Google (1 Clique)</span>
+                  <span className="whitespace-nowrap">
+                    Entrar com Conta Google<span className="hidden sm:inline"> (1 Clique)</span>
+                  </span>
                 </>
               )}
             </button>

@@ -209,9 +209,9 @@ export function AppleHero({ onStartConfigurator, onExploreModels }: AppleHeroPro
 
         {/* H1 Principal Otimizado para SEO Orgânico + Subtítulo Apple Intelligence */}
         <div className="mt-6 space-y-3 max-w-2xl mx-auto">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-600/30 text-emerald-800 dark:text-emerald-300 text-xs sm:text-sm font-bold">
-            <Check className="w-3.5 h-3.5 stroke-[3]" />
-            Monte seu próprio Totem e economize mais de 50%
+          <div className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-600/30 text-emerald-800 dark:text-emerald-300 text-[11px] sm:text-sm font-bold">
+            <Check className="w-3.5 h-3.5 stroke-[3] shrink-0" />
+            <span>Monte seu próprio Totem e economize +50%</span>
           </div>
 
           <h1 className="text-lg sm:text-2xl font-bold bg-gradient-to-r from-[#0058b6] via-[#8938b8] to-[#b35900] dark:from-[#4da3ff] dark:via-[#c77dff] dark:to-[#ffb703] bg-clip-text text-transparent tracking-tight">

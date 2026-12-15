@@ -146,7 +146,57 @@ export function SeoAuthoritySection() {
             </Link>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Versão Cards Responsivos Mobile (zero overflow lateral) */}
+          <div className="grid grid-cols-1 gap-3 md:hidden">
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="font-extrabold text-sm text-[#1d1d1f] dark:text-white">
+                1. Apenas o Gabinete Totem Pro (Balcão, Parede ou Piso)
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Gabinete em MaDeFibra BP 15mm usinado na Router CNC para encaixar seus próprios periféricos.
+              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                <span className="font-black text-emerald-700 dark:text-emerald-400">
+                  A partir de R$ 950 à vista no PIX
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]">
+                  Até 70% de economia
+                </span>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-blue-50/70 dark:bg-slate-950/90 border border-blue-200 dark:border-cyan-800/60 space-y-1.5">
+              <div className="font-extrabold text-sm text-[#1d1d1f] dark:text-white">
+                2. Gabinete + Kit Completo de Hardware Homologado
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Gabinete CNC + Computador All-in-One Touch 23.8&quot; + Impressora Térmica 80mm + Leitor 2D + Cabos.
+              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                <span className="font-black text-[#0058b6] dark:text-cyan-400">
+                  A partir de R$ 4.900 à vista (ou 10x)
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]">
+                  +50% de economia
+                </span>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800/80 space-y-1.5">
+              <div className="font-semibold text-sm text-slate-700 dark:text-slate-300">
+                3. Totem Tradicional de Revenda Fechada
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Equipamento proprietário fechado com manutenção restrita à fábrica.
+              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                <span className="font-semibold text-slate-500 line-through">R$ 8.900 a R$ 14.500</span>
+                <span className="text-slate-500 font-medium text-[11px]">Sem economia (alto markup)</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs sm:text-sm">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">

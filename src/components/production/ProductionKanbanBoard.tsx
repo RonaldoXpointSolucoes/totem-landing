@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  SlidersHorizontal,
   Sun,
   Tv,
   User,
@@ -298,6 +299,14 @@ export function ProductionKanbanBoard({
   const [onlyAlerts, setOnlyAlerts] = useState(false);
   const [colorFilter, setColorFilter] = useState("all");
   const [memberFilter, setMemberFilter] = useState("all");
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+
+  const activeFiltersCount =
+    (colorFilter !== "all" ? 1 : 0) +
+    (memberFilter !== "all" ? 1 : 0) +
+    (onlyMultiUnit ? 1 : 0) +
+    (onlyAlerts ? 1 : 0) +
+    (includeDelivered ? 1 : 0);
   const [compactMode, setCompactMode] = useState(true);
   const [columnCompactOverrides, setColumnCompactOverrides] = useState<Record<string, boolean>>({});
   const [cardCompactOverrides, setCardCompactOverrides] = useState<Record<string, boolean>>({});
@@ -829,7 +838,7 @@ export function ProductionKanbanBoard({
   );
 
   const renderMobileStageTabs = () => (
-    <div className="flex md:hidden items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-slate-800/70">
+    <div className="flex md:hidden items-center gap-1.5 overflow-x-auto no-scrollbar scroll-px-2 pr-2 pt-1.5 border-t border-slate-800/70">
       {columnsWithData.map(({ stageCol, colOrders }) => {
         const active = effectiveMobileStage === stageCol.key;
         return (
@@ -837,7 +846,7 @@ export function ProductionKanbanBoard({
             key={stageCol.key}
             type="button"
             onClick={() => setMobileActiveStage(stageCol.key)}
-            className={`min-h-[38px] px-3 py-1 rounded-xl text-xs font-extrabold shrink-0 border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+            className={`min-h-[38px] px-3 py-1 rounded-xl text-xs font-extrabold shrink-0 whitespace-nowrap border inline-flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 ${
               active
                 ? "bg-cyan-600 text-white border-cyan-400 shadow"
                 : "bg-slate-950 text-slate-300 border-slate-800"
@@ -1050,7 +1059,7 @@ export function ProductionKanbanBoard({
                   title="Criar um novo card manualmente em qualquer lista e sincronizar no Odoo"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>+ Card</span>
+                  <span>Card</span>
                 </button>
               )}
 
@@ -1128,6 +1137,33 @@ export function ProductionKanbanBoard({
 
               <button
                 type="button"
+                onClick={() => setMobileToolsOpen((p) => !p)}
+                className="md:hidden min-h-[32px] px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-700 text-cyan-300 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Menu</span>
+              </button>
+
+              {onToggleCleanTopMode && (
+                <button
+                  type="button"
+                  onClick={onToggleCleanTopMode}
+                  className="md:hidden min-h-[32px] px-2.5 py-1 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white border border-cyan-400 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer shadow-sm"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Topo</span>
+                </button>
+              )}
+
+              <div
+                className={`${
+                  mobileToolsOpen
+                    ? "flex w-full pt-1.5 border-t border-slate-800/70"
+                    : "hidden md:flex"
+                } items-center gap-1.5 flex-wrap`}
+              >
+              <button
+                type="button"
                 onClick={() => setShowAnalyticsModal(true)}
                 className="min-h-[32px] px-2.5 py-1 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-300 border border-cyan-500/45 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
                 title="Abrir Gestão de Filas, Previsões e Produtividade do Time"
@@ -1170,27 +1206,6 @@ export function ProductionKanbanBoard({
                 >
                   <Settings2 className="w-3.5 h-3.5" />
                   <span>Listas</span>
-                </button>
-              )}
-
-              {onToggleTheme && (
-                <button
-                  type="button"
-                  onClick={onToggleTheme}
-                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-slate-950 hover:bg-slate-800 text-slate-200 border-slate-700 inline-flex items-center gap-1.5 cursor-pointer transition-all"
-                  title={theme === "light" ? "Mudar para Tema Escuro" : "Mudar para Tema Claro"}
-                >
-                  {theme === "light" ? (
-                    <>
-                      <Moon className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                      <span>Escuro</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      <span>Claro</span>
-                    </>
-                  )}
                 </button>
               )}
 
@@ -1262,7 +1277,7 @@ export function ProductionKanbanBoard({
                   title="Criar um novo card manualmente em qualquer lista e sincronizar no Odoo"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>+ Card</span>
+                  <span>Card</span>
                 </button>
               )}
 
@@ -1283,52 +1298,127 @@ export function ProductionKanbanBoard({
                 <button
                   type="button"
                   onClick={onToggleCleanTopMode}
-                  className="min-h-[32px] px-2.5 py-1 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white border border-cyan-400 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer shadow-sm"
+                  className="hidden md:inline-flex min-h-[32px] px-2.5 py-1 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white border border-cyan-400 text-[11px] font-black items-center gap-1 cursor-pointer shadow-sm"
                   title="Restaurar cabeçalho e barra completa de busca/filtros"
                 >
                   <Eye className="w-3.5 h-3.5" />
                   <span>Mostrar Topo</span>
                 </button>
               )}
+              </div>
             </div>
           </div>
 
           {renderMobileStageTabs()}
         </div>
       ) : (
-        /* MODO NORMAL ENXUTO (COMPACTO EM 1-2 FAIXAS SEM DUPLICAR TÍTULO) */
-        <div className="px-2.5 py-2 sm:px-3 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-cyan-500/25 shadow-xl space-y-1.5">
-          <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-1.5">
-            {/* Esquerda: KPIs compactos de Chão de Fábrica */}
-            <div className="flex flex-wrap xl:flex-nowrap items-center gap-1 shrink-0">
-              <span className="px-2 py-1 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-200">
-                📦 <strong>{kpis.totalCards}</strong> ({kpis.totalUnits} un.)
-              </span>
-              <span className="px-2 py-1 rounded-xl bg-blue-950/60 border border-blue-500/35 text-[11px] font-bold text-blue-300">
-                ⚙️ CNC: <strong>{kpis.cuttingUnits}</strong>
-              </span>
-              <span className="hidden 2xl:inline-flex px-2 py-1 rounded-xl bg-purple-950/60 border border-purple-500/35 text-[11px] font-bold text-purple-300">
-                🚚 Coleta: <strong>{kpis.pickupReadyCount}</strong>
-              </span>
-              {kpis.alertCount > 0 && (
-                <span className="px-2 py-1 rounded-xl bg-amber-500/20 border border-amber-400/50 text-[11px] font-black text-amber-300">
-                  ⚠️ <strong>{kpis.alertCount}</strong>
-                </span>
-              )}
-            </div>
-
-            {/* Direita: Busca + Filtros + Visualização + Modo TV */}
-            <div className="flex flex-wrap items-center justify-end gap-1.5 flex-1 min-w-0">
-              <div className="relative flex-1 min-w-[155px] max-w-[220px]">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+        /* MODO NORMAL ENXUTO: Compacto no Mobile com Gaveta Retrátil + Panorâmico no Desktop */
+        <div className="p-2.5 sm:px-3 sm:py-2 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-cyan-500/25 shadow-xl space-y-2">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
+            {/* Linha 1 Mobile / Direita Primária Desktop: Busca full-width + Filtros + Card */}
+            <div className="order-1 lg:order-2 flex items-center gap-1.5 w-full lg:w-auto lg:flex-1 lg:justify-end min-w-0">
+              <div className="relative flex-1 min-w-0 lg:max-w-[230px]">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
-                  type="text"
+                  id="production-kanban-search"
+                  name="production_kanban_filter"
+                  type="search"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-form-type="other"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Buscar cliente, tela, cor..."
-                  className="w-full min-h-[32px] pl-8 pr-2 py-1 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                  className="w-full min-h-[38px] md:min-h-[32px] pl-8 pr-8 py-1 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    aria-label="Limpar busca"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
               </div>
+
+              <button
+                type="button"
+                onClick={() => setMobileToolsOpen((p) => !p)}
+                className={`md:hidden min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all active:scale-95 ${
+                  mobileToolsOpen || activeFiltersCount > 0
+                    ? "bg-cyan-600/25 border-cyan-400 text-cyan-200"
+                    : "bg-slate-950 border-slate-800 text-slate-200"
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                <span>Filtros</span>
+                {activeFiltersCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-cyan-500 text-slate-950 text-[10px] font-black">
+                    {activeFiltersCount}
+                  </span>
+                )}
+              </button>
+
+              {onCreateCard && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCreateCardInitialStage(effectiveMobileStage || activeColumns[0]?.key || "design")
+                  }
+                  className="md:hidden min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-black border bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-200 border-emerald-400/55 inline-flex items-center gap-1 shrink-0 cursor-pointer transition-all active:scale-95"
+                  title="Criar novo card na lista"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Card</span>
+                </button>
+              )}
+            </div>
+
+            {/* Linha 2 Mobile / Esquerda Desktop: KPIs + Resumido/Detalhado no Mobile */}
+            <div className="order-2 lg:order-1 flex items-center justify-between lg:justify-start gap-1.5 flex-wrap shrink-0">
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="px-2 py-1 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-200">
+                  📦 <strong>{kpis.totalCards}</strong> ({kpis.totalUnits} un.)
+                </span>
+                <span className="px-2 py-1 rounded-xl bg-blue-950/60 border border-blue-500/35 text-[11px] font-bold text-blue-300">
+                  ⚙️ CNC: <strong>{kpis.cuttingUnits}</strong>
+                </span>
+                <span className="hidden 2xl:inline-flex px-2 py-1 rounded-xl bg-purple-950/60 border border-purple-500/35 text-[11px] font-bold text-purple-300">
+                  🚚 Coleta: <strong>{kpis.pickupReadyCount}</strong>
+                </span>
+                {kpis.alertCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setOnlyAlerts((p) => !p)}
+                    className={`px-2 py-1 rounded-xl border text-[11px] font-black cursor-pointer transition-all ${
+                      onlyAlerts
+                        ? "bg-amber-500 text-slate-950 border-amber-300"
+                        : "bg-amber-500/20 border-amber-400/50 text-amber-300"
+                    }`}
+                  >
+                    ⚠️ <strong>{kpis.alertCount}</strong>
+                  </button>
+                )}
+              </div>
+
+              <div className="md:hidden">
+                {renderDisplayModeToggle("sm")}
+              </div>
+            </div>
+          </div>
+
+          {/* GAVETA RETRÁTIL DE FILTROS & FERRAMENTAS */}
+          <div
+            className={`${
+              mobileToolsOpen ? "flex pt-2 border-t border-slate-800/70" : "hidden md:flex"
+            } flex-wrap items-center justify-start md:justify-end gap-1.5`}
+          >
 
               {availableColors.length > 0 && (
                 <div className="flex items-center gap-1 px-2 min-h-[32px] bg-slate-950 border border-slate-800 rounded-xl">
@@ -1413,7 +1503,9 @@ export function ProductionKanbanBoard({
                 <span>Entregues ({deliveredCount})</span>
               </button>
 
-              {renderDisplayModeToggle("sm")}
+              <div className="hidden md:block">
+                {renderDisplayModeToggle("sm")}
+              </div>
 
               <button
                 type="button"
@@ -1480,11 +1572,11 @@ export function ProductionKanbanBoard({
                   onClick={() =>
                     setCreateCardInitialStage(activeColumns[0]?.key || "design")
                   }
-                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-200 border-emerald-400/55 inline-flex items-center gap-1 cursor-pointer transition-all"
+                  className="hidden md:inline-flex min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-200 border-emerald-400/55 items-center gap-1 cursor-pointer transition-all"
                   title="Criar um novo card manualmente em qualquer lista e sincronizar no Odoo"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>+ Card</span>
+                  <span>Card</span>
                 </button>
               )}
 
@@ -1544,7 +1636,6 @@ export function ProductionKanbanBoard({
                 <span>Modo TV</span>
               </button>
             </div>
-          </div>
 
           {renderMobileStageTabs()}
         </div>

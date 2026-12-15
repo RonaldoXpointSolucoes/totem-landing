@@ -18,6 +18,7 @@ import {
   Moon,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Sun,
   User,
@@ -1165,6 +1166,7 @@ export default function ProductionPwaPage() {
                 id="production-operator-name"
                 name="username"
                 type="text"
+                autoComplete="username"
                 value={loginUsername}
                 onChange={(e) => setLoginUsername(e.target.value)}
                 placeholder="Ex: ronaldo, paulo, ivan, bancada"
@@ -1186,7 +1188,7 @@ export default function ProductionPwaPage() {
                 id="production-workshop-pin"
                 name="pin"
                 type="password"
-                autoFocus
+                autoComplete="current-password"
                 required
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value)}
@@ -1266,65 +1268,71 @@ export default function ProductionPwaPage() {
           }`}
         >
           <div className="h-[2px] w-full bg-gradient-to-r from-cyan-400 via-emerald-400 to-indigo-500" />
-          <div className="max-w-[1840px] mx-auto px-3 sm:px-5 py-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
+          <div className="max-w-[1840px] mx-auto px-3 sm:px-5 py-2 flex items-center justify-between gap-2 overflow-hidden">
+            {/* Esquerda: Marca e status enxuto sem colisão no celular */}
+            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => setShowPwaModal(true)}
-                className="w-8 h-8 rounded-xl bg-gradient-to-tr from-cyan-500 to-emerald-500 flex items-center justify-center shadow-md shrink-0 cursor-pointer active:scale-95"
-                title="Recursos do App da Marcenaria (Instalar, Tela Sempre Acesa, Som)"
+                className="w-9 h-9 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-tr from-cyan-500 to-emerald-500 flex items-center justify-center shadow-md shrink-0 cursor-pointer active:scale-95"
+                title="Recursos do App da Marcenaria (Tema, Tela Sempre Acesa, Som, Link e Instalar)"
               >
                 <Wrench className="w-4 h-4 text-slate-950" />
               </button>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                   <span className="font-black text-white text-sm sm:text-base truncate">
-                    {boardTitle}
+                    <span className="sm:hidden">Marcenaria CNC</span>
+                    <span className="hidden sm:inline">{boardTitle}</span>
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 font-black text-[10px] uppercase">
+                  <span className="hidden lg:inline-flex px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 font-black text-[10px] uppercase shrink-0">
                     Marcenaria PWA
                   </span>
-                  <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono font-bold text-emerald-300">
+                  <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono font-bold text-emerald-300 shrink-0">
                     v{siteConfig.version}
                   </span>
                 </div>
-                <div className="flex items-center gap-2 text-[10px] sm:text-[11px] text-slate-300">
+                <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-slate-300 truncate">
                   {isOnline ? (
-                    <span className="inline-flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      <span>{lastSyncTimeStr ? `Ao Vivo • Sync ${lastSyncTimeStr}` : "Conectado"}</span>
+                    <span className="inline-flex items-center gap-1 truncate">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                      <span className="sm:hidden">Ao Vivo</span>
+                      <span className="hidden sm:inline">
+                        {lastSyncTimeStr ? `Ao Vivo • Sync ${lastSyncTimeStr}` : "Conectado"}
+                      </span>
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 text-amber-300 font-bold">
-                      <WifiOff className="w-3 h-3" />
+                    <span className="inline-flex items-center gap-1 text-amber-300 font-bold truncate">
+                      <WifiOff className="w-3 h-3 shrink-0" />
                       <span>Offline (Cache Local)</span>
                     </span>
                   )}
                   {wakeLockActive && (
-                    <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 font-black text-[9px]">
-                      💡 Tela Acesa
+                    <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 font-black text-[9px] shrink-0">
+                      💡 Acesa
                     </span>
                   )}
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            {/* Direita: Somente 4 controles essenciais no mobile; completo no lg+ */}
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={toggleCleanTopMode}
-                className="px-2.5 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-cyan-300 border border-cyan-500/40 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                className="hidden lg:inline-flex px-2.5 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-cyan-300 border border-cyan-500/40 text-xs font-extrabold items-center gap-1.5 cursor-pointer"
                 title="Ocultar cabeçalho e barra de filtros para focar no Kanban"
               >
                 <EyeOff className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Sem Topo</span>
+                <span>Sem Topo</span>
               </button>
 
               {canNativeFullscreen && (
                 <button
                   type="button"
                   onClick={toggleNativeFullscreen}
-                  className={`p-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                  className={`hidden lg:inline-flex p-2 rounded-xl border text-xs font-bold cursor-pointer ${
                     isNativeFullscreen
                       ? "bg-amber-500 text-slate-950 border-amber-300"
                       : "bg-slate-800/90 text-slate-200 border-slate-700 hover:text-white"
@@ -1338,16 +1346,22 @@ export default function ProductionPwaPage() {
               <button
                 type="button"
                 onClick={() => setShowPwaModal(true)}
-                className="px-2.5 py-1.5 rounded-xl bg-cyan-600/25 hover:bg-cyan-600/40 text-cyan-200 border border-cyan-400/40 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 p-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-cyan-600/25 hover:bg-cyan-600/40 text-cyan-200 border border-cyan-400/40 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                title="Menu Mobile, Tema, Tela Acesa, Som e App PWA"
               >
-                {installPrompt ? <Download className="w-3.5 h-3.5 text-emerald-300" /> : <Smartphone className="w-3.5 h-3.5" />}
-                <span className="hidden sm:inline">{installPrompt ? "Instalar App" : "PWA"}</span>
+                <SlidersHorizontal className="w-3.5 h-3.5 lg:hidden shrink-0" />
+                {installPrompt ? (
+                  <Download className="w-3.5 h-3.5 text-emerald-300 hidden lg:block shrink-0" />
+                ) : (
+                  <Smartphone className="w-3.5 h-3.5 hidden lg:block shrink-0" />
+                )}
+                <span className="hidden lg:inline">{installPrompt ? "Instalar App" : "PWA"}</span>
               </button>
 
               <button
                 type="button"
                 onClick={toggleWakeLock}
-                className={`p-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                className={`hidden lg:inline-flex p-2 rounded-xl border text-xs font-bold cursor-pointer ${
                   wakeLockActive
                     ? "bg-amber-500 text-slate-950 border-amber-300"
                     : "bg-slate-800/90 text-slate-300 border-slate-700"
@@ -1360,7 +1374,7 @@ export default function ProductionPwaPage() {
               <button
                 type="button"
                 onClick={() => setSoundEnabled((p) => !p)}
-                className={`p-2 rounded-xl border text-xs cursor-pointer ${
+                className={`hidden lg:inline-flex p-2 rounded-xl border text-xs cursor-pointer ${
                   soundEnabled
                     ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
                     : "bg-slate-800/90 text-slate-400 border-slate-700"
@@ -1373,7 +1387,7 @@ export default function ProductionPwaPage() {
               <button
                 type="button"
                 onClick={toggleTheme}
-                className={`admin-theme-toggle-btn px-2.5 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                className={`admin-theme-toggle-btn hidden lg:inline-flex px-2.5 py-1.5 rounded-xl border text-xs font-extrabold items-center gap-1.5 cursor-pointer transition-all ${
                   theme === "light"
                     ? "bg-indigo-50 hover:bg-indigo-100 border-indigo-300 text-indigo-950"
                     : "bg-slate-800/90 hover:bg-slate-700 border-slate-700 text-slate-200"
@@ -1383,12 +1397,12 @@ export default function ProductionPwaPage() {
                 {theme === "light" ? (
                   <>
                     <Moon className="w-3.5 h-3.5 text-indigo-700" />
-                    <span className="hidden md:inline text-indigo-950">Escuro</span>
+                    <span className="hidden xl:inline text-indigo-950">Escuro</span>
                   </>
                 ) : (
                   <>
                     <Sun className="w-3.5 h-3.5 text-amber-400" />
-                    <span className="hidden md:inline">Claro</span>
+                    <span className="hidden xl:inline">Claro</span>
                   </>
                 )}
               </button>
@@ -1396,7 +1410,7 @@ export default function ProductionPwaPage() {
               <button
                 type="button"
                 onClick={() => loadProductionOrders()}
-                className="p-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
+                className="hidden sm:inline-flex p-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
                 title="Atualizar fila de produção agora"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isLoadingOrders ? "animate-spin text-cyan-400" : ""}`} />
@@ -1405,7 +1419,7 @@ export default function ProductionPwaPage() {
               <button
                 type="button"
                 onClick={handleCopyMarcenariaLink}
-                className={`px-2.5 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                className={`min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 p-2 sm:px-2.5 sm:py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
                   copiedPageLink
                     ? "bg-emerald-500/25 border-emerald-400 text-emerald-200"
                     : "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-400/40 text-cyan-200"
@@ -1419,11 +1433,11 @@ export default function ProductionPwaPage() {
               <button
                 type="button"
                 onClick={() => setShowUsersModal(true)}
-                className="px-2.5 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/50 text-indigo-200 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer transition-all"
+                className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/50 text-indigo-200 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer transition-all"
                 title={`Logado como ${operatorName} (${currentUsername}) — Clique para trocar, copiar link ou gerenciar logins Google`}
               >
                 <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                <span className="max-w-[115px] truncate">{operatorName.split(" ")[0]}</span>
+                <span className="max-w-[74px] sm:max-w-[115px] truncate">{operatorName.split(" ")[0]}</span>
               </button>
 
               {canOpenAdmin && (
@@ -1431,15 +1445,15 @@ export default function ProductionPwaPage() {
                   <a
                     href="/admin/acessos"
                     target="_blank"
-                    className="px-2.5 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-xs font-extrabold inline-flex items-center gap-1"
+                    className="hidden lg:inline-flex px-2.5 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-xs font-extrabold items-center gap-1"
                     title="Abrir tela dedicada para criar Logins de Acesso com Google (/admin/acessos)"
                   >
                     <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden lg:inline">Acessos Google</span>
+                    <span className="hidden xl:inline">Acessos Google</span>
                   </a>
                   <a
                     href="/admin?tab=orders"
-                    className="px-2.5 py-1.5 rounded-xl bg-indigo-600/35 hover:bg-indigo-600/50 border border-indigo-400/50 text-white text-xs font-extrabold inline-flex items-center gap-1"
+                    className="hidden lg:inline-flex px-2.5 py-1.5 rounded-xl bg-indigo-600/35 hover:bg-indigo-600/50 border border-indigo-400/50 text-white text-xs font-extrabold items-center gap-1"
                     title="Voltar para o Painel do Escritório (/admin)"
                   >
                     <ExternalLink className="w-3.5 h-3.5 pwa-keep-white" />
@@ -1451,7 +1465,7 @@ export default function ProductionPwaPage() {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="p-2 sm:px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 p-2 sm:px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
                 title="Sair / Trocar usuário de login"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -1589,6 +1603,64 @@ export default function ProductionPwaPage() {
             )}
 
             <div className="space-y-2 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    loadProductionOrders();
+                    setShowPwaModal(false);
+                  }}
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 hover:border-cyan-500/40 text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-4 h-4 text-cyan-400 ${isLoadingOrders ? "animate-spin" : ""}`} />
+                  <span>Atualizar Fila</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 hover:border-indigo-500/40 text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {theme === "light" ? (
+                    <>
+                      <Moon className="w-4 h-4 text-indigo-400" />
+                      <span>Tema Escuro</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sun className="w-4 h-4 text-amber-400" />
+                      <span>Tema Claro</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleCleanTopMode();
+                    setShowPwaModal(false);
+                  }}
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 hover:border-cyan-500/40 text-cyan-200 font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <EyeOff className="w-4 h-4" />
+                  <span>{cleanTopMode ? "Mostrar Topo" : "Modo Sem Topo"}</span>
+                </button>
+
+                {canNativeFullscreen && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleNativeFullscreen();
+                      setShowPwaModal(false);
+                    }}
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 hover:border-amber-400/40 text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {isNativeFullscreen ? <Minimize className="w-4 h-4 text-amber-400" /> : <Maximize className="w-4 h-4 text-amber-400" />}
+                    <span>{isNativeFullscreen ? "Sair Tela Cheia" : "Tela Cheia"}</span>
+                  </button>
+                )}
+              </div>
+
               <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
                 <span className="font-bold text-white inline-flex items-center gap-2">
                   <Zap className="w-4 h-4 text-amber-400" />
@@ -1624,6 +1696,26 @@ export default function ProductionPwaPage() {
                   {soundEnabled ? "ATIVO" : "OFF"}
                 </button>
               </div>
+
+              {canOpenAdmin && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <a
+                    href="/admin/acessos"
+                    target="_blank"
+                    className="min-h-[42px] px-3 py-2 rounded-xl bg-emerald-600/20 border border-emerald-400/45 text-emerald-200 font-extrabold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Acessos Google</span>
+                  </a>
+                  <a
+                    href="/admin?tab=orders"
+                    className="min-h-[42px] px-3 py-2 rounded-xl bg-indigo-600/25 border border-indigo-400/45 text-indigo-200 font-extrabold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    <span>Painel Escritório</span>
+                  </a>
+                </div>
+              )}
             </div>
           </div>
         </div>

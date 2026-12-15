@@ -94,7 +94,8 @@ export const StickyBottomBar: React.FC<StickyBottomBarProps> = ({
             {isLastStep ? (
               <>
                 <ShoppingCart className="w-4 h-4 mr-1.5 shrink-0" />
-                <span>Adicionar ao Carrinho</span>
+                <span className="sm:hidden">Ao Carrinho</span>
+                <span className="hidden sm:inline">Adicionar ao Carrinho</span>
               </>
             ) : (
               <>

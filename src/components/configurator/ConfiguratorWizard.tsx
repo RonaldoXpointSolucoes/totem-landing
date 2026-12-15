@@ -1508,14 +1508,16 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
         {/* Topo: Identificação Enxuta + Cardápio Digital dos Passos */}
         <div className="space-y-2 mb-2 sm:mb-3 shrink-0">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-black text-[#0071e3] uppercase tracking-wider">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[11px] font-black text-[#0071e3] uppercase tracking-wider whitespace-nowrap">
                 Configurador Pro
               </span>
-              <span className="text-slate-300 dark:text-slate-700">•</span>
-              <span className="text-xs text-slate-500 font-medium">Gabinete Industrial de Autoatendimento</span>
+              <span className="hidden sm:inline text-slate-300 dark:text-slate-700">•</span>
+              <span className="hidden sm:inline text-xs text-slate-500 font-medium">
+                Gabinete Industrial de Autoatendimento
+              </span>
               {editingItem && (
-                <Badge variant="warning" className="text-[10px]">
+                <Badge variant="warning" className="text-[10px] shrink-0">
                   Editando Item
                 </Badge>
               )}
@@ -1547,7 +1549,7 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
           </div>
 
           {/* Barra de Categorias / Passos Adaptativa */}
-          <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar p-1 rounded-2xl bg-white/80 dark:bg-slate-900/80 border border-black/10 dark:border-slate-800 backdrop-blur-md shadow-sm">
+          <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar scroll-px-3 p-1 rounded-2xl bg-white/80 dark:bg-slate-900/80 border border-black/10 dark:border-slate-800 backdrop-blur-md shadow-sm">
             {CONFIG_STEPS.map((s, idx) => {
               const Icon = s.icon;
               const isActive = idx === activeStepIndex;
@@ -1559,7 +1561,7 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                   key={s.id}
                   type="button"
                   onClick={() => handleClickStepperPill(s.id)}
-                  className={`flex items-center gap-2 py-1.5 px-2.5 sm:px-3 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                  className={`min-h-[34px] flex items-center gap-1.5 sm:gap-2 py-1.5 px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold transition-all shrink-0 whitespace-nowrap cursor-pointer ${
                     isActive
                       ? "bg-[#0071e3] text-white shadow-md shadow-blue-500/25 ring-2 ring-[#0071e3]/30"
                       : isPreviewOnly
@@ -1857,8 +1859,8 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                       <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
                         ✓ Direto da Fábrica • Economize +50%
                       </span>
-                      <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate">
-                        Furação CNC grátis para suas peças · Envio Brasil
+                      <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 leading-snug">
+                        Furação CNC grátis + Envio p/ todo o Brasil
                       </p>
                     </div>
                   </div>
