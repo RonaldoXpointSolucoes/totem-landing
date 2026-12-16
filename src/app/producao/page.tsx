@@ -52,6 +52,8 @@ import { ProductionWorkshopUserPublic } from "@/lib/production/productionUsers";
 import { ProductionKanbanBoard } from "@/components/production/ProductionKanbanBoard";
 import { ProductionUsersModal } from "@/components/production/ProductionUsersModal";
 import type { ManualProductionCardPayload } from "@/components/production/ProductionCreateCardModal";
+import { extractProductionCardSummary } from "@/lib/production/cabinetVisuals";
+import type { CutFileLibraryItem } from "@/lib/production/cutFileLibraryTypes";
 
 const OFFLINE_CACHE_KEY = "totem_production_orders_offline_cache_v1";
 const OPERATOR_STORAGE_KEY = "totem_production_operator_name";
@@ -79,6 +81,7 @@ export default function ProductionPwaPage() {
     filterFactoryVisibleColumns(PRODUCTION_STAGE_COLUMNS)
   );
   const [teamMembers, setTeamMembers] = useState<ProductionTeamMember[]>([]);
+  const [cutFileLibrary, setCutFileLibrary] = useState<CutFileLibraryItem[]>([]);
 
   const [loginUsername, setLoginUsername] = useState("ronaldo");
   const [pinInput, setPinInput] = useState("");
@@ -164,13 +167,16 @@ export default function ProductionPwaPage() {
     incDel: boolean,
     cols?: ProductionStageColumnDef[],
     title?: string,
-    team?: ProductionTeamMember[]
+    team?: ProductionTeamMember[],
+    lib?: CutFileLibraryItem[]
   ) => {
     try {
       return JSON.stringify({
         incDel,
         delivCount,
         title,
+        libLen: (lib || []).length,
+        libUp: (lib || [])[0]?.updatedAt || "",
         cols: (cols || []).map(
           (c, i) =>
             `${i}:${c.key}:${c.title}:${c.shortTitle || ""}:${c.subtitle || ""}:${c.colorPreset || ""}:${c.wipLimit ?? ""}:${c.collapsed ? "1" : "0"}`
@@ -184,6 +190,8 @@ export default function ProductionPwaPage() {
           so: o.delivery_address?.executionOrder?.sortOrder,
           cs: o.delivery_address?.executionOrder?.cardStatus,
           csn: o.delivery_address?.executionOrder?.cardStatusNote,
+          mpl: o.delivery_address?.executionOrder?.manualPredictedLocal,
+          mpa: o.delivery_address?.executionOrder?.manualPredictedAt,
           paid: o.is_payment_confirmed,
           up: o.delivery_address?.executionOrder?.updatedAt,
           sh: o.delivery_address?.executionOrder?.stageHistory?.length,
@@ -264,6 +272,12 @@ export default function ProductionPwaPage() {
       if (Array.isArray(json.teamMembers)) {
         setTeamMembers(json.teamMembers);
       }
+      const nextLibrary: CutFileLibraryItem[] = Array.isArray(json.cutFileLibrary)
+        ? json.cutFileLibrary
+        : cutFileLibrary;
+      if (Array.isArray(json.cutFileLibrary)) {
+        setCutFileLibrary(json.cutFileLibrary);
+      }
       if (typeof json.deliveredCount === "number") setDeliveredCount(json.deliveredCount);
 
       if (knownIdsRef.current.size > 0 && list.length > 0 && soundEnabled) {
@@ -287,7 +301,8 @@ export default function ProductionPwaPage() {
         incDeliv,
         nextCols,
         nextBoardTitle,
-        nextTeam
+        nextTeam,
+        nextLibrary
       );
       if (!isSilent || forceApply || nextSig !== signatureRef.current) {
         signatureRef.current = nextSig;
@@ -855,12 +870,21 @@ export default function ProductionPwaPage() {
     const fileArr = Array.from(files || []);
     if (!targetOrder || fileArr.length === 0) return;
 
+    const cardSum = extractProductionCardSummary(targetOrder);
+    const firstIt = cardSum.itemsSummary[0];
+
     const uploaded: any[] = [];
     for (const file of fileArr) {
       const fd = new FormData();
       fd.append("file", file);
       fd.append("fileCategory", "cut_file");
+      fd.append("orderId", targetOrder.$id || "");
       fd.append("orderNumber", targetOrder.order_number || "OP");
+      fd.append("customerName", targetOrder.customer_name || "");
+      fd.append("cabinetName", firstIt?.cabinetName || "");
+      fd.append("colorName", firstIt?.color.label || "");
+      fd.append("monitorName", firstIt?.monitorShortLabel || "");
+      fd.append("printerName", firstIt?.printerShortLabel || "");
       fd.append("operatorName", operatorName || "Marcenaria CNC");
       fd.append("caption", file.name);
       const res = await fetch("/api/production/media", { method: "POST", body: fd });
@@ -884,6 +908,7 @@ export default function ProductionPwaPage() {
       : [];
     const nextCutFiles = [...uploaded, ...prevCutFiles];
 
+    mutationEpochRef.current += 1;
     const resPatch = await fetch(`/api/production/orders/${orderId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -895,12 +920,225 @@ export default function ProductionPwaPage() {
     const jsonPatch = await resPatch.json();
     if (jsonPatch.ok && jsonPatch.order) {
       setOrders((curr) => curr.map((o) => (o.$id === orderId ? jsonPatch.order : o)));
+      if (Array.isArray(jsonPatch.cutFileLibrary)) {
+        setCutFileLibrary(jsonPatch.cutFileLibrary);
+      }
       setFeedbackMsg({
         type: "ok",
-        text: `📐 ${uploaded.length} arquivo(s) de corte salvo(s) no card #${targetOrder.order_number}!`,
+        text: `📐 ${uploaded.length} arquivo(s) salvo(s) no card e indexado(s) na Coleção CNC!`,
       });
       setTimeout(() => setFeedbackMsg(null), 3500);
     }
+  };
+
+  const handleUploadCutFilesToLibrary = async (
+    files: FileList | File[],
+    targetOrderId?: string | null
+  ) => {
+    if (targetOrderId) {
+      await handleUploadCutFiles(targetOrderId, files);
+      return;
+    }
+    const fileArr = Array.from(files || []);
+    if (fileArr.length === 0) return;
+    let addedCount = 0;
+    for (const file of fileArr) {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("fileCategory", "cut_file");
+      fd.append("orderNumber", "COLECAO");
+      fd.append("operatorName", operatorName || "Marcenaria CNC");
+      fd.append("caption", file.name);
+      const res = await fetch("/api/production/media", { method: "POST", body: fd });
+      const json = await res.json();
+      if (json.ok && json.attachment) {
+        addedCount++;
+      }
+    }
+    if (addedCount > 0) {
+      const libRes = await fetch("/api/production/cut-files/library", { cache: "no-store" });
+      const libJson = await libRes.json();
+      if (libJson.ok && Array.isArray(libJson.items)) {
+        setCutFileLibrary(libJson.items);
+      }
+      setFeedbackMsg({
+        type: "ok",
+        text: `📚 ${addedCount} arquivo(s) analisado(s) e adicionado(s) à Coleção CNC!`,
+      });
+      setTimeout(() => setFeedbackMsg(null), 3500);
+    }
+  };
+
+  const handleRemoveCutFile = async (orderId: string, cutFileId: string) => {
+    const targetOrder = orders.find((o) => o.$id === orderId);
+    if (!targetOrder) return;
+
+    const prevSnapshot = orders;
+    const rawExec = targetOrder.delivery_address?.executionOrder || {};
+    const prevCuts: any[] = Array.isArray(rawExec.cutFiles) ? rawExec.cutFiles : [];
+    const prevAtts: any[] = Array.isArray(rawExec.attachments) ? rawExec.attachments : [];
+
+    const matchesTarget = (cf: any) => {
+      if (!cf) return false;
+      const candidateId = String(
+        cf.id || `${cf.fileName || cf.caption || "arquivo-corte.dxf"}_${cf.createdAt || ""}`
+      );
+      return (
+        candidateId === cutFileId ||
+        String(cf.storageFileId || "") === cutFileId ||
+        String(cf.fileName || "") === cutFileId
+      );
+    };
+
+    const nextCuts = prevCuts.filter((cf) => !matchesTarget(cf));
+    const nextAtts = prevAtts.filter(
+      (att) =>
+        !(
+          (att?.category === "cut_file" || att?.type === "cut_file") &&
+          matchesTarget(att)
+        )
+    );
+    const attsChanged = nextAtts.length !== prevAtts.length;
+
+    mutationEpochRef.current += 1;
+    setOrders((curr) =>
+      curr.map((o) =>
+        o.$id === orderId
+          ? {
+              ...o,
+              delivery_address: {
+                ...(o.delivery_address || {}),
+                executionOrder: {
+                  ...(o.delivery_address?.executionOrder || {}),
+                  cutFiles: nextCuts,
+                  ...(attsChanged ? { attachments: nextAtts } : {}),
+                },
+              },
+            }
+          : o
+      )
+    );
+
+    try {
+      const res = await fetch(`/api/production/orders/${orderId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          executionOrderPatch: {
+            cutFiles: nextCuts,
+            ...(attsChanged ? { attachments: nextAtts } : {}),
+          },
+          operatorName,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setOrders(prevSnapshot);
+        setFeedbackMsg({
+          type: "error",
+          text: json.error || "Não foi possível remover o arquivo de corte.",
+        });
+        setTimeout(() => setFeedbackMsg(null), 4000);
+        return;
+      }
+      if (json.order) {
+        setOrders((curr) => curr.map((o) => (o.$id === orderId ? json.order : o)));
+      }
+      setFeedbackMsg({
+        type: "ok",
+        text: "🗑️ Arquivo de corte removido deste card!",
+      });
+      setTimeout(() => setFeedbackMsg(null), 3200);
+    } catch {
+      setOrders(prevSnapshot);
+      setFeedbackMsg({
+        type: "error",
+        text: "Falha de conexão ao remover arquivo de corte.",
+      });
+      setTimeout(() => setFeedbackMsg(null), 4000);
+    }
+  };
+
+  const handleAttachLibraryCutFile = async (
+    orderId: string,
+    libraryItem: CutFileLibraryItem
+  ) => {
+    mutationEpochRef.current += 1;
+    const res = await fetch("/api/production/cut-files/library", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "attach_to_order",
+        orderId,
+        libraryItemId: libraryItem.id,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      const msg = json.error || "Não foi possível vincular o arquivo ao card.";
+      setFeedbackMsg({ type: "error", text: msg });
+      setTimeout(() => setFeedbackMsg(null), 4500);
+      throw new Error(msg);
+    }
+    if (json.order) {
+      setOrders((curr) => curr.map((o) => (o.$id === orderId ? json.order : o)));
+    }
+    if (Array.isArray(json.cutFileLibrary)) {
+      setCutFileLibrary(json.cutFileLibrary);
+    }
+    setFeedbackMsg({
+      type: "ok",
+      text: `📐 Arquivo "${libraryItem.fileName}" vinculado ao card!`,
+    });
+    setTimeout(() => setFeedbackMsg(null), 3500);
+  };
+
+  const handleUpdateCutFileLibraryItem = async (
+    id: string,
+    patch: Partial<CutFileLibraryItem>
+  ) => {
+    const res = await fetch("/api/production/cut-files/library", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, patch }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      const msg = json.error || "Falha ao salvar alterações na coleção.";
+      setFeedbackMsg({ type: "error", text: msg });
+      setTimeout(() => setFeedbackMsg(null), 4500);
+      throw new Error(msg);
+    }
+    if (Array.isArray(json.items)) {
+      setCutFileLibrary(json.items);
+    }
+    setFeedbackMsg({
+      type: "ok",
+      text: "✅ Ficha técnica do arquivo atualizada na Coleção CNC!",
+    });
+    setTimeout(() => setFeedbackMsg(null), 3000);
+  };
+
+  const handleDeleteCutFileLibraryItem = async (id: string) => {
+    const res = await fetch(
+      `/api/production/cut-files/library?id=${encodeURIComponent(id)}`,
+      { method: "DELETE" }
+    );
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      const msg = json.error || "Falha ao remover arquivo da coleção.";
+      setFeedbackMsg({ type: "error", text: msg });
+      setTimeout(() => setFeedbackMsg(null), 4500);
+      throw new Error(msg);
+    }
+    if (Array.isArray(json.items)) {
+      setCutFileLibrary(json.items);
+    }
+    setFeedbackMsg({
+      type: "ok",
+      text: "🗑️ Arquivo removido da Coleção CNC.",
+    });
+    setTimeout(() => setFeedbackMsg(null), 3000);
   };
 
   const handleSaveColumns = async (
@@ -1736,6 +1974,12 @@ export default function ProductionPwaPage() {
             onSaveMetadata={handleSaveMetadata}
             onQuickEditItemSpecs={handleQuickEditItemSpecs}
             onUploadCutFiles={handleUploadCutFiles}
+            onRemoveCutFile={handleRemoveCutFile}
+            cutFileLibrary={cutFileLibrary}
+            onUploadCutFilesToLibrary={handleUploadCutFilesToLibrary}
+            onAttachLibraryCutFile={handleAttachLibraryCutFile}
+            onUpdateCutFileLibraryItem={handleUpdateCutFileLibraryItem}
+            onDeleteCutFileLibraryItem={handleDeleteCutFileLibraryItem}
             onTimerAction={handleTimerAction}
             onUpdateAssignees={handleUpdateAssignees}
             onSaveTeamMembers={handleSaveTeamMembers}

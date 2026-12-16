@@ -39,6 +39,10 @@ import { appendProductionAuditLogs } from "@/lib/production/productionAuditServe
 import { publishProductionRealtimeEvent } from "@/lib/production/productionRealtimeHub";
 import { resolveOdooStageIdForProductionStage } from "@/lib/odoo/odooStageMap";
 import { logEcosystemEvent } from "@/lib/logging/ecosystemLogger";
+import {
+  loadCutFileLibrary,
+  syncOrderCutFilesIntoLibrary,
+} from "@/lib/production/cutFileLibraryServer";
 
 function safeParseJson(raw: unknown): Record<string, any> {
   if (!raw) return {};
@@ -1132,6 +1136,14 @@ export async function PATCH(
       }
     } catch {}
 
+    let updatedCutFileLibrary = undefined;
+    if (Array.isArray(body?.executionOrderPatch?.cutFiles)) {
+      try {
+        await syncOrderCutFilesIntoLibrary(updatedMergedOrder, operatorName);
+        updatedCutFileLibrary = await loadCutFileLibrary({ forceRefresh: true });
+      } catch {}
+    }
+
     const sanitized = sanitizeOrderForProduction(updatedMergedOrder, activeColumns);
 
     const primaryAudit = auditEntries[0];
@@ -1156,6 +1168,7 @@ export async function PATCH(
       message: "Atualizado na linha de produção!",
       stage: sanitized.production_stage,
       order: sanitized,
+      ...(updatedCutFileLibrary ? { cutFileLibrary: updatedCutFileLibrary } : {}),
     });
   } catch (error: any) {
     return NextResponse.json(

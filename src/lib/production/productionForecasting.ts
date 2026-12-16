@@ -44,6 +44,7 @@ export interface OrderForecastResult {
   predictedAtIso: string;
   pessimisticAtIso: string;
   predictedShortLabel: string;
+  cardBadgeLabel?: string;
   windowShortLabel: string;
   confidenceScorePct: number;
   riskLevel: DeliveryRiskLevel;
@@ -53,6 +54,13 @@ export interface OrderForecastResult {
   hasActiveTimer: boolean;
   hasWorkStarted: boolean;
   assignedMemberNames: string[];
+  isManualOverride?: boolean;
+  manualPredictedLocal?: string | null;
+  predictedTimeLabel?: string | null;
+  manualPredictedNote?: string | null;
+  manualPredictedBy?: string | null;
+  autoPredictedAtIso?: string;
+  autoPredictedShortLabel?: string;
 }
 
 export interface TeamMemberProductivityStat {
@@ -188,6 +196,81 @@ export function formatForecastDateLabel(iso: string, nowMs = Date.now()): string
     .slice(0, 3);
   const capWeekday = weekday.charAt(0).toUpperCase() + weekday.slice(1);
   return `${capWeekday} ${ddmm}`;
+}
+
+function resolveManualPredictionDisplay(
+  exec?: Record<string, any> | null,
+  nowMs = Date.now()
+): {
+  manualIso: string;
+  manualLocal: string;
+  timeLabel: string;
+  shortLabel: string;
+  cardBadgeLabel: string;
+  note: string | null;
+  by: string | null;
+} | null {
+  if (!exec || typeof exec !== "object") return null;
+  const rawLocal = String(exec.manualPredictedLocal || "").trim();
+  const rawIso = String(exec.manualPredictedAt || "").trim();
+  if (!rawLocal && !rawIso) return null;
+
+  let ymd = "";
+  let hm = "17:00";
+  let parsedDate: Date | null = null;
+
+  const localMatch = rawLocal.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
+  if (localMatch) {
+    ymd = localMatch[1];
+    hm = localMatch[2];
+    parsedDate = new Date(`${ymd}T${hm}:00`);
+  } else if (rawIso) {
+    const d = new Date(rawIso);
+    if (!Number.isNaN(d.getTime())) {
+      parsedDate = d;
+      const yyyy = d.getFullYear();
+      const mm = String(d.getMonth() + 1).padStart(2, "0");
+      const dd = String(d.getDate()).padStart(2, "0");
+      const hh = String(d.getHours()).padStart(2, "0");
+      const mi = String(d.getMinutes()).padStart(2, "0");
+      ymd = `${yyyy}-${mm}-${dd}`;
+      hm = `${hh}:${mi}`;
+    }
+  }
+
+  if (!ymd || !parsedDate || Number.isNaN(parsedDate.getTime())) return null;
+
+  const dayDate = new Date(`${ymd}T12:00:00`);
+  const today = new Date(nowMs);
+  today.setHours(0, 0, 0, 0);
+  const targetDay = new Date(dayDate);
+  targetDay.setHours(0, 0, 0, 0);
+  const diffDays = Math.round((targetDay.getTime() - today.getTime()) / 86_400_000);
+  const ddmm = dayDate.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+
+  let dayCompact = "";
+  if (diffDays === 0) {
+    dayCompact = "Hoje";
+  } else if (diffDays === 1) {
+    dayCompact = "Amanhã";
+  } else {
+    const weekday = dayDate
+      .toLocaleDateString("pt-BR", { weekday: "short" })
+      .replace(".", "")
+      .slice(0, 3);
+    const capW = weekday.charAt(0).toUpperCase() + weekday.slice(1);
+    dayCompact = `${capW} ${ddmm}`;
+  }
+
+  return {
+    manualIso: rawIso || parsedDate.toISOString(),
+    manualLocal: `${ymd}T${hm}`,
+    timeLabel: hm,
+    shortLabel: `${dayCompact} às ${hm}`,
+    cardBadgeLabel: `${dayCompact} • ${hm}`,
+    note: exec.manualPredictedNote ? String(exec.manualPredictedNote) : null,
+    by: exec.manualPredictedBy ? String(exec.manualPredictedBy) : null,
+  };
 }
 
 /**
@@ -518,8 +601,16 @@ export function computeWorkshopForecastAndTeamIntel(
     const p80Hours = Math.max(p50Hours, trials[Math.floor(trials.length * 0.8)] ?? clockHours * 1.3);
 
     const optimisticAt = advanceBusinessHours(nowMs, p20Hours);
-    const predictedAt = advanceBusinessHours(nowMs, p50Hours);
+    const autoPredictedAt = advanceBusinessHours(nowMs, p50Hours);
     const pessimisticAt = advanceBusinessHours(nowMs, p80Hours);
+
+    const manualOverride = resolveManualPredictionDisplay(
+      ord.delivery_address?.executionOrder,
+      nowMs
+    );
+    const predictedAt = manualOverride
+      ? new Date(manualOverride.manualIso)
+      : autoPredictedAt;
 
     const dueMs = new Date(`${trace.dueDateIso}T18:00:00`).getTime();
     const diffPredictedVsDueHours = Number.isNaN(dueMs)
@@ -527,8 +618,11 @@ export function computeWorkshopForecastAndTeamIntel(
       : (predictedAt.getTime() - dueMs) / 3_600_000;
 
     let riskLevel: DeliveryRiskLevel = "no_prazo";
-    let riskLabel = "No Prazo (P50)";
-    if (trace.isOverdue || diffPredictedVsDueHours > 24) {
+    let riskLabel = manualOverride ? "Agendado Manualmente" : "No Prazo (P50)";
+    if (manualOverride && predictedAt.getTime() < nowMs - 60_000) {
+      riskLevel = "atrasado_critico";
+      riskLabel = "Horário Previsto Vencido";
+    } else if (trace.isOverdue || diffPredictedVsDueHours > 24) {
       riskLevel = "atrasado_critico";
       riskLabel = trace.isOverdue ? `Atrasado (${trace.overdueDays}d)` : "Risco Crítico SLA";
     } else if (diffPredictedVsDueHours > 0) {
@@ -540,18 +634,24 @@ export function computeWorkshopForecastAndTeamIntel(
     }
 
     // Score de confiança baseado em cobertura de timers, equipe alocada e ausência de travas
-    let confidenceScorePct = 78;
-    if (timerStats.isRunning || timerStats.sessions.length > 0) confidenceScorePct += 10;
-    if (assignedMembersList.length > 0) confidenceScorePct += 6;
-    if (stageCalibrations[safeStartIdx]?.sampleCount >= 3) confidenceScorePct += 4;
-    if (isBlockedHold) confidenceScorePct -= 22;
-    else if (hasTechIncident) confidenceScorePct -= 16;
-    if (totalQueueWaitHours > 18) confidenceScorePct -= 7;
-    confidenceScorePct = Math.max(42, Math.min(97, Math.round(confidenceScorePct)));
+    let confidenceScorePct = manualOverride ? 98 : 78;
+    if (!manualOverride) {
+      if (timerStats.isRunning || timerStats.sessions.length > 0) confidenceScorePct += 10;
+      if (assignedMembersList.length > 0) confidenceScorePct += 6;
+      if (stageCalibrations[safeStartIdx]?.sampleCount >= 3) confidenceScorePct += 4;
+      if (isBlockedHold) confidenceScorePct -= 22;
+      else if (hasTechIncident) confidenceScorePct -= 16;
+      if (totalQueueWaitHours > 18) confidenceScorePct -= 7;
+      confidenceScorePct = Math.max(42, Math.min(97, Math.round(confidenceScorePct)));
+    }
 
     const currentColModel = calibMap.get(trace.currentStageKey);
     let primaryDriver = "Fluxo normal de produção";
-    if (isBlockedHold) {
+    if (manualOverride) {
+      primaryDriver = `Data/hora fixada manualmente${
+        manualOverride.by ? ` por ${manualOverride.by}` : ""
+      }${manualOverride.note ? ` — "${manualOverride.note}"` : ""}`;
+    } else if (isBlockedHold) {
       primaryDriver = "Aguardando cliente / insumo (+16h úteis de trava)";
     } else if (hasTechIncident) {
       primaryDriver = "Ocorrência técnica registrada impactando ciclo";
@@ -562,6 +662,8 @@ export function computeWorkshopForecastAndTeamIntel(
     } else if (timerStats.isRunning) {
       primaryDriver = `Em execução ativa no cronômetro (${Math.round(activeElapsedHours * 10) / 10}h apontadas)`;
     }
+
+    const autoShort = formatForecastDateLabel(autoPredictedAt.toISOString(), nowMs);
 
     const res: OrderForecastResult = {
       orderId: ord.$id,
@@ -574,7 +676,10 @@ export function computeWorkshopForecastAndTeamIntel(
       optimisticAtIso: optimisticAt.toISOString(),
       predictedAtIso: predictedAt.toISOString(),
       pessimisticAtIso: pessimisticAt.toISOString(),
-      predictedShortLabel: formatForecastDateLabel(predictedAt.toISOString(), nowMs),
+      predictedShortLabel: manualOverride ? manualOverride.shortLabel : autoShort,
+      cardBadgeLabel: manualOverride
+        ? manualOverride.cardBadgeLabel
+        : autoShort.replace(/\s*\(.*\)/, "").slice(0, 11),
       windowShortLabel: `${optimisticAt.toLocaleDateString("pt-BR", {
         day: "2-digit",
         month: "2-digit",
@@ -587,6 +692,13 @@ export function computeWorkshopForecastAndTeamIntel(
       hasActiveTimer: timerStats.isRunning,
       hasWorkStarted: Boolean(timerStats.startedAtIso),
       assignedMemberNames: assignedMembersList.map((m) => m.name),
+      isManualOverride: Boolean(manualOverride),
+      manualPredictedLocal: manualOverride ? manualOverride.manualLocal : null,
+      predictedTimeLabel: manualOverride ? manualOverride.timeLabel : null,
+      manualPredictedNote: manualOverride ? manualOverride.note : null,
+      manualPredictedBy: manualOverride ? manualOverride.by : null,
+      autoPredictedAtIso: autoPredictedAt.toISOString(),
+      autoPredictedShortLabel: autoShort,
     };
 
     forecasts.push(res);

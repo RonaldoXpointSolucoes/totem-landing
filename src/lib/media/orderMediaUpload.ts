@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { Client, Storage, ID, Permission, Role } from "node-appwrite";
 import { InputFile } from "node-appwrite/file";
 import { APPWRITE_CONFIG } from "@/lib/appwrite/config";
+import { analyzeCncCutFileBuffer } from "@/lib/production/cncCutFileAnalyzer";
 
 export const ORDER_MEDIA_BUCKET_ID = "order_execution_media";
 export const CNC_CUT_FILES_BUCKET_ID = "cnc_cut_files";
@@ -108,6 +109,13 @@ export async function handleOrderExecutionMediaUpload(
       /[^a-zA-Z0-9_-]/g,
       ""
     );
+    const orderIdMeta = String(formData.get("orderId") || "").trim();
+    const customerNameMeta = String(formData.get("customerName") || "").trim();
+    const cabinetNameMeta = String(formData.get("cabinetName") || "").trim();
+    const colorNameMeta = String(formData.get("colorName") || "").trim();
+    const monitorNameMeta = String(formData.get("monitorName") || "").trim();
+    const printerNameMeta = String(formData.get("printerName") || "").trim();
+    const technicalNotesMeta = String(formData.get("technicalNotes") || "").trim();
 
     if (!file || typeof file.arrayBuffer !== "function") {
       return NextResponse.json(
@@ -203,25 +211,66 @@ export async function handleOrderExecutionMediaUpload(
     downloadParams.set("local", `${subFolder}/${safeFileName}`);
     const downloadUrl = `/api/production/cut-files/download?${downloadParams.toString()}`;
 
+    const cncTelemetry = isCutFile ? analyzeCncCutFileBuffer(buffer, rawName) : null;
+
+    const attachmentObj: Record<string, any> = {
+      id: fileId,
+      type: mediaType,
+      category: isCutFile ? "cut_file" : "bench_media",
+      extension: ext.replace(".", "").toUpperCase() || "ARQ",
+      bucketId: storageBucketUsed || undefined,
+      storageFileId: storageBucketUsed ? fileId : undefined,
+      localFileName: `${subFolder}/${safeFileName}`,
+      url: fileUrl,
+      downloadUrl,
+      fileName: rawName,
+      mimeType: file.type || "application/octet-stream",
+      sizeBytes: file.size || buffer.length,
+      ...(cncTelemetry
+        ? {
+            sha256: cncTelemetry.sha256,
+            telemetry: {
+              ...cncTelemetry,
+              operationsBlocks: cncTelemetry.operationsBlocks.slice(0, 64),
+            },
+          }
+        : {}),
+      caption: caption || rawName,
+      uploadedBy,
+      createdAt: new Date().toISOString(),
+    };
+
+    let libraryItem = null;
+    if (isCutFile) {
+      try {
+        const { upsertCutFileIntoLibrary } = await import(
+          "@/lib/production/cutFileLibraryServer"
+        );
+        libraryItem = await upsertCutFileIntoLibrary({
+          attachment: attachmentObj,
+          telemetry: cncTelemetry,
+          orderId: orderIdMeta || undefined,
+          orderNumber: orderNumber !== "ORDER" ? orderNumber : undefined,
+          rawCustomerName: customerNameMeta || undefined,
+          cabinetName: cabinetNameMeta || undefined,
+          colorName: colorNameMeta || undefined,
+          monitorName: monitorNameMeta || undefined,
+          printerName: printerNameMeta || undefined,
+          technicalNotes: technicalNotesMeta || undefined,
+          actor: uploadedBy,
+        });
+        if (libraryItem?.id) {
+          attachmentObj.libraryItemId = libraryItem.id;
+        }
+      } catch (libErr: any) {
+        console.warn("[CUT_FILE_LIBRARY] Aviso ao indexar upload:", libErr?.message || libErr);
+      }
+    }
+
     return NextResponse.json({
       ok: true,
-      attachment: {
-        id: fileId,
-        type: mediaType,
-        category: isCutFile ? "cut_file" : "bench_media",
-        extension: ext.replace(".", "").toUpperCase() || "ARQ",
-        bucketId: storageBucketUsed || undefined,
-        storageFileId: storageBucketUsed ? fileId : undefined,
-        localFileName: `${subFolder}/${safeFileName}`,
-        url: fileUrl,
-        downloadUrl,
-        fileName: rawName,
-        mimeType: file.type || "application/octet-stream",
-        sizeBytes: file.size || buffer.length,
-        caption: caption || rawName,
-        uploadedBy,
-        createdAt: new Date().toISOString(),
-      },
+      attachment: attachmentObj,
+      ...(libraryItem ? { libraryItem } : {}),
     });
   } catch (error: any) {
     console.error("Erro no upload de arquivo/mídia da Ordem de Execução:", error);

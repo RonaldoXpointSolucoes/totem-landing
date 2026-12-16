@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   Flame,
+  FolderKanban,
   GripVertical,
   History,
   LayoutGrid,
@@ -72,6 +73,13 @@ import {
   QuickSpecTab,
 } from "./ProductionQuickSpecModal";
 import { ProductionCardStatusModal } from "./ProductionCardStatusModal";
+import { ProductionForecastEditModal } from "./ProductionForecastEditModal";
+import { ProductionCutFileLibraryModal } from "./ProductionCutFileLibraryModal";
+import {
+  CardCutFileSmartSuggestion,
+  CutFileLibraryItem,
+  computeCardCutFileSmartSuggestion,
+} from "@/lib/production/cutFileLibraryTypes";
 import {
   PRODUCTION_CARD_STATUS_LIST,
   ProductionCardOperationalStatusId,
@@ -125,6 +133,21 @@ export interface ProductionKanbanBoardProps {
     patch: ProductionQuickSpecPatch
   ) => Promise<void>;
   onUploadCutFiles?: (orderId: string, files: FileList | File[]) => Promise<void>;
+  onRemoveCutFile?: (orderId: string, cutFileId: string) => Promise<void>;
+  cutFileLibrary?: CutFileLibraryItem[];
+  onUploadCutFilesToLibrary?: (
+    files: FileList | File[],
+    targetOrderId?: string | null
+  ) => Promise<void>;
+  onAttachLibraryCutFile?: (
+    orderId: string,
+    libraryItem: CutFileLibraryItem
+  ) => Promise<void>;
+  onUpdateCutFileLibraryItem?: (
+    id: string,
+    patch: Partial<CutFileLibraryItem>
+  ) => Promise<void>;
+  onDeleteCutFileLibraryItem?: (id: string) => Promise<void>;
   onTimerAction?: (
     orderId: string,
     action: "start" | "pause" | "finish" | "set_start" | "reset",
@@ -334,6 +357,12 @@ export function ProductionKanbanBoard({
   onSaveMetadata,
   onQuickEditItemSpecs,
   onUploadCutFiles,
+  onRemoveCutFile,
+  cutFileLibrary = [],
+  onUploadCutFilesToLibrary,
+  onAttachLibraryCutFile,
+  onUpdateCutFileLibraryItem,
+  onDeleteCutFileLibraryItem,
   onTimerAction,
   onUpdateAssignees,
   onSaveTeamMembers,
@@ -467,6 +496,12 @@ export function ProductionKanbanBoard({
   const [listManagerFocusKey, setListManagerFocusKey] = useState<string | null>(null);
   const [createCardInitialStage, setCreateCardInitialStage] =
     useState<ProductionStageKey | null>(null);
+  const [forecastEditOrderId, setForecastEditOrderId] = useState<string | null>(null);
+  const [cutLibraryModalState, setCutLibraryModalState] = useState<{
+    open: boolean;
+    targetOrderId: string | null;
+    inspectFileId: string | null;
+  }>({ open: false, targetOrderId: null, inspectFileId: null });
 
   const isFileTransfer = (e: React.DragEvent) =>
     Array.from(e.dataTransfer?.types || []).includes("Files");
@@ -514,6 +549,14 @@ export function ProductionKanbanBoard({
     () => computeWorkshopForecastAndTeamIntel(orders, activeColumns, teamMembers),
     [orders, activeColumns, teamMembers]
   );
+
+  const cutFileSuggestionsByOrderId = useMemo<Record<string, CardCutFileSmartSuggestion>>(() => {
+    const map: Record<string, CardCutFileSmartSuggestion> = {};
+    for (const ord of orders) {
+      map[ord.$id] = computeCardCutFileSmartSuggestion(ord, orders, cutFileLibrary);
+    }
+    return map;
+  }, [orders, cutFileLibrary]);
 
   useEffect(() => {
     try {
@@ -1466,6 +1509,22 @@ export function ProductionKanbanBoard({
 
               <button
                 type="button"
+                onClick={() =>
+                  setCutLibraryModalState({
+                    open: true,
+                    targetOrderId: null,
+                    inspectFileId: null,
+                  })
+                }
+                className="min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border bg-slate-900 text-emerald-300 border-emerald-500/40 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition-all"
+                title="Abrir Coleção & Base Inteligente de Arquivos de Corte CNC"
+              >
+                <FolderKanban className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Cortes ({cutFileLibrary.length})</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setShowLogsModal(true)}
                 className="min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border bg-slate-900 text-amber-300 border-amber-500/40 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition-all"
                 title="Ver Histórico de Alterações (Logs de Auditoria)"
@@ -1693,6 +1752,22 @@ export function ProductionKanbanBoard({
               >
                 <BarChart3 className="w-3.5 h-3.5" />
                 <span>Analytics</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setCutLibraryModalState({
+                    open: true,
+                    targetOrderId: null,
+                    inspectFileId: null,
+                  })
+                }
+                className="min-h-[32px] px-2.5 py-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/45 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                title="Abrir Coleção & Base Inteligente de Arquivos de Corte CNC"
+              >
+                <FolderKanban className="w-3.5 h-3.5" />
+                <span>Cortes ({cutFileLibrary.length})</span>
               </button>
 
               <button
@@ -2075,6 +2150,22 @@ export function ProductionKanbanBoard({
               >
                 <BarChart3 className="w-3.5 h-3.5" />
                 <span>Analytics</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setCutLibraryModalState({
+                    open: true,
+                    targetOrderId: null,
+                    inspectFileId: null,
+                  })
+                }
+                className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/45 inline-flex items-center gap-1 cursor-pointer transition-all"
+                title="Abrir Coleção & Base Inteligente de Arquivos de Corte CNC"
+              >
+                <FolderKanban className="w-3.5 h-3.5" />
+                <span>Cortes ({cutFileLibrary.length})</span>
               </button>
 
               <button
@@ -2759,7 +2850,19 @@ export function ProductionKanbanBoard({
                                 : undefined
                             }
                             onQuickEditStatus={(o) => setStatusModalOrderId(o.$id)}
+                            onEditForecastDate={(o) => setForecastEditOrderId(o.$id)}
                             onUploadCutFiles={onUploadCutFiles}
+                            onRemoveCutFile={onRemoveCutFile}
+                            onOpenCutFileLibrary={(o, inspectId) =>
+                              setCutLibraryModalState({
+                                open: true,
+                                targetOrderId: o.$id,
+                                inspectFileId: inspectId || null,
+                              })
+                            }
+                            onQuickAttachLibraryFile={onAttachLibraryCutFile}
+                            cutFileSuggestion={cutFileSuggestionsByOrderId[ord.$id] || null}
+                            cutFileLibraryCount={cutFileLibrary.length}
                             onMoveWithinColumn={
                               onReorderColumn
                                 ? (orderId, delta) =>
@@ -2927,6 +3030,67 @@ export function ProductionKanbanBoard({
             />
           );
         })()
+      )}
+
+      {/* Modal Rápido de Edição da Data e Hora Prevista (Prev) */}
+      {forecastEditOrderId &&
+        (() => {
+          const targetOrd = orders.find((o) => o.$id === forecastEditOrderId);
+          if (!targetOrd) return null;
+          return (
+            <ProductionForecastEditModal
+              order={targetOrd}
+              forecast={workshopIntel.forecastByOrderId[targetOrd.$id]}
+              operatorName={operatorDefaultName || "Marcenaria CNC"}
+              onClose={() => setForecastEditOrderId(null)}
+              onSaveForecast={async (oid, payload) => {
+                await onSaveMetadata(oid, {
+                  executionOrderPatch: {
+                    manualPredictedAt: payload.manualPredictedAt,
+                    manualPredictedLocal: payload.manualPredictedLocal,
+                    manualPredictedNote: payload.manualPredictedNote,
+                    manualPredictedBy: operatorDefaultName || "Marcenaria CNC",
+                    manualPredictedUpdatedAt: new Date().toISOString(),
+                    ...(payload.deadlineDate ? { deadlineDate: payload.deadlineDate } : {}),
+                  },
+                });
+              }}
+            />
+          );
+        })()}
+
+      {/* Modal da Coleção & Base Inteligente de Arquivos de Corte CNC */}
+      {cutLibraryModalState.open && (
+        <ProductionCutFileLibraryModal
+          libraryItems={cutFileLibrary}
+          allOrders={orders}
+          targetOrder={
+            cutLibraryModalState.targetOrderId
+              ? orders.find((o) => o.$id === cutLibraryModalState.targetOrderId) || null
+              : null
+          }
+          initialInspectFileId={cutLibraryModalState.inspectFileId}
+          onClose={() =>
+            setCutLibraryModalState({
+              open: false,
+              targetOrderId: null,
+              inspectFileId: null,
+            })
+          }
+          onAttachLibraryItemToOrder={onAttachLibraryCutFile}
+          onUploadNewCutFiles={
+            onUploadCutFilesToLibrary ||
+            (onUploadCutFiles
+              ? async (files, targetOid) => {
+                  if (targetOid) {
+                    await onUploadCutFiles(targetOid, files);
+                  }
+                }
+              : undefined)
+          }
+          onUpdateLibraryItem={onUpdateCutFileLibraryItem}
+          onDeleteLibraryItem={onDeleteCutFileLibraryItem}
+        />
       )}
 
       {/* Modal Rápido de Edição (Foto / Gabinete / Cor / Tela / Impressora) */}

@@ -860,7 +860,13 @@ export function ProductionOrderModal({
         const fd = new FormData();
         fd.append("file", file);
         fd.append("fileCategory", "cut_file");
+        fd.append("orderId", order.$id || "");
         fd.append("orderNumber", order.order_number || "OP");
+        fd.append("customerName", order.customer_name || "");
+        fd.append("cabinetName", summary.itemsSummary[0]?.cabinetName || "");
+        fd.append("colorName", summary.itemsSummary[0]?.color.label || "");
+        fd.append("monitorName", summary.itemsSummary[0]?.monitorShortLabel || "");
+        fd.append("printerName", summary.itemsSummary[0]?.printerShortLabel || "");
         fd.append("operatorName", assignedOperator.trim() || operatorDefaultName || "Marcenaria CNC");
         fd.append("caption", file.name);
         const res = await fetch("/api/production/media", { method: "POST", body: fd });
@@ -880,9 +886,37 @@ export function ProductionOrderModal({
   };
 
   const handleRemoveCutFile = async (fileId: string) => {
-    const nextCutFiles = cutFiles.filter((cf) => cf.id !== fileId);
+    const matchesTarget = (cf: any) => {
+      if (!cf) return false;
+      const candidateId = String(
+        cf.id || `${cf.fileName || cf.caption || "arquivo-corte.dxf"}_${cf.createdAt || ""}`
+      );
+      return (
+        candidateId === fileId ||
+        String(cf.storageFileId || "") === fileId ||
+        String(cf.fileName || "") === fileId
+      );
+    };
+    const nextCutFiles = cutFiles.filter((cf) => !matchesTarget(cf));
+    const nextAttachments = attachments.filter(
+      (att) =>
+        !(
+          (att?.category === "cut_file" || att?.type === "cut_file") &&
+          matchesTarget(att)
+        )
+    );
     setCutFiles(nextCutFiles);
-    await persistPatch({ executionOrderPatch: { cutFiles: nextCutFiles } });
+    if (nextAttachments.length !== attachments.length) {
+      setAttachments(nextAttachments);
+    }
+    await persistPatch({
+      executionOrderPatch: {
+        cutFiles: nextCutFiles,
+        ...(nextAttachments.length !== attachments.length
+          ? { attachments: nextAttachments }
+          : {}),
+      },
+    });
   };
 
   return (

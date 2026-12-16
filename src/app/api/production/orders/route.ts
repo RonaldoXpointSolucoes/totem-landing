@@ -37,6 +37,7 @@ import { publishProductionRealtimeEvent } from "@/lib/production/productionRealt
 import { ensureOdooTaskForOrder } from "@/lib/odoo/odooSyncService";
 import { isOdooConfigured } from "@/lib/odoo/odooClient";
 import { DEFAULT_KIT_SUB_ITEMS } from "@/modules/catalog/kitDefaults";
+import { ensureCutFileLibraryBackfilledFromOrders } from "@/lib/production/cutFileLibraryServer";
 
 function escapeHtmlBasic(str: string): string {
   return String(str || "")
@@ -109,6 +110,9 @@ export async function GET(req: Request) {
       return true;
     });
     const stageCounts = computeProductionStageCounts(visibleOrders, visibleColumns);
+    const cutFileLibrary = await ensureCutFileLibraryBackfilledFromOrders(allConsolidated).catch(
+      () => []
+    );
 
     return NextResponse.json({
       ok: true,
@@ -117,6 +121,7 @@ export async function GET(req: Request) {
       stageCounts,
       columns: visibleColumns,
       teamMembers: workshopConfig?.teamMembers || [],
+      cutFileLibrary,
       workshopUsers: normalizeWorkshopUsers(workshopConfig?.workshopUsers).map(
         toPublicWorkshopUser
       ),

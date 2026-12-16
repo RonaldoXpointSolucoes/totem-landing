@@ -37,9 +37,14 @@ export interface ProductionAttachmentPreview {
 
 export interface ProductionCutFilePreview {
   id: string;
+  libraryItemId?: string;
   fileName: string;
   extension: string;
   sizeBytes?: number;
+  sha256?: string;
+  telemetry?: any;
+  reusedFromLibrary?: boolean;
+  originCustomerName?: string;
   url: string;
   downloadUrl: string;
   caption?: string;
@@ -524,9 +529,14 @@ export function extractProductionCardSummary(
     }
     cutFilesMap.set(id, {
       id,
+      ...(cf.libraryItemId ? { libraryItemId: String(cf.libraryItemId) } : {}),
       fileName: rawName,
       extension: ext,
       sizeBytes: typeof cf.sizeBytes === "number" ? cf.sizeBytes : undefined,
+      ...(cf.sha256 ? { sha256: String(cf.sha256) } : {}),
+      ...(cf.telemetry && typeof cf.telemetry === "object" ? { telemetry: cf.telemetry } : {}),
+      ...(cf.reusedFromLibrary ? { reusedFromLibrary: true } : {}),
+      ...(cf.originCustomerName ? { originCustomerName: String(cf.originCustomerName) } : {}),
       url: String(cf.url || downloadUrl),
       downloadUrl,
       caption: cf.caption ? String(cf.caption) : undefined,

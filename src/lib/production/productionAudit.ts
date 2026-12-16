@@ -376,6 +376,42 @@ export function buildOrderMutationAuditEntries(params: {
     );
   }
 
+  // Previsão de Entrega / Coleta com Data e Hora manual (Prev)
+  const prevManualPred = String(prevE.manualPredictedLocal || prevE.manualPredictedAt || "").trim();
+  const nextManualPred = String(nextE.manualPredictedLocal || nextE.manualPredictedAt || "").trim();
+  if (prevManualPred !== nextManualPred) {
+    const formatPredShort = (val: string) => {
+      if (!val) return "Automática";
+      const m = val.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/);
+      if (m) return `${m[3]}/${m[2]} ${m[4]}`;
+      return val.slice(0, 16);
+    };
+    const nextFormatted = formatPredShort(nextManualPred);
+    const predNote = String(nextE.manualPredictedNote || "").trim();
+    entries.push(
+      createProductionAuditEntry({
+        ...baseMeta,
+        scope: "card",
+        action: nextManualPred
+          ? `Prev: ${nextFormatted}`
+          : "Previsão Automática Restaurada",
+        details: nextManualPred
+          ? `Data e hora previstas ajustadas para ${nextFormatted}${
+              predNote ? ` (${predNote})` : ""
+            }.`
+          : "Previsão voltou ao cálculo dinâmico da fila.",
+        changes: [
+          {
+            field: "manualPredictedLocal",
+            label: "Previsão (Data/Hora)",
+            from: formatPredShort(prevManualPred),
+            to: nextFormatted,
+          },
+        ],
+      })
+    );
+  }
+
   // Outros campos da O.S. (prioridade, prazo, técnico, resumo, atraso, checklist, comentários)
   const metaDiffs: ProductionAuditFieldChange[] = [];
   const prevPrio = prevE.priority || prevE.trelloCard?.priority || "normal";

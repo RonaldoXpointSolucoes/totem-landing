@@ -15,6 +15,7 @@ import {
   Download,
   FileCode2,
   Flame,
+  FolderKanban,
   GripVertical,
   Home,
   MessageSquare,
@@ -26,11 +27,15 @@ import {
   Printer,
   QrCode,
   RefreshCw,
+  Repeat,
   Sparkles,
+  Trash2,
   Truck,
   Upload,
   User,
   Wrench,
+  X,
+  Zap,
   ZoomIn,
 } from "lucide-react";
 import { SanitizedProductionOrder } from "@/lib/production/sanitizeOrderForProduction";
@@ -55,6 +60,10 @@ import {
 import { OrderForecastResult } from "@/lib/production/productionForecasting";
 import { ProductionTeamMember } from "@/lib/production/productionTeam";
 import { extractOrderCardOperationalStatus } from "@/lib/production/cardStatus";
+import {
+  CardCutFileSmartSuggestion,
+  CutFileLibraryItem,
+} from "@/lib/production/cutFileLibraryTypes";
 
 export interface ProductionKanbanCardProps {
   order: SanitizedProductionOrder;
@@ -77,7 +86,19 @@ export interface ProductionKanbanCardProps {
     tab: "cabinet_color" | "monitor" | "printer"
   ) => void;
   onQuickEditStatus?: (order: SanitizedProductionOrder) => void;
+  onEditForecastDate?: (order: SanitizedProductionOrder) => void;
   onUploadCutFiles?: (orderId: string, files: FileList | File[]) => Promise<void>;
+  onRemoveCutFile?: (orderId: string, cutFileId: string) => Promise<void>;
+  onOpenCutFileLibrary?: (
+    order: SanitizedProductionOrder,
+    inspectLibraryItemId?: string | null
+  ) => void;
+  onQuickAttachLibraryFile?: (
+    orderId: string,
+    libraryItem: CutFileLibraryItem
+  ) => Promise<void>;
+  cutFileSuggestion?: CardCutFileSmartSuggestion | null;
+  cutFileLibraryCount?: number;
   onTimerAction?: (
     orderId: string,
     action: "start" | "pause",
@@ -196,6 +217,8 @@ function extractCardRecentUpdates(
       actionShort = `${firstChange.to}`;
     } else if (firstChange?.field === "cardStatusNote" && firstChange?.to) {
       actionShort = `💬 ${firstChange.to}`;
+    } else if (firstChange?.field === "manualPredictedLocal" && firstChange?.to) {
+      actionShort = `Prev: ${firstChange.to}`;
     } else if (firstChange?.field?.startsWith("monitor") && firstChange?.to) {
       actionShort = `Tela: ${firstChange.to}`;
     } else if (firstChange?.field?.startsWith("printer") && firstChange?.to) {
@@ -340,7 +363,13 @@ export function ProductionKanbanCard({
   onZoomPhoto,
   onQuickEditSpec,
   onQuickEditStatus,
+  onEditForecastDate,
   onUploadCutFiles,
+  onRemoveCutFile,
+  onOpenCutFileLibrary,
+  onQuickAttachLibraryFile,
+  cutFileSuggestion,
+  cutFileLibraryCount = 0,
   onTimerAction,
   onDragOverCard,
   onDropOnCard,
@@ -349,6 +378,9 @@ export function ProductionKanbanCard({
 }: ProductionKanbanCardProps) {
   const [isFileDropHover, setIsFileDropHover] = useState(false);
   const [isUploadingCutFile, setIsUploadingCutFile] = useState(false);
+  const [confirmRemoveCutId, setConfirmRemoveCutId] = useState<string | null>(null);
+  const [removingCutId, setRemovingCutId] = useState<string | null>(null);
+  const [isAttachingSuggestion, setIsAttachingSuggestion] = useState(false);
   const cutFileInputRef = useRef<HTMLInputElement | null>(null);
   const cardRootRef = useRef<HTMLDivElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
@@ -563,103 +595,338 @@ export function ProductionKanbanCard({
 
   const renderCardCutFileBar = (isCompactCard: boolean) => {
     const cutFiles = summary.cutFilesPreview;
-    if (cutFiles.length === 0 && !onUploadCutFiles) return null;
+    const sameCustFiles = cutFileSuggestion?.sameCustomerCutFiles || [];
+    const compatFiles = cutFileSuggestion?.compatibleHardwareCutFiles || [];
+    const topRepeatFile = sameCustFiles[0] || null;
 
-    if (cutFiles.length > 0) {
-      const visibleFiles = isCompactCard ? cutFiles.slice(0, 2) : cutFiles;
-      return (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="card-cutfile-ready-bar rounded-xl bg-emerald-950/55 border border-emerald-400/55 p-1.5 space-y-1 shadow-xs"
-        >
-          <div className="flex items-center justify-between gap-1.5 px-0.5">
-            <span className="inline-flex items-center gap-1 text-[9.5px] font-black uppercase tracking-wide text-emerald-300 min-w-0">
-              <FileCode2 className="w-3 h-3 text-emerald-400 shrink-0" />
-              <span className="truncate">
-                {cutFiles.length === 1
-                  ? "Arquivo de Corte Disponível"
-                  : `${cutFiles.length} Arquivos de Corte Disponíveis`}
-              </span>
-            </span>
-            {onUploadCutFiles && (
-              <button
-                type="button"
-                disabled={isUploadingCutFile}
-                onClick={triggerCutFilePicker}
-                className="px-1.5 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 text-[9.5px] font-black inline-flex items-center gap-0.5 shrink-0 cursor-pointer active:scale-95 transition-all disabled:opacity-50"
-                title="Subir outro arquivo de corte CNC para este card"
-              >
-                {isUploadingCutFile ? (
-                  <RefreshCw className="w-2.5 h-2.5 animate-spin" />
-                ) : (
-                  <Upload className="w-2.5 h-2.5" />
-                )}
-                <span>+ Subir</span>
-              </button>
-            )}
-          </div>
-
-          <div className="space-y-1">
-            {visibleFiles.map((cf) => (
-              <a
-                key={cf.id}
-                href={cf.downloadUrl}
-                download={cf.fileName}
-                onClick={(e) => e.stopPropagation()}
-                className="card-cutfile-download-link w-full px-2 py-1 rounded-lg bg-slate-950/85 hover:bg-emerald-500/25 border border-emerald-500/40 hover:border-emerald-300 flex items-center justify-between gap-1.5 transition-all cursor-pointer group/cf"
-                title={`Clique para baixar o arquivo de corte (${cf.extension}): ${cf.fileName}`}
-              >
-                <span className="inline-flex items-center gap-1.5 min-w-0">
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 font-mono text-[9px] font-black leading-none shrink-0">
-                    {cf.extension}
-                  </span>
-                  <span className="text-[11px] font-extrabold text-white truncate">
-                    {cf.fileName}
-                  </span>
-                </span>
-                <span className="px-2 py-0.5 rounded-md bg-emerald-500 group-hover/cf:bg-emerald-400 text-slate-950 text-[10px] font-black inline-flex items-center gap-1 shrink-0 shadow-xs">
-                  <Download className="w-3 h-3 shrink-0" />
-                  <span>Baixar</span>
-                </span>
-              </a>
-            ))}
-            {isCompactCard && cutFiles.length > 2 && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenModal(order);
-                }}
-                className="w-full py-0.5 text-center text-[10px] font-extrabold text-emerald-300 hover:text-emerald-200 cursor-pointer"
-              >
-                Ver mais +{cutFiles.length - 2} arquivo(s) de corte na ficha
-              </button>
-            )}
-          </div>
-        </div>
-      );
+    if (
+      cutFiles.length === 0 &&
+      !onUploadCutFiles &&
+      !onOpenCutFileLibrary &&
+      !topRepeatFile
+    ) {
+      return null;
     }
 
+    const handleConfirmDeleteCut = async (cutFileId: string) => {
+      if (!onRemoveCutFile) return;
+      setRemovingCutId(cutFileId);
+      try {
+        await onRemoveCutFile(order.$id, cutFileId);
+        setConfirmRemoveCutId(null);
+      } finally {
+        setRemovingCutId(null);
+      }
+    };
+
+    const handleQuickUseRepeatFile = async (libItem: CutFileLibraryItem) => {
+      if (!onQuickAttachLibraryFile) return;
+      setIsAttachingSuggestion(true);
+      try {
+        await onQuickAttachLibraryFile(order.$id, libItem);
+      } finally {
+        setIsAttachingSuggestion(false);
+      }
+    };
+
     return (
-      <button
-        type="button"
-        disabled={isUploadingCutFile}
-        onClick={triggerCutFilePicker}
-        className="card-cutfile-upload-btn w-full min-h-[30px] px-2.5 py-1 rounded-xl bg-slate-950/75 hover:bg-emerald-500/15 border border-dashed border-slate-700 hover:border-emerald-400/60 text-slate-300 hover:text-emerald-200 text-[10.5px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.99] transition-all disabled:opacity-60"
-        title="Clique para enviar arquivo de corte CNC (.dxf, .nc, .tap, .crv, .pdf) ou arraste sobre o card"
-      >
-        {isUploadingCutFile ? (
-          <>
-            <RefreshCw className="w-3 h-3 animate-spin text-emerald-400 shrink-0" />
-            <span>Salvando arquivo de corte...</span>
-          </>
-        ) : (
-          <>
-            <Upload className="w-3 h-3 text-emerald-400 shrink-0" />
-            <span>Subir Arquivo de Corte</span>
-          </>
+      <div onClick={(e) => e.stopPropagation()} className="space-y-1.5">
+        {/* ALERTA INTELIGENTE DE CLIENTE RECORRENTE COM ARQUIVO ANTERIOR PRONTO */}
+        {topRepeatFile && (
+          <div className="rounded-xl bg-amber-950/55 border border-amber-400/60 p-1.5 space-y-1 shadow-xs">
+            <div className="flex items-center justify-between gap-1">
+              <span className="inline-flex items-center gap-1 text-[9.5px] font-black uppercase tracking-wide text-amber-300 min-w-0">
+                <Repeat className="w-3 h-3 text-amber-400 shrink-0" />
+                <span className="truncate">
+                  Cliente já pediu antes! Mesmo corte disponível:
+                </span>
+              </span>
+              {onOpenCutFileLibrary && sameCustFiles.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => onOpenCutFileLibrary(order)}
+                  className="text-[9.5px] font-black text-amber-200 underline shrink-0 cursor-pointer"
+                >
+                  +{sameCustFiles.length - 1} arq.
+                </button>
+              )}
+            </div>
+            <div className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-lg bg-slate-950/80 border border-amber-500/35">
+              <span className="inline-flex items-center gap-1 min-w-0">
+                <span className="px-1 py-0.5 rounded bg-amber-500/25 text-amber-200 font-mono text-[8.5px] font-black leading-none shrink-0">
+                  {topRepeatFile.extension}
+                </span>
+                <span
+                  className="text-[10.5px] font-extrabold text-white truncate"
+                  title={topRepeatFile.fileName}
+                >
+                  {topRepeatFile.fileName}
+                </span>
+              </span>
+              {onQuickAttachLibraryFile && (
+                <button
+                  type="button"
+                  disabled={isAttachingSuggestion}
+                  onClick={() => handleQuickUseRepeatFile(topRepeatFile)}
+                  className="px-2 py-0.5 rounded-md bg-amber-400 hover:bg-amber-300 active:scale-95 disabled:opacity-50 text-slate-950 text-[10px] font-black inline-flex items-center gap-1 shrink-0 cursor-pointer shadow-xs"
+                  title="Usar este mesmo arquivo de corte no novo pedido em 1 clique"
+                >
+                  {isAttachingSuggestion ? (
+                    <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+                  ) : (
+                    <Zap className="w-2.5 h-2.5" />
+                  )}
+                  <span>Usar Corte</span>
+                </button>
+              )}
+            </div>
+          </div>
         )}
-      </button>
+
+        {cutFiles.length > 0 ? (
+          <div className="card-cutfile-ready-bar rounded-xl bg-emerald-950/55 border border-emerald-400/55 p-1.5 space-y-1 shadow-xs">
+            <div className="flex items-center justify-between gap-1 px-0.5">
+              <span className="inline-flex items-center gap-1 text-[9.5px] font-black uppercase tracking-wide text-emerald-300 min-w-0">
+                <FileCode2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                <span className="truncate">
+                  {cutFiles.length === 1
+                    ? "Arquivo de Corte Disponível"
+                    : `${cutFiles.length} Arquivos de Corte`}
+                </span>
+              </span>
+
+              <div className="flex items-center gap-1 shrink-0">
+                {onOpenCutFileLibrary && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCutFileLibrary(order, cutFiles[0]?.libraryItemId || null)}
+                    className="px-1.5 py-0.5 rounded-md bg-slate-900/90 hover:bg-cyan-500/25 border border-slate-700 hover:border-cyan-400/55 text-cyan-200 text-[9.5px] font-black inline-flex items-center gap-0.5 cursor-pointer active:scale-95 transition-all"
+                    title="Abrir Coleção & Mapa Técnico CNC deste arquivo"
+                  >
+                    <FolderKanban className="w-2.5 h-2.5" />
+                    <span>Coleção</span>
+                  </button>
+                )}
+                {onUploadCutFiles && (
+                  <button
+                    type="button"
+                    disabled={isUploadingCutFile}
+                    onClick={triggerCutFilePicker}
+                    className="px-1.5 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 text-[9.5px] font-black inline-flex items-center gap-0.5 cursor-pointer active:scale-95 transition-all disabled:opacity-50"
+                    title="Subir outro arquivo de corte CNC para este card"
+                  >
+                    {isUploadingCutFile ? (
+                      <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-2.5 h-2.5" />
+                    )}
+                    <span>+ Subir</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              {(isCompactCard ? cutFiles.slice(0, 2) : cutFiles).map((cf) => {
+                const isConfirmingDel = confirmRemoveCutId === cf.id;
+                const isRemovingThis = removingCutId === cf.id;
+                const tel = cf.telemetry;
+
+                return (
+                  <div
+                    key={cf.id}
+                    className="card-cutfile-download-link w-full px-2 py-1 rounded-lg bg-slate-950/85 border border-emerald-500/40 hover:border-emerald-300/75 space-y-0.5 transition-all"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span
+                        onClick={() => {
+                          if (onOpenCutFileLibrary) {
+                            onOpenCutFileLibrary(order, cf.libraryItemId || null);
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1.5 min-w-0 flex-1 ${
+                          onOpenCutFileLibrary ? "cursor-pointer hover:text-cyan-200" : ""
+                        }`}
+                        title={
+                          onOpenCutFileLibrary
+                            ? `${cf.fileName} — Clique para abrir detalhes técnicos na Coleção`
+                            : cf.fileName
+                        }
+                      >
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 font-mono text-[9px] font-black leading-none shrink-0">
+                          {cf.extension}
+                        </span>
+                        <span className="text-[11px] font-extrabold text-white truncate">
+                          {cf.fileName}
+                        </span>
+                      </span>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {!isConfirmingDel && (
+                          <a
+                            href={cf.downloadUrl}
+                            download={cf.fileName}
+                            onClick={(e) => e.stopPropagation()}
+                            className="px-2 py-0.5 rounded-md bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 text-[10px] font-black inline-flex items-center gap-1 shrink-0 shadow-xs cursor-pointer"
+                            title={`Baixar arquivo de corte (${cf.extension}): ${cf.fileName}`}
+                          >
+                            <Download className="w-3 h-3 shrink-0" />
+                            <span>Baixar</span>
+                          </a>
+                        )}
+
+                        {onRemoveCutFile && (
+                          isConfirmingDel ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={isRemovingThis}
+                                onClick={() => handleConfirmDeleteCut(cf.id)}
+                                className="px-2 py-0.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-[9.5px] font-black inline-flex items-center gap-0.5 cursor-pointer"
+                                title="Confirmar exclusão deste arquivo de corte do card"
+                              >
+                                {isRemovingThis ? (
+                                  <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-2.5 h-2.5" />
+                                )}
+                                <span>Excluir?</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRemoveCutId(null)}
+                                className="w-5 h-5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer"
+                                title="Cancelar exclusão"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRemoveCutId(cf.id)}
+                              className="w-6 h-6 rounded-md bg-slate-900 hover:bg-rose-600/30 border border-slate-700/90 hover:border-rose-500/60 text-slate-400 hover:text-rose-200 flex items-center justify-center cursor-pointer active:scale-95 transition-all"
+                              title={`Excluir "${cf.fileName}" deste card`}
+                              aria-label={`Excluir arquivo de corte ${cf.fileName}`}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </div>
+
+                    {tel?.isGcodeProgram && tel.lineCount > 0 && (
+                      <div
+                        onClick={() => {
+                          if (onOpenCutFileLibrary) {
+                            onOpenCutFileLibrary(order, cf.libraryItemId || null);
+                          }
+                        }}
+                        className="flex items-center gap-1.5 flex-wrap text-[9px] font-mono font-bold text-emerald-200/85 pl-0.5 cursor-pointer"
+                        title="Clique para inspecionar Mapa Técnico completo deste programa CNC"
+                      >
+                        <span>{tel.lineCount.toLocaleString("pt-BR")} lin.</span>
+                        {tel.nominalPieceMm && (
+                          <span>
+                            • ~{tel.nominalPieceMm.widthMm}×{tel.nominalPieceMm.heightMm}mm
+                          </span>
+                        )}
+                        {tel.maxCutDepthMm !== null && <span>• Z {tel.maxCutDepthMm}mm</span>}
+                        {tel.estimatedMachineMinutes > 0 && (
+                          <span>• ~{tel.estimatedMachineMinutes}min</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {isCompactCard && cutFiles.length > 2 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenModal(order);
+                  }}
+                  className="w-full py-0.5 text-center text-[10px] font-extrabold text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                >
+                  Ver mais +{cutFiles.length - 2} arquivo(s) de corte na ficha
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-1">
+            {!topRepeatFile && cutFileSuggestion?.isRepeatCustomer && (
+              <div className="px-2 py-0.5 rounded-lg bg-violet-950/45 border border-violet-400/40 text-[9.5px] font-extrabold text-violet-200 flex items-center gap-1">
+                <Repeat className="w-2.5 h-2.5 text-violet-300 shrink-0" />
+                <span className="truncate">
+                  Cliente recorrente ({cutFileSuggestion.previousOrdersCount} pedido anterior)
+                </span>
+              </div>
+            )}
+
+            <div
+              className={`grid gap-1.5 ${
+                onUploadCutFiles && onOpenCutFileLibrary ? "grid-cols-5" : "grid-cols-1"
+              }`}
+            >
+              {onUploadCutFiles && (
+                <button
+                  type="button"
+                  disabled={isUploadingCutFile}
+                  onClick={triggerCutFilePicker}
+                  className={`card-cutfile-upload-btn ${
+                    onOpenCutFileLibrary ? "col-span-3" : "col-span-1"
+                  } min-h-[30px] px-2 py-1 rounded-xl bg-slate-950/75 hover:bg-emerald-500/15 border border-dashed border-slate-700 hover:border-emerald-400/60 text-slate-300 hover:text-emerald-200 text-[10.5px] font-extrabold flex items-center justify-center gap-1 cursor-pointer active:scale-[0.99] transition-all disabled:opacity-60`}
+                  title="Clique para enviar novo arquivo de corte CNC (.tap, .nc, .dxf, .crv, .pdf) ou arraste sobre o card"
+                >
+                  {isUploadingCutFile ? (
+                    <>
+                      <RefreshCw className="w-3 h-3 animate-spin text-emerald-400 shrink-0" />
+                      <span className="truncate">Salvando...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="w-3 h-3 text-emerald-400 shrink-0" />
+                      <span className="truncate">
+                        {onOpenCutFileLibrary ? "Subir Corte" : "Subir Arquivo de Corte"}
+                      </span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              {onOpenCutFileLibrary && (
+                <button
+                  type="button"
+                  onClick={() => onOpenCutFileLibrary(order)}
+                  className={`${
+                    onUploadCutFiles ? "col-span-2" : "col-span-1"
+                  } min-h-[30px] px-2 py-1 rounded-xl border text-[10px] font-black flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition-all ${
+                    compatFiles.length > 0
+                      ? "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-400/55 text-cyan-200"
+                      : "bg-slate-950/75 hover:bg-slate-800 border-slate-700 text-slate-300 hover:text-white"
+                  }`}
+                  title={
+                    compatFiles.length > 0
+                      ? `${compatFiles.length} arquivo(s) compatível(is) com esta Tela/Impressora disponível(is) na Coleção!`
+                      : "Selecionar um arquivo de corte existente na Coleção CNC"
+                  }
+                >
+                  <FolderKanban className="w-3 h-3 text-cyan-400 shrink-0" />
+                  <span className="truncate">
+                    {compatFiles.length > 0
+                      ? `Coleção (${compatFiles.length}★)`
+                      : `Coleção${cutFileLibraryCount > 0 ? ` (${cutFileLibraryCount})` : ""}`}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
     );
   };
 
@@ -1162,18 +1429,33 @@ export function ProductionKanbanCard({
                 </span>
               )}
               {forecast && forecast.riskLevel !== "concluido" && (
-                <span
-                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md font-bold leading-none border ${
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onEditForecastDate) onEditForecastDate(order);
+                    else onOpenModal(order);
+                  }}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-bold leading-none border cursor-pointer active:scale-95 transition-all hover:brightness-110 ${
                     forecast.riskLevel === "atrasado_critico"
-                      ? "bg-rose-500/20 text-rose-200 border-rose-500/45"
+                      ? "bg-rose-500/20 text-rose-200 border-rose-500/45 hover:border-rose-400"
+                      : forecast.isManualOverride
+                      ? "bg-violet-500/25 text-violet-100 border-violet-400/65 hover:border-violet-300"
                       : forecast.riskLevel === "risco_atraso" || forecast.riskLevel === "atencao"
-                      ? "bg-amber-500/20 text-amber-200 border-amber-500/45"
-                      : "bg-cyan-500/15 text-cyan-200 border-cyan-500/40"
+                      ? "bg-amber-500/20 text-amber-200 border-amber-500/45 hover:border-amber-300"
+                      : "bg-cyan-500/15 text-cyan-200 border-cyan-500/40 hover:border-cyan-300"
                   }`}
-                  title={`Previsão P50: ${forecast.predictedShortLabel} (${forecast.windowShortLabel} • Confiança ${forecast.confidenceScorePct}%)`}
+                  title={`Previsão: ${forecast.predictedShortLabel}${
+                    forecast.manualPredictedNote ? ` ("${forecast.manualPredictedNote}")` : ""
+                  } • Clique para alterar data e hora`}
                 >
-                  Prev {forecast.predictedShortLabel.replace(/\s*\(.*\)/, "").slice(0, 9)}
-                </span>
+                  <span>
+                    Prev{" "}
+                    {forecast.cardBadgeLabel ||
+                      forecast.predictedShortLabel.replace(/\s*\(.*\)/, "").slice(0, 11)}
+                  </span>
+                  <Pencil className="w-2.5 h-2.5 opacity-70 shrink-0" />
+                </button>
               )}
               {assignees.length > 0 && (
                 <span className="inline-flex items-center -space-x-1">
@@ -1830,19 +2112,31 @@ export function ProductionKanbanCard({
           </div>
 
           {forecast && forecast.riskLevel !== "concluido" && (
-            <div
-              onClick={() => onOpenModal(order)}
-              className="text-right cursor-pointer min-w-0"
-              title={`${forecast.primaryDriver} • Confiança ${forecast.confidenceScorePct}%`}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onEditForecastDate) onEditForecastDate(order);
+                else onOpenModal(order);
+              }}
+              className="text-right cursor-pointer min-w-0 px-2 py-1 rounded-lg hover:bg-slate-900 border border-transparent hover:border-cyan-500/40 transition-all active:scale-95"
+              title={`${forecast.primaryDriver} • Clique para alterar data e hora prevista`}
             >
-              <div className="inline-flex items-center gap-1 font-black text-cyan-300">
+              <div
+                className={`inline-flex items-center gap-1 font-black ${
+                  forecast.isManualOverride ? "text-violet-200" : "text-cyan-300"
+                }`}
+              >
                 <Cpu className="w-3 h-3 shrink-0" />
                 <span>Prev {forecast.predictedShortLabel}</span>
+                <Pencil className="w-2.5 h-2.5 opacity-75 shrink-0" />
               </div>
               <div className="text-[9px] text-slate-400 font-mono">
-                Janela {forecast.windowShortLabel} • {forecast.confidenceScorePct}%
+                {forecast.isManualOverride
+                  ? forecast.manualPredictedNote || "Horário fixado manualmente"
+                  : `Janela ${forecast.windowShortLabel} • ${forecast.confidenceScorePct}%`}
               </div>
-            </div>
+            </button>
           )}
         </div>
 
