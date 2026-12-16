@@ -381,6 +381,7 @@ export function ProductionKanbanCard({
   const [confirmRemoveCutId, setConfirmRemoveCutId] = useState<string | null>(null);
   const [removingCutId, setRemovingCutId] = useState<string | null>(null);
   const [isAttachingSuggestion, setIsAttachingSuggestion] = useState(false);
+  const [showRepeatCutDrawer, setShowRepeatCutDrawer] = useState(false);
   const cutFileInputRef = useRef<HTMLInputElement | null>(null);
   const cardRootRef = useRef<HTMLDivElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
@@ -598,6 +599,9 @@ export function ProductionKanbanCard({
     const sameCustFiles = cutFileSuggestion?.sameCustomerCutFiles || [];
     const compatFiles = cutFileSuggestion?.compatibleHardwareCutFiles || [];
     const topRepeatFile = sameCustFiles[0] || null;
+    const hasRepeatCustomerFlag = Boolean(
+      cutFileSuggestion?.isRepeatCustomer || topRepeatFile
+    );
 
     if (
       cutFiles.length === 0 &&
@@ -624,51 +628,93 @@ export function ProductionKanbanCard({
       setIsAttachingSuggestion(true);
       try {
         await onQuickAttachLibraryFile(order.$id, libItem);
+        setShowRepeatCutDrawer(false);
       } finally {
         setIsAttachingSuggestion(false);
       }
     };
 
-    return (
-      <div onClick={(e) => e.stopPropagation()} className="space-y-1.5">
-        {/* ALERTA INTELIGENTE DE CLIENTE RECORRENTE COM ARQUIVO ANTERIOR PRONTO */}
-        {topRepeatFile && (
-          <div className="rounded-xl bg-amber-950/55 border border-amber-400/60 p-1.5 space-y-1 shadow-xs">
-            <div className="flex items-center justify-between gap-1">
-              <span className="inline-flex items-center gap-1 text-[9.5px] font-black uppercase tracking-wide text-amber-300 min-w-0">
-                <Repeat className="w-3 h-3 text-amber-400 shrink-0" />
-                <span className="truncate">
-                  Cliente já pediu antes! Mesmo corte disponível:
-                </span>
+    // Pílula compacta "Cliente já pediu" alinhada à direita na linha única de "ARQUIVO DE CORTE"
+    const renderRepeatCustomerBadge = (toggleableDrawer: boolean) => {
+      if (!hasRepeatCustomerFlag) return null;
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            if (toggleableDrawer && topRepeatFile) {
+              setShowRepeatCutDrawer((prev) => !prev);
+            } else if (onOpenCutFileLibrary) {
+              onOpenCutFileLibrary(order, topRepeatFile?.id || null);
+            }
+          }}
+          className={`px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border text-[7.5px] font-black uppercase tracking-tight leading-none inline-flex items-center gap-0.5 shrink-0 cursor-pointer active:scale-95 transition-all ${
+            toggleableDrawer && showRepeatCutDrawer
+              ? "border-amber-300 text-amber-100 bg-amber-500/30"
+              : "border-amber-400/50 text-amber-200"
+          }`}
+          title={
+            topRepeatFile
+              ? toggleableDrawer
+                ? `Cliente já pediu antes! Clique para ver/aplicar corte anterior: ${topRepeatFile.fileName}`
+                : `Cliente recorrente • corte anterior disponível: ${topRepeatFile.fileName}`
+              : `Cliente recorrente (${cutFileSuggestion?.previousOrdersCount || 1} pedido anterior)`
+          }
+        >
+          <Repeat className="w-2 h-2 text-amber-300 shrink-0" />
+          <span>Cliente já pediu</span>
+          {toggleableDrawer && topRepeatFile && (
+            <ChevronDown
+              className={`w-2.5 h-2.5 text-amber-300 transition-transform ${
+                showRepeatCutDrawer ? "rotate-180" : ""
+              }`}
+            />
+          )}
+        </button>
+      );
+    };
+
+    // Linha rápida de reuso de arquivo anterior do cliente (embutida no mesmo container)
+    const renderRepeatFileQuickRow = () => {
+      if (!topRepeatFile) return null;
+      return (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-lg bg-slate-950/80 border border-amber-500/40">
+            <span
+              onClick={() => {
+                if (onOpenCutFileLibrary) {
+                  onOpenCutFileLibrary(order, topRepeatFile.id);
+                }
+              }}
+              className={`inline-flex items-center gap-1 min-w-0 flex-1 ${
+                onOpenCutFileLibrary ? "cursor-pointer hover:text-amber-200" : ""
+              }`}
+              title={`Corte anterior do cliente: ${topRepeatFile.fileName}`}
+            >
+              <span className="px-1 py-0.5 rounded bg-amber-500/25 text-amber-200 font-mono text-[8px] font-black leading-none shrink-0">
+                {topRepeatFile.extension}
               </span>
+              <span className="text-[10px] font-extrabold text-white truncate">
+                {topRepeatFile.fileName}
+              </span>
+            </span>
+
+            <div className="flex items-center gap-1 shrink-0">
               {onOpenCutFileLibrary && sameCustFiles.length > 1 && (
                 <button
                   type="button"
                   onClick={() => onOpenCutFileLibrary(order)}
-                  className="text-[9.5px] font-black text-amber-200 underline shrink-0 cursor-pointer"
+                  className="text-[8.5px] font-black text-amber-200 underline shrink-0 cursor-pointer px-1"
+                  title="Ver todos os arquivos anteriores deste cliente"
                 >
-                  +{sameCustFiles.length - 1} arq.
+                  +{sameCustFiles.length - 1}
                 </button>
               )}
-            </div>
-            <div className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-lg bg-slate-950/80 border border-amber-500/35">
-              <span className="inline-flex items-center gap-1 min-w-0">
-                <span className="px-1 py-0.5 rounded bg-amber-500/25 text-amber-200 font-mono text-[8.5px] font-black leading-none shrink-0">
-                  {topRepeatFile.extension}
-                </span>
-                <span
-                  className="text-[10.5px] font-extrabold text-white truncate"
-                  title={topRepeatFile.fileName}
-                >
-                  {topRepeatFile.fileName}
-                </span>
-              </span>
               {onQuickAttachLibraryFile && (
                 <button
                   type="button"
                   disabled={isAttachingSuggestion}
                   onClick={() => handleQuickUseRepeatFile(topRepeatFile)}
-                  className="px-2 py-0.5 rounded-md bg-amber-400 hover:bg-amber-300 active:scale-95 disabled:opacity-50 text-slate-950 text-[10px] font-black inline-flex items-center gap-1 shrink-0 cursor-pointer shadow-xs"
+                  className="px-2 py-0.5 rounded-md bg-amber-400 hover:bg-amber-300 active:scale-95 disabled:opacity-50 text-slate-950 text-[9.5px] font-black inline-flex items-center gap-1 shrink-0 cursor-pointer shadow-xs"
                   title="Usar este mesmo arquivo de corte no novo pedido em 1 clique"
                 >
                   {isAttachingSuggestion ? (
@@ -681,50 +727,88 @@ export function ProductionKanbanCard({
               )}
             </div>
           </div>
-        )}
+        </div>
+      );
+    };
 
+    const renderColecaoButton = (compactPill: boolean) =>
+      onOpenCutFileLibrary ? (
+        <button
+          type="button"
+          onClick={() => onOpenCutFileLibrary(order, cutFiles[0]?.libraryItemId || null)}
+          className={
+            compactPill
+              ? "px-1.5 py-0.5 rounded-md bg-slate-900/90 hover:bg-cyan-500/25 border border-slate-700 hover:border-cyan-400/55 text-cyan-200 text-[9px] font-black inline-flex items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-all"
+              : `${
+                  onUploadCutFiles ? "col-span-2" : "col-span-1"
+                } min-h-[30px] px-2 py-1 rounded-xl border text-[10px] font-black flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition-all ${
+                  compatFiles.length > 0
+                    ? "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-400/55 text-cyan-200"
+                    : "bg-slate-950/75 hover:bg-slate-800 border-slate-700 text-slate-300 hover:text-white"
+                }`
+          }
+          title={
+            compatFiles.length > 0
+              ? `${compatFiles.length} arquivo(s) compatível(is) com esta Tela/Impressora disponível(is) na Coleção!`
+              : "Abrir Coleção & Mapa Técnico CNC"
+          }
+        >
+          <FolderKanban className="w-2.5 h-2.5 text-cyan-400 shrink-0" />
+          <span className="truncate">
+            {compactPill
+              ? compatFiles.length > 0
+                ? `Coleção (${compatFiles.length}★)`
+                : "Coleção"
+              : compatFiles.length > 0
+              ? `Coleção (${compatFiles.length}★)`
+              : `Coleção${cutFileLibraryCount > 0 ? ` (${cutFileLibraryCount})` : ""}`}
+          </span>
+        </button>
+      ) : null;
+
+    const renderAddUploadMiniButton = () =>
+      onUploadCutFiles ? (
+        <button
+          type="button"
+          disabled={isUploadingCutFile}
+          onClick={triggerCutFilePicker}
+          className="px-1.5 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 text-[9px] font-black inline-flex items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-all disabled:opacity-50"
+          title="Subir outro arquivo de corte CNC para este card"
+        >
+          {isUploadingCutFile ? (
+            <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+          ) : (
+            <Upload className="w-2.5 h-2.5" />
+          )}
+          <span>+ Subir</span>
+        </button>
+      ) : null;
+
+    return (
+      <div onClick={(e) => e.stopPropagation()} className="space-y-1.5">
         {cutFiles.length > 0 ? (
           <div className="card-cutfile-ready-bar rounded-xl bg-emerald-950/55 border border-emerald-400/55 p-1.5 space-y-1 shadow-xs">
-            <div className="flex items-center justify-between gap-1 px-0.5">
-              <span className="inline-flex items-center gap-1 text-[9.5px] font-black uppercase tracking-wide text-emerald-300 min-w-0">
-                <FileCode2 className="w-3 h-3 text-emerald-400 shrink-0" />
-                <span className="truncate">
-                  {cutFiles.length === 1
-                    ? "Arquivo de Corte Disponível"
-                    : `${cutFiles.length} Arquivos de Corte`}
+            {/* Linha única compacta: "ARQUIVO DE CORTE" (esquerda) + "Cliente já pediu" pequeno (direita) */}
+            <div className="flex items-center justify-between gap-1.5 px-0.5 min-w-0">
+              <span className="inline-flex items-center gap-1 text-[8px] font-black uppercase tracking-tight text-emerald-300 leading-none shrink-0">
+                <FileCode2 className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+                <span>
+                  Arquivo de Corte{cutFiles.length > 1 ? ` (${cutFiles.length})` : ""}
                 </span>
               </span>
 
-              <div className="flex items-center gap-1 shrink-0">
-                {onOpenCutFileLibrary && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenCutFileLibrary(order, cutFiles[0]?.libraryItemId || null)}
-                    className="px-1.5 py-0.5 rounded-md bg-slate-900/90 hover:bg-cyan-500/25 border border-slate-700 hover:border-cyan-400/55 text-cyan-200 text-[9.5px] font-black inline-flex items-center gap-0.5 cursor-pointer active:scale-95 transition-all"
-                    title="Abrir Coleção & Mapa Técnico CNC deste arquivo"
-                  >
-                    <FolderKanban className="w-2.5 h-2.5" />
-                    <span>Coleção</span>
-                  </button>
-                )}
-                {onUploadCutFiles && (
-                  <button
-                    type="button"
-                    disabled={isUploadingCutFile}
-                    onClick={triggerCutFilePicker}
-                    className="px-1.5 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 text-[9.5px] font-black inline-flex items-center gap-0.5 cursor-pointer active:scale-95 transition-all disabled:opacity-50"
-                    title="Subir outro arquivo de corte CNC para este card"
-                  >
-                    {isUploadingCutFile ? (
-                      <RefreshCw className="w-2.5 h-2.5 animate-spin" />
-                    ) : (
-                      <Upload className="w-2.5 h-2.5" />
-                    )}
-                    <span>+ Subir</span>
-                  </button>
-                )}
-              </div>
+              {hasRepeatCustomerFlag ? (
+                renderRepeatCustomerBadge(true)
+              ) : (
+                <div className="flex items-center gap-1 shrink-0">
+                  {renderColecaoButton(true)}
+                  {renderAddUploadMiniButton()}
+                </div>
+              )}
             </div>
+
+            {/* Gaveta recolhível com o arquivo anterior do cliente recorrente (quando expandido) */}
+            {hasRepeatCustomerFlag && showRepeatCutDrawer && renderRepeatFileQuickRow()}
 
             <div className="space-y-1">
               {(isCompactCard ? cutFiles.slice(0, 2) : cutFiles).map((cf) => {
@@ -775,8 +859,8 @@ export function ProductionKanbanCard({
                           </a>
                         )}
 
-                        {onRemoveCutFile && (
-                          isConfirmingDel ? (
+                        {onRemoveCutFile &&
+                          (isConfirmingDel ? (
                             <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
@@ -811,8 +895,7 @@ export function ProductionKanbanCard({
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
-                          )
-                        )}
+                          ))}
                       </div>
                     </div>
 
@@ -855,17 +938,33 @@ export function ProductionKanbanCard({
                 </button>
               )}
             </div>
-          </div>
-        ) : (
-          <div className="space-y-1">
-            {!topRepeatFile && cutFileSuggestion?.isRepeatCustomer && (
-              <div className="px-2 py-0.5 rounded-lg bg-violet-950/45 border border-violet-400/40 text-[9.5px] font-extrabold text-violet-200 flex items-center gap-1">
-                <Repeat className="w-2.5 h-2.5 text-violet-300 shrink-0" />
-                <span className="truncate">
-                  Cliente recorrente ({cutFileSuggestion.previousOrdersCount} pedido anterior)
-                </span>
+
+            {hasRepeatCustomerFlag && (onOpenCutFileLibrary || onUploadCutFiles) && (
+              <div className="grid grid-cols-2 gap-1 pt-0.5">
+                {renderColecaoButton(true)}
+                {renderAddUploadMiniButton()}
               </div>
             )}
+          </div>
+        ) : (
+          <div
+            className={
+              hasRepeatCustomerFlag
+                ? "card-cutfile-empty-bar rounded-xl bg-amber-950/35 border border-amber-400/50 p-1.5 space-y-1 shadow-xs"
+                : "space-y-1"
+            }
+          >
+            {hasRepeatCustomerFlag && (
+              <div className="flex items-center justify-between gap-1.5 px-0.5 min-w-0">
+                <span className="inline-flex items-center gap-1 text-[8px] font-black uppercase tracking-tight text-amber-200 leading-none shrink-0">
+                  <FileCode2 className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+                  <span>Arquivo de Corte</span>
+                </span>
+                {renderRepeatCustomerBadge(false)}
+              </div>
+            )}
+
+            {topRepeatFile && renderRepeatFileQuickRow()}
 
             <div
               className={`grid gap-1.5 ${
@@ -898,31 +997,7 @@ export function ProductionKanbanCard({
                 </button>
               )}
 
-              {onOpenCutFileLibrary && (
-                <button
-                  type="button"
-                  onClick={() => onOpenCutFileLibrary(order)}
-                  className={`${
-                    onUploadCutFiles ? "col-span-2" : "col-span-1"
-                  } min-h-[30px] px-2 py-1 rounded-xl border text-[10px] font-black flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition-all ${
-                    compatFiles.length > 0
-                      ? "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-400/55 text-cyan-200"
-                      : "bg-slate-950/75 hover:bg-slate-800 border-slate-700 text-slate-300 hover:text-white"
-                  }`}
-                  title={
-                    compatFiles.length > 0
-                      ? `${compatFiles.length} arquivo(s) compatível(is) com esta Tela/Impressora disponível(is) na Coleção!`
-                      : "Selecionar um arquivo de corte existente na Coleção CNC"
-                  }
-                >
-                  <FolderKanban className="w-3 h-3 text-cyan-400 shrink-0" />
-                  <span className="truncate">
-                    {compatFiles.length > 0
-                      ? `Coleção (${compatFiles.length}★)`
-                      : `Coleção${cutFileLibraryCount > 0 ? ` (${cutFileLibraryCount})` : ""}`}
-                  </span>
-                </button>
-              )}
+              {renderColecaoButton(false)}
             </div>
           </div>
         )}
