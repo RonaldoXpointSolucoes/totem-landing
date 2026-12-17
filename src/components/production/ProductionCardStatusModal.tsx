@@ -274,7 +274,7 @@ export function ProductionCardStatusModal({
               type="button"
               disabled={isSaving}
               onClick={() => void handleApply()}
-              className="min-h-[38px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
+              className="min-h-[38px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-lg border border-emerald-700"
             >
               <Check className="w-4 h-4" />
               <span>{isSaving ? "Salvando..." : "Aplicar no Card"}</span>

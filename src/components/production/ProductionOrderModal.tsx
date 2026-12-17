@@ -530,7 +530,7 @@ export function ProductionOrderModal({
       ? scrubFactorySensitiveText(exec.technicalSummary)
       : exec.plainSummary
       ? scrubFactorySensitiveText(exec.plainSummary)
-      : htmlToEditablePlainText(exec.technicalHtml)
+      : htmlToEditablePlainText(exec.technicalHtml || exec.odooDescriptionHtml)
   );
   const [itemsDraft, setItemsDraft] = useState<EditableOrderItemDraft[]>(() =>
     buildInitialItemsDraft(order)
@@ -564,7 +564,7 @@ export function ProductionOrderModal({
         ? scrubFactorySensitiveText(e.technicalSummary)
         : e.plainSummary
         ? scrubFactorySensitiveText(e.plainSummary)
-        : htmlToEditablePlainText(e.technicalHtml)
+        : htmlToEditablePlainText(e.technicalHtml || e.odooDescriptionHtml)
     );
     setItemsDraft(buildInitialItemsDraft(order));
     setIsCardFormDirty(false);

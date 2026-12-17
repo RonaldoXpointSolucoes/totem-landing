@@ -71,9 +71,17 @@ export async function POST(req: Request) {
       actor: session.operatorLabel || "Marcenaria / Sync Odoo",
     });
 
+    const warningSuffix =
+      summary.errors && summary.errors.length > 0
+        ? ` • ${summary.errors.length} aviso(s): ${summary.errors
+            .slice(0, 2)
+            .map((e) => `${e.customerName}: ${e.error}`)
+            .join(" | ")}`
+        : "";
+
     return NextResponse.json({
       ...summary,
-      message: `Odoo sincronizado: ${summary.movedCount} movido(s), ${summary.createdCount} novo(s), ${summary.dispatchedCount} despachado(s), ${summary.reorderedCount} reordenado(s).`,
+      message: `Odoo sincronizado: ${summary.movedCount} movido(s), ${summary.createdCount} novo(s), ${summary.dispatchedCount} despachado(s), ${summary.reorderedCount} reordenado(s).${warningSuffix}`,
     });
   } catch (error: any) {
     return NextResponse.json(

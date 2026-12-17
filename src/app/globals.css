@@ -602,55 +602,71 @@ body {
   color: #0f172a !important;
 }
 
-/* Botões de Ação Especiais (Ordem de Execução, Editar, Excluir) */
-.admin-light button[class*="bg-emerald-500"],
-.admin-light [role="button"][class*="bg-emerald-500"] {
+/* Botões de Ação Translúcidos (Editar, Excluir, badges) — sem afetar botões sólidos (bg-emerald-600, bg-amber-600, bg-rose-600) */
+.admin-light button[class*="bg-emerald-500/"]:not(.bg-emerald-600),
+.admin-light [role="button"][class*="bg-emerald-500/"]:not(.bg-emerald-600) {
   background-color: #ecfdf5 !important;
   color: #047857 !important;
   border-color: #a7f3d0 !important;
 }
-.admin-light button[class*="bg-emerald-500"]:hover,
-.admin-light [role="button"][class*="bg-emerald-500"]:hover {
+.admin-light button[class*="bg-emerald-500/"]:not(.bg-emerald-600):hover,
+.admin-light [role="button"][class*="bg-emerald-500/"]:not(.bg-emerald-600):hover {
   background-color: #d1fae5 !important;
   color: #065f46 !important;
   border-color: #6ee7b7 !important;
 }
-.admin-light button[class*="bg-emerald-500"] *,
-.admin-light [role="button"][class*="bg-emerald-500"] * {
+.admin-light button[class*="bg-emerald-500/"]:not(.bg-emerald-600) *,
+.admin-light [role="button"][class*="bg-emerald-500/"]:not(.bg-emerald-600) * {
   color: #047857 !important;
 }
 
-.admin-light button[class*="bg-amber-500"],
-.admin-light [role="button"][class*="bg-amber-500"] {
+.admin-light button.bg-emerald-600:not([class*="bg-emerald-600/"]),
+.admin-light [role="button"].bg-emerald-600:not([class*="bg-emerald-600/"]) {
+  background-color: #059669 !important;
+  color: #ffffff !important;
+  border-color: #047857 !important;
+}
+.admin-light button.bg-emerald-600:not([class*="bg-emerald-600/"]):hover,
+.admin-light [role="button"].bg-emerald-600:not([class*="bg-emerald-600/"]):hover {
+  background-color: #047857 !important;
+  color: #ffffff !important;
+}
+.admin-light button.bg-emerald-600:not([class*="bg-emerald-600/"]) *,
+.admin-light [role="button"].bg-emerald-600:not([class*="bg-emerald-600/"]) * {
+  color: #ffffff !important;
+}
+
+.admin-light button[class*="bg-amber-500/"]:not(.bg-amber-600),
+.admin-light [role="button"][class*="bg-amber-500/"]:not(.bg-amber-600) {
   background-color: #fffbeb !important;
   color: #b45309 !important;
   border-color: #fde68a !important;
 }
-.admin-light button[class*="bg-amber-500"]:hover,
-.admin-light [role="button"][class*="bg-amber-500"]:hover {
+.admin-light button[class*="bg-amber-500/"]:not(.bg-amber-600):hover,
+.admin-light [role="button"][class*="bg-amber-500/"]:not(.bg-amber-600):hover {
   background-color: #fef3c7 !important;
   color: #92400e !important;
   border-color: #fcd34d !important;
 }
-.admin-light button[class*="bg-amber-500"] *,
-.admin-light [role="button"][class*="bg-amber-500"] * {
+.admin-light button[class*="bg-amber-500/"]:not(.bg-amber-600) *,
+.admin-light [role="button"][class*="bg-amber-500/"]:not(.bg-amber-600) * {
   color: #b45309 !important;
 }
 
-.admin-light button[class*="bg-rose-500"],
-.admin-light [role="button"][class*="bg-rose-500"] {
+.admin-light button[class*="bg-rose-500/"]:not(.bg-rose-600),
+.admin-light [role="button"][class*="bg-rose-500/"]:not(.bg-rose-600) {
   background-color: #fff1f2 !important;
   color: #be123c !important;
   border-color: #fecdd3 !important;
 }
-.admin-light button[class*="bg-rose-500"]:hover,
-.admin-light [role="button"][class*="bg-rose-500"]:hover {
+.admin-light button[class*="bg-rose-500/"]:not(.bg-rose-600):hover,
+.admin-light [role="button"][class*="bg-rose-500/"]:not(.bg-rose-600):hover {
   background-color: #ffe4e6 !important;
   color: #9f1239 !important;
   border-color: #fda4af !important;
 }
-.admin-light button[class*="bg-rose-500"] *,
-.admin-light [role="button"][class*="bg-rose-500"] * {
+.admin-light button[class*="bg-rose-500/"]:not(.bg-rose-600) *,
+.admin-light [role="button"][class*="bg-rose-500/"]:not(.bg-rose-600) * {
   color: #be123c !important;
 }
 

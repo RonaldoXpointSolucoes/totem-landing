@@ -6,6 +6,10 @@ import {
   updateOrderAdmin,
 } from "@/lib/appwrite/server";
 import {
+  serializeDeliveryAddressWithBudget,
+  stripBloatedHtmlAttributes,
+} from "@/lib/appwrite/deliveryAddressBudget";
+import {
   findOrderByNumber,
   getAllLocalOrders,
   saveLocalOrder,
@@ -201,6 +205,7 @@ export interface OdooSyncSummary {
   createdCount: number;
   dispatchedCount: number;
   linkedArchiveCount: number;
+  errors?: Array<{ odooTaskId?: number; customerName: string; error: string }>;
   details: {
     moved: Array<{ orderNumber: string; customerName: string; from: string; to: string; odooTaskId: number }>;
     created: Array<{ orderNumber: string; customerName: string; stage: string; odooTaskId: number }>;
@@ -280,6 +285,7 @@ export async function syncProductionBoardWithOdoo(options?: {
   const movedDetails: OdooSyncSummary["details"]["moved"] = [];
   const createdDetails: OdooSyncSummary["details"]["created"] = [];
   const dispatchedDetails: OdooSyncSummary["details"]["dispatched"] = [];
+  const syncErrors: Array<{ odooTaskId?: number; customerName: string; error: string }> = [];
   const perCardAuditEntries: ProductionAuditEntry[] = [];
   let reorderedCount = 0;
   let linkedArchiveCount = 0;
@@ -301,399 +307,419 @@ export async function syncProductionBoardWithOdoo(options?: {
 
   // 1. Processa todos os cards ATIVOS do Odoo primeiro (prioridade máxima de vínculo)
   for (const task of activeOdooTasks) {
-    const rewrittenOdooHtml = rewrittenDescByTaskId.get(task.id) || "";
-    const taskAttachments: OdooAttachmentRecord[] = attachmentsByTaskId.get(task.id) || [];
-    const nextOdooTags = Array.isArray(task.tagNames) ? task.tagNames : [];
+    try {
+      const rewrittenOdooHtml = rewrittenDescByTaskId.get(task.id) || "";
+      const taskAttachments: OdooAttachmentRecord[] = attachmentsByTaskId.get(task.id) || [];
+      const nextOdooTags = Array.isArray(task.tagNames) ? task.tagNames : [];
 
-    const targetStageKey = mapOdooStageToProductionStage(
-      task.stageId,
-      task.stageName,
-      activeColumns
-    );
-    const columnRank = taskColumnRankMap.get(task.id) ?? task.sequence;
-    const matchedOrder = findMatchingOrderForTask(task, allConsolidated, usedOrderIds);
-
-    if (matchedOrder) {
-      const orderKey = String(matchedOrder.$id || matchedOrder.order_number);
-      usedOrderIds.add(orderKey);
-
-      const currentStageKey =
-        resolveOrderProductionStage(matchedOrder, activeColumns) || "design";
-      const prevAddr = safeParseJson(
-        matchedOrder.delivery_address || matchedOrder.delivery_address_json
-      );
-      const prevExec = prevAddr?.executionOrder || {};
-
-      // Proteção rigorosa de especificações locais: a sincronização com o Odoo NUNCA sobrescreve
-      // nome do cliente, itens, ficha técnica, tela, impressora, cor, prazos, notas ou equipe local.
-      // Já a etapa/coluna (`stage_id`) acompanha o Odoo sempre que o card muda de coluna lá no Odoo!
-      const odooWriteMs = parseTimestampMs(task.writeDate);
-      const localStageMovedMs = parseTimestampMs(prevExec.localStageMovedAt);
-      const localEditedMs = Math.max(
-        parseTimestampMs(prevExec.localSpecsEditedAt),
-        parseTimestampMs(prevExec.productionUpdatedAt)
-      );
-      const hasExistingOdooLink = Number(prevExec.odooTaskId) > 0;
-      const isProtectedLocally = Boolean(
-        prevExec.localDataProtected ||
-          prevExec.localSpecsEditedAt ||
-          prevAddr?.manualImportSource === "manual_production_ui"
-      );
-      const isUnlinkedManualCard =
-        !hasExistingOdooLink && prevAddr?.manualImportSource === "manual_production_ui";
-
-      const odooStageChangedSinceLastKnown =
-        hasExistingOdooLink &&
-        Number(prevExec.odooStageId || 0) > 0 &&
-        Number(prevExec.odooStageId) !== Number(task.stageId);
-      const odooNewerThanLocalStageMove =
-        localStageMovedMs === 0 || (odooWriteMs > 0 && odooWriteMs > localStageMovedMs + 5_000);
-      const odooIsNewerThanLocal =
-        odooWriteMs > 0 && (localEditedMs === 0 || odooWriteMs > localEditedMs + 10_000);
-
-      const stageChangedInOdoo = currentStageKey !== targetStageKey;
-      const allowStageFromOdoo =
-        stageChangedInOdoo &&
-        !isUnlinkedManualCard &&
-        (odooStageChangedSinceLastKnown || odooNewerThanLocalStageMove);
-
-      const effectiveStageKey = allowStageFromOdoo ? targetStageKey : currentStageKey;
-      const statusUpdate = buildStatusUpdateForProductionStage(
-        matchedOrder,
-        effectiveStageKey,
+      const targetStageKey = mapOdooStageToProductionStage(
+        task.stageId,
+        task.stageName,
         activeColumns
       );
+      const columnRank = taskColumnRankMap.get(task.id) ?? task.sequence;
+      const matchedOrder = findMatchingOrderForTask(task, allConsolidated, usedOrderIds);
 
-      const metaLinkMissingOrChanged =
-        Number(prevExec.odooTaskId) !== task.id ||
-        (allowStageFromOdoo && Number(prevExec.odooStageId) !== Number(task.stageId));
-      const rankChanged =
-        odooIsNewerThanLocal &&
-        (Number(prevExec.sortOrder) !== columnRank ||
-          String(prevExec.odooPriority || "") !== task.priority);
+      if (matchedOrder) {
+        const orderKey = String(matchedOrder.$id || matchedOrder.order_number);
+        usedOrderIds.add(orderKey);
 
-      const prevTagsJson = JSON.stringify(
-        Array.isArray(prevExec.odooTagNames) ? prevExec.odooTagNames : []
-      );
-      const nextTagsJson = JSON.stringify(nextOdooTags);
-      const prevOdooHtml = String(prevExec.odooDescriptionHtml || "");
-      const prevOdooAttJson = JSON.stringify(
-        Array.isArray(prevExec.odooAttachments) ? prevExec.odooAttachments : []
-      );
-      const nextOdooAttJson = JSON.stringify(taskAttachments);
+        const currentStageKey =
+          resolveOrderProductionStage(matchedOrder, activeColumns) || "design";
+        const prevAddr = safeParseJson(
+          matchedOrder.delivery_address || matchedOrder.delivery_address_json
+        );
+        const prevExec = prevAddr?.executionOrder || {};
 
-      const odooMirrorChanged =
-        prevTagsJson !== nextTagsJson ||
-        prevOdooHtml !== rewrittenOdooHtml ||
-        prevOdooAttJson !== nextOdooAttJson;
+        // Proteção rigorosa de especificações locais: a sincronização com o Odoo NUNCA sobrescreve
+        // nome do cliente, itens, ficha técnica, tela, impressora, cor, prazos, notas ou equipe local.
+        // Já a etapa/coluna (`stage_id`) acompanha o Odoo sempre que o card muda de coluna lá no Odoo!
+        const odooWriteMs = parseTimestampMs(task.writeDate);
+        const localStageMovedMs = parseTimestampMs(prevExec.localStageMovedAt);
+        const localEditedMs = Math.max(
+          parseTimestampMs(prevExec.localSpecsEditedAt),
+          parseTimestampMs(prevExec.productionUpdatedAt)
+        );
+        const hasExistingOdooLink = Number(prevExec.odooTaskId) > 0;
+        const isProtectedLocally = Boolean(
+          prevExec.localDataProtected ||
+            prevExec.localSpecsEditedAt ||
+            prevAddr?.manualImportSource === "manual_production_ui"
+        );
+        const isUnlinkedManualCard =
+          !hasExistingOdooLink && prevAddr?.manualImportSource === "manual_production_ui";
 
-      if (allowStageFromOdoo || metaLinkMissingOrChanged || rankChanged || odooMirrorChanged) {
-        let baseAddrForPatch = prevAddr;
-        let stageMoveAudit: ProductionAuditEntry | null = null;
-        if (allowStageFromOdoo) {
-          const fromTitle =
-            activeColumns.find((c) => c.key === currentStageKey)?.shortTitle || currentStageKey;
-          const toTitle =
-            activeColumns.find((c) => c.key === targetStageKey)?.shortTitle || targetStageKey;
-          stageMoveAudit = createProductionAuditEntry({
-            actor: "Odoo 18",
-            scope: "card",
-            orderId: String(matchedOrder.$id || matchedOrder.order_number),
-            orderNumber: String(matchedOrder.order_number || ""),
-            customerName: String(matchedOrder.customer_name || "Cliente"),
-            action: "Movido via Odoo",
-            details: `Movido de "${fromTitle}" para "${toTitle}" (Odoo: ${task.stageName}).`,
-            changes: [
-              {
-                field: "productionStage",
-                label: "Lista / Etapa",
-                from: fromTitle,
-                to: toTitle,
-              },
-            ],
+        const odooStageChangedSinceLastKnown =
+          hasExistingOdooLink &&
+          Number(prevExec.odooStageId || 0) > 0 &&
+          Number(prevExec.odooStageId) !== Number(task.stageId);
+        const odooNewerThanLocalStageMove =
+          localStageMovedMs === 0 || (odooWriteMs > 0 && odooWriteMs > localStageMovedMs + 5_000);
+        const odooIsNewerThanLocal =
+          odooWriteMs > 0 && (localEditedMs === 0 || odooWriteMs > localEditedMs + 10_000);
+
+        const stageChangedInOdoo = currentStageKey !== targetStageKey;
+        const allowStageFromOdoo =
+          stageChangedInOdoo &&
+          !isUnlinkedManualCard &&
+          (odooStageChangedSinceLastKnown || odooNewerThanLocalStageMove);
+
+        const effectiveStageKey = allowStageFromOdoo ? targetStageKey : currentStageKey;
+        const statusUpdate = buildStatusUpdateForProductionStage(
+          matchedOrder,
+          effectiveStageKey,
+          activeColumns
+        );
+
+        const metaLinkMissingOrChanged =
+          Number(prevExec.odooTaskId) !== task.id ||
+          (allowStageFromOdoo && Number(prevExec.odooStageId) !== Number(task.stageId));
+        const rankChanged =
+          odooIsNewerThanLocal &&
+          (Number(prevExec.sortOrder) !== columnRank ||
+            String(prevExec.odooPriority || "") !== task.priority);
+
+        const prevTagsJson = JSON.stringify(
+          Array.isArray(prevExec.odooTagNames) ? prevExec.odooTagNames : []
+        );
+        const nextTagsJson = JSON.stringify(nextOdooTags);
+        const prevOdooHtml = String(prevExec.odooDescriptionHtml || "");
+        const prevTechHtml = String(prevExec.technicalHtml || "");
+        const hasLegacyBloatedTechHtml =
+          prevTechHtml.length > 4000 &&
+          (prevTechHtml.includes("--tw-") || prevTechHtml === prevOdooHtml);
+        const prevOdooAttJson = JSON.stringify(
+          Array.isArray(prevExec.odooAttachments) ? prevExec.odooAttachments : []
+        );
+        const nextOdooAttJson = JSON.stringify(taskAttachments);
+
+        const odooMirrorChanged =
+          prevTagsJson !== nextTagsJson ||
+          prevOdooHtml !== rewrittenOdooHtml ||
+          prevOdooAttJson !== nextOdooAttJson ||
+          hasLegacyBloatedTechHtml;
+
+        if (allowStageFromOdoo || metaLinkMissingOrChanged || rankChanged || odooMirrorChanged) {
+          let baseAddrForPatch = prevAddr;
+          let stageMoveAudit: ProductionAuditEntry | null = null;
+          if (allowStageFromOdoo) {
+            const fromTitle =
+              activeColumns.find((c) => c.key === currentStageKey)?.shortTitle || currentStageKey;
+            const toTitle =
+              activeColumns.find((c) => c.key === targetStageKey)?.shortTitle || targetStageKey;
+            stageMoveAudit = createProductionAuditEntry({
+              actor: "Odoo 18",
+              scope: "card",
+              orderId: String(matchedOrder.$id || matchedOrder.order_number),
+              orderNumber: String(matchedOrder.order_number || ""),
+              customerName: String(matchedOrder.customer_name || "Cliente"),
+              action: "Movido via Odoo",
+              details: `Movido de "${fromTitle}" para "${toTitle}" (Odoo: ${task.stageName}).`,
+              changes: [
+                {
+                  field: "productionStage",
+                  label: "Lista / Etapa",
+                  from: fromTitle,
+                  to: toTitle,
+                },
+              ],
+            });
+            perCardAuditEntries.push(stageMoveAudit);
+          }
+
+          if (allowStageFromOdoo && wipSnapshot) {
+            baseAddrForPatch = applyStageTransitionTelemetry(prevAddr, {
+              targetStage: targetStageKey,
+              columns: activeColumns,
+              wipSnapshot,
+              actor,
+              orderCreatedAtIso: matchedOrder.$createdAt,
+              note: `Etapa sincronizada do Odoo ("${task.stageName}", #${task.id}), mantendo dados locais intactos.`,
+            });
+          }
+
+          const cleanedTechPatch = hasLegacyBloatedTechHtml
+            ? prevTechHtml === prevOdooHtml
+              ? ""
+              : stripBloatedHtmlAttributes(prevTechHtml).slice(0, 12000)
+            : undefined;
+
+          const mergedAddr = mergeProductionExecutionPatch(baseAddrForPatch, {
+            ...(allowStageFromOdoo ? { productionStage: targetStageKey, operatorName: actor } : {}),
+            executionOrderPatch: {
+              odooTaskId: task.id,
+              ...(allowStageFromOdoo || !prevExec.odooStageId
+                ? { odooStageId: task.stageId, odooStageName: task.stageName }
+                : {}),
+              ...(stageMoveAudit
+                ? {
+                    auditLog: appendCardAuditEntriesToExec(baseAddrForPatch?.executionOrder, [
+                      stageMoveAudit,
+                    ]),
+                  }
+                : {}),
+              ...(rankChanged
+                ? {
+                    odooSequence: task.sequence,
+                    odooPriority: task.priority,
+                    sortOrder: columnRank,
+                  }
+                : {}),
+              // Espelho fiel de etiquetas, descrição HTML e fotos do card do Odoo (nunca apaga dados/anexos locais)
+              odooTagNames: nextOdooTags,
+              odooDescriptionHtml: rewrittenOdooHtml,
+              odooAttachments: taskAttachments,
+              ...(cleanedTechPatch !== undefined ? { technicalHtml: cleanedTechPatch } : {}),
+              odooSyncedAt: new Date().toISOString(),
+              // Backfill de prazo apenas quando ainda não houver prazo salvo localmente nem proteção local
+              ...(!isProtectedLocally &&
+              !prevExec.deadlineDate &&
+              !prevExec.trelloCard?.dueDate &&
+              task.dateDeadline
+                ? { deadlineDate: task.dateDeadline.slice(0, 10) }
+                : {}),
+            },
           });
-          perCardAuditEntries.push(stageMoveAudit);
-        }
 
-        if (allowStageFromOdoo && wipSnapshot) {
-          baseAddrForPatch = applyStageTransitionTelemetry(prevAddr, {
-            targetStage: targetStageKey,
-            columns: activeColumns,
-            wipSnapshot,
-            actor,
-            orderCreatedAtIso: matchedOrder.$createdAt,
-            note: `Etapa sincronizada do Odoo ("${task.stageName}", #${task.id}), mantendo dados locais intactos.`,
-          });
-        }
-
-        const mergedAddr = mergeProductionExecutionPatch(baseAddrForPatch, {
-          ...(allowStageFromOdoo ? { productionStage: targetStageKey, operatorName: actor } : {}),
-          executionOrderPatch: {
-            odooTaskId: task.id,
-            ...(allowStageFromOdoo || !prevExec.odooStageId
-              ? { odooStageId: task.stageId, odooStageName: task.stageName }
+          const budgetedAddr = serializeDeliveryAddressWithBudget(mergedAddr);
+          if (matchedOrder.$id && !String(matchedOrder.$id).startsWith("ord_")) {
+            await updateOrderAdmin(matchedOrder.$id, {
+              ...(allowStageFromOdoo && statusUpdate.nextStatus !== matchedOrder.status
+                ? { status: statusUpdate.nextStatus }
+                : {}),
+              delivery_address_json: budgetedAddr.json,
+            });
+          }
+          updateLocalOrderAdmin(matchedOrder.order_number, {
+            ...(allowStageFromOdoo && statusUpdate.nextStatus !== matchedOrder.status
+              ? { status: statusUpdate.nextStatus as any }
               : {}),
-            ...(stageMoveAudit
+            deliveryAddress: budgetedAddr.object as any,
+          });
+
+          if (allowStageFromOdoo) {
+            movedDetails.push({
+              orderNumber: String(matchedOrder.order_number),
+              customerName: String(matchedOrder.customer_name),
+              from: currentStageKey,
+              to: targetStageKey,
+              odooTaskId: task.id,
+            });
+          } else if (rankChanged) {
+            reorderedCount++;
+          }
+        }
+        continue;
+      }
+
+      // Novo card existente no Odoo que ainda não está no Totem-Landing
+      if (!createMissingFromOdoo) continue;
+
+      const parsed = parseOdooTaskIntoOrderPayload(task, activeColumns);
+      const nowIso = new Date().toISOString();
+      const initialHistory = [
+        {
+          id: `stg_odoo_${task.id}_${Date.now()}`,
+          stageKey: parsed.stageKey,
+          stageTitle:
+            activeColumns.find((c) => c.key === parsed.stageKey)?.title || task.stageName,
+          enteredAt: `${parsed.originalEntryDate}T12:00:00.000Z`,
+          exitedAt: null,
+          durationMs: null,
+          actor: "Odoo Sync",
+          ...(wipSnapshot ? { entryWip: wipSnapshot } : {}),
+        },
+      ];
+
+      const initialStageTitle =
+        activeColumns.find((c) => c.key === parsed.stageKey)?.shortTitle || task.stageName;
+      const initialCardAudit = createProductionAuditEntry({
+        at: nowIso,
+        actor: "Odoo 18",
+        scope: "card",
+        orderNumber: parsed.orderNumber,
+        customerName: parsed.customerName,
+        action: "Importado do Odoo",
+        details: `Card sincronizado na lista "${initialStageTitle}" (Odoo #${task.id}).`,
+        changes: [{ field: "productionStage", label: "Lista Inicial", from: "Odoo", to: initialStageTitle }],
+      });
+
+      const rawDeliveryAddressPayload: any = {
+        cep: "",
+        street: "Importado automaticamente do Odoo (Projeto 62)",
+        number: "S/N",
+        complement: "",
+        neighborhood: "",
+        city: "",
+        state: "",
+        customerNotes: parsed.customerNotes,
+        manualImportSource: "odoo_project_62",
+        originalEntryDate: parsed.originalEntryDate,
+        executionOrder: {
+          priority: parsed.priority,
+          technicianName: "",
+          deadlineDate: parsed.deadlineDate,
+          productionStage: parsed.stageKey,
+          productionUpdatedAt: nowIso,
+          productionUpdatedBy: actor,
+          enteredQueueAt: `${parsed.originalEntryDate}T12:00:00.000Z`,
+          productionLifecycle: {
+            enteredQueueAt: `${parsed.originalEntryDate}T12:00:00.000Z`,
+            ...(parsed.stageKey === "pre_production_paulo" || parsed.stageKey === "pre_production"
               ? {
-                  auditLog: appendCardAuditEntriesToExec(baseAddrForPatch?.executionOrder, [
-                    stageMoveAudit,
-                  ]),
+                  enteredPauloAt: nowIso,
+                  enteredProductionLineAt: nowIso,
+                  enteredProductionLineStageKey: parsed.stageKey,
+                  enteredProductionLineStageTitle: initialStageTitle,
+                  enteredProductionLineActor: actor,
+                }
+              : parsed.stageKey === "in_production"
+              ? {
+                  enteredCncAt: nowIso,
+                  enteredProductionLineAt: nowIso,
+                  enteredProductionLineStageKey: parsed.stageKey,
+                  enteredProductionLineStageTitle: initialStageTitle,
+                  enteredProductionLineActor: actor,
                 }
               : {}),
-            ...(rankChanged
+            ...(["ready_collection", "ready_pickup", "dispatched"].includes(parsed.stageKey)
               ? {
-                  odooSequence: task.sequence,
-                  odooPriority: task.priority,
-                  sortOrder: columnRank,
+                  completedAt: nowIso,
+                  completedStageKey: parsed.stageKey,
+                  completedStageTitle: initialStageTitle,
+                  completedBy: actor,
                 }
-              : {}),
-            // Espelho fiel de etiquetas, descrição HTML e fotos do card do Odoo (nunca apaga dados/anexos locais)
-            odooTagNames: nextOdooTags,
-            odooDescriptionHtml: rewrittenOdooHtml,
-            odooAttachments: taskAttachments,
-            ...(!prevExec.technicalHtml && rewrittenOdooHtml
-              ? { technicalHtml: rewrittenOdooHtml }
-              : {}),
-            odooSyncedAt: new Date().toISOString(),
-            // Backfill de prazo apenas quando ainda não houver prazo salvo localmente nem proteção local
-            ...(!isProtectedLocally &&
-            !prevExec.deadlineDate &&
-            !prevExec.trelloCard?.dueDate &&
-            task.dateDeadline
-              ? { deadlineDate: task.dateDeadline.slice(0, 10) }
               : {}),
           },
-        });
-
-        const serializedAddr = JSON.stringify(mergedAddr);
-        if (matchedOrder.$id && !String(matchedOrder.$id).startsWith("ord_")) {
-          await updateOrderAdmin(matchedOrder.$id, {
-            ...(allowStageFromOdoo && statusUpdate.nextStatus !== matchedOrder.status
-              ? { status: statusUpdate.nextStatus }
-              : {}),
-            delivery_address_json: serializedAddr,
-          });
-        }
-        updateLocalOrderAdmin(matchedOrder.order_number, {
-          ...(allowStageFromOdoo && statusUpdate.nextStatus !== matchedOrder.status
-            ? { status: statusUpdate.nextStatus as any }
-            : {}),
-          deliveryAddress: mergedAddr as any,
-        });
-
-        if (allowStageFromOdoo) {
-          movedDetails.push({
-            orderNumber: String(matchedOrder.order_number),
-            customerName: String(matchedOrder.customer_name),
-            from: currentStageKey,
-            to: targetStageKey,
-            odooTaskId: task.id,
-          });
-        } else if (rankChanged) {
-          reorderedCount++;
-        }
-      }
-      continue;
-    }
-
-    // Novo card existente no Odoo que ainda não está no Totem-Landing
-    if (!createMissingFromOdoo) continue;
-
-    const parsed = parseOdooTaskIntoOrderPayload(task, activeColumns);
-    const nowIso = new Date().toISOString();
-    const initialHistory = [
-      {
-        id: `stg_odoo_${task.id}_${Date.now()}`,
-        stageKey: parsed.stageKey,
-        stageTitle:
-          activeColumns.find((c) => c.key === parsed.stageKey)?.title || task.stageName,
-        enteredAt: `${parsed.originalEntryDate}T12:00:00.000Z`,
-        exitedAt: null,
-        durationMs: null,
-        actor: "Odoo Sync",
-        ...(wipSnapshot ? { entryWip: wipSnapshot } : {}),
-      },
-    ];
-
-    const initialStageTitle =
-      activeColumns.find((c) => c.key === parsed.stageKey)?.shortTitle || task.stageName;
-    const initialCardAudit = createProductionAuditEntry({
-      at: nowIso,
-      actor: "Odoo 18",
-      scope: "card",
-      orderNumber: parsed.orderNumber,
-      customerName: parsed.customerName,
-      action: "Importado do Odoo",
-      details: `Card sincronizado na lista "${initialStageTitle}" (Odoo #${task.id}).`,
-      changes: [{ field: "productionStage", label: "Lista Inicial", from: "Odoo", to: initialStageTitle }],
-    });
-
-    const deliveryAddressPayload: any = {
-      cep: "",
-      street: "Importado automaticamente do Odoo (Projeto 62)",
-      number: "S/N",
-      complement: "",
-      neighborhood: "",
-      city: "",
-      state: "",
-      customerNotes: parsed.customerNotes,
-      manualImportSource: "odoo_project_62",
-      originalEntryDate: parsed.originalEntryDate,
-      executionOrder: {
-        priority: parsed.priority,
-        technicianName: "",
-        deadlineDate: parsed.deadlineDate,
-        productionStage: parsed.stageKey,
-        productionUpdatedAt: nowIso,
-        productionUpdatedBy: actor,
-        enteredQueueAt: `${parsed.originalEntryDate}T12:00:00.000Z`,
-        productionLifecycle: {
-          enteredQueueAt: `${parsed.originalEntryDate}T12:00:00.000Z`,
-          ...(parsed.stageKey === "pre_production_paulo" || parsed.stageKey === "pre_production"
-            ? {
-                enteredPauloAt: nowIso,
-                enteredProductionLineAt: nowIso,
-                enteredProductionLineStageKey: parsed.stageKey,
-                enteredProductionLineStageTitle: initialStageTitle,
-                enteredProductionLineActor: actor,
-              }
-            : parsed.stageKey === "in_production"
-            ? {
-                enteredCncAt: nowIso,
-                enteredProductionLineAt: nowIso,
-                enteredProductionLineStageKey: parsed.stageKey,
-                enteredProductionLineStageTitle: initialStageTitle,
-                enteredProductionLineActor: actor,
-              }
-            : {}),
-          ...(["ready_collection", "ready_pickup", "dispatched"].includes(parsed.stageKey)
-            ? {
-                completedAt: nowIso,
-                completedStageKey: parsed.stageKey,
-                completedStageTitle: initialStageTitle,
-                completedBy: actor,
-              }
-            : {}),
+          ...(wipSnapshot ? { entryWipSnapshot: wipSnapshot } : {}),
+          stageHistory: initialHistory,
+          auditLog: [initialCardAudit],
+          odooTaskId: task.id,
+          odooStageId: task.stageId,
+          odooStageName: task.stageName,
+          odooSequence: task.sequence,
+          odooPriority: task.priority,
+          sortOrder: columnRank,
+          odooSyncedAt: nowIso,
+          odooTagNames: Array.isArray(task.tagNames) ? task.tagNames : [],
+          odooDescriptionHtml: rewrittenOdooHtml,
+          odooAttachments: taskAttachments,
+          trelloCard: {
+            assignedOperator: "",
+            priority: parsed.priority,
+            dueDate: parsed.deadlineDate,
+            checklist: [
+              {
+                id: "chk_cnc_1",
+                text: "1. Corte de chapas MDF na Router CNC e acabamento de bordas",
+                done: ["ready_collection", "ready_pickup", "dispatched"].includes(parsed.stageKey),
+              },
+              {
+                id: "chk_cnc_2",
+                text: "2. Conferir abertura da Tela, furação VESA e rasgo da Impressora",
+                done: ["ready_collection", "ready_pickup", "dispatched"].includes(parsed.stageKey),
+              },
+              {
+                id: "chk_cnc_3",
+                text: "3. Conferir Kit (Coolers, Botão, Régua, Cabos, Chaves e Parafusos)",
+                done: ["ready_collection", "ready_pickup", "dispatched"].includes(parsed.stageKey),
+              },
+              {
+                id: "chk_cnc_4",
+                text: "4. Embalagem protegida com cantoneiras e identificação do cliente",
+                done: ["ready_collection", "ready_pickup", "dispatched"].includes(parsed.stageKey),
+              },
+            ],
+            comments: [
+              {
+                id: `cmt_odoo_${task.id}`,
+                author: "Odoo 18 Sync",
+                text: `Importado de "${task.stageName}" (Odoo #${task.id} • Entrada ${parsed.originalEntryDate}). Etiquetas: ${
+                  task.tagNames.length > 0 ? task.tagNames.join(" • ") : "Nenhuma"
+                }${parsed.cleanDescriptionText ? `\n\nDetalhes:\n${parsed.cleanDescriptionText.slice(0, 1200)}` : ""}`,
+                createdAt: nowIso,
+              },
+            ],
+            updatedAt: nowIso,
+          },
         },
-        ...(wipSnapshot ? { entryWipSnapshot: wipSnapshot } : {}),
-        stageHistory: initialHistory,
-        auditLog: [initialCardAudit],
-        odooTaskId: task.id,
-        odooStageId: task.stageId,
-        odooStageName: task.stageName,
-        odooSequence: task.sequence,
-        odooPriority: task.priority,
-        sortOrder: columnRank,
-        odooSyncedAt: nowIso,
-        odooTagNames: Array.isArray(task.tagNames) ? task.tagNames : [],
-        odooDescriptionHtml: rewrittenOdooHtml,
-        odooAttachments: taskAttachments,
-        technicalHtml: rewrittenOdooHtml || task.descriptionHtml || "",
-        trelloCard: {
-          assignedOperator: "",
-          priority: parsed.priority,
-          dueDate: parsed.deadlineDate,
-          checklist: [
-            {
-              id: "chk_cnc_1",
-              text: "1. Corte de chapas MDF na Router CNC e acabamento de bordas",
-              done: ["ready_collection", "ready_pickup", "dispatched"].includes(parsed.stageKey),
-            },
-            {
-              id: "chk_cnc_2",
-              text: "2. Conferir abertura da Tela, furação VESA e rasgo da Impressora",
-              done: ["ready_collection", "ready_pickup", "dispatched"].includes(parsed.stageKey),
-            },
-            {
-              id: "chk_cnc_3",
-              text: "3. Conferir Kit (Coolers, Botão, Régua, Cabos, Chaves e Parafusos)",
-              done: ["ready_collection", "ready_pickup", "dispatched"].includes(parsed.stageKey),
-            },
-            {
-              id: "chk_cnc_4",
-              text: "4. Embalagem protegida com cantoneiras e identificação do cliente",
-              done: ["ready_collection", "ready_pickup", "dispatched"].includes(parsed.stageKey),
-            },
-          ],
-          comments: [
-            {
-              id: `cmt_odoo_${task.id}`,
-              author: "Odoo 18 Sync",
-              text: `Importado de "${task.stageName}" (Odoo #${task.id} • Entrada ${parsed.originalEntryDate}). Etiquetas: ${
-                task.tagNames.length > 0 ? task.tagNames.join(" • ") : "Nenhuma"
-              }${parsed.cleanDescriptionText ? `\n\nDetalhes:\n${parsed.cleanDescriptionText}` : ""}`,
-              createdAt: nowIso,
-            },
-          ],
-          updatedAt: nowIso,
-        },
-      },
-    };
+      };
 
-    const sheetsPayload = [
-      {
-        itemIndex: 0,
-        cabinetModelName: parsed.cabinetName,
-        colorName: parsed.colorName,
-        screenSpecs: parsed.monitorName,
-        printerSpecs: parsed.printerName,
-        scannerSpecs: parsed.readerName,
-        customizationNotes: parsed.customerNotes,
-        customerNotes: parsed.customerNotes,
-        isKit: parsed.isKit,
-        status: parsed.status,
-      },
-    ];
+      const deliveryAddressPayload: any =
+        serializeDeliveryAddressWithBudget(rawDeliveryAddressPayload).object;
 
-    const saved = await saveOrderWithSnapshot({
-      orderNumber: parsed.orderNumber,
-      customer: {
-        personType: /ltda|cnpj|me\b|epp\b|clube|industria|comercio|solucoes/i.test(
-          parsed.customerName
-        )
-          ? "company"
-          : "individual",
-        name: parsed.customerName,
-        document: "A confirmar",
-        email: "odoo-sync@xpoint.local",
-        whatsapp: "A confirmar",
-      },
-      deliveryAddress: deliveryAddressPayload,
-      shippingMethod: parsed.shippingMethod,
-      subtotalCents: 0,
-      shippingCents: 0,
-      totalCents: 0,
-      status: parsed.status as any,
-      manufacturingSheetJson: JSON.stringify(sheetsPayload),
-      items: [
+      const sheetsPayload = [
         {
-          cabinetName: parsed.cabinetName,
+          itemIndex: 0,
+          cabinetModelName: parsed.cabinetName,
           colorName: parsed.colorName,
-          monitorName: parsed.monitorName,
-          printerName: parsed.printerName,
-          readerName: parsed.readerName,
-          quantity: parsed.quantity,
-          unitPriceCents: 0,
-          subtotalCents: 0,
+          screenSpecs: parsed.monitorName,
+          printerSpecs: parsed.printerName,
+          scannerSpecs: parsed.readerName,
+          customizationNotes: parsed.customerNotes,
+          customerNotes: parsed.customerNotes,
+          isKit: parsed.isKit,
+          status: parsed.status,
         },
-      ],
-      payment: {
-        provider: "manual_odoo",
-        amountCents: 0,
-        status: "paid",
-        pixCode: `ODOO-${task.id}`,
-        expiresAt: nowIso,
-        method: "pix",
-      },
-    });
+      ];
 
-    usedOrderIds.add(saved.orderId);
-    createdDetails.push({
-      orderNumber: parsed.orderNumber,
-      customerName: parsed.customerName,
-      stage: parsed.stageKey,
-      odooTaskId: task.id,
-    });
+      const saved = await saveOrderWithSnapshot({
+        orderNumber: parsed.orderNumber,
+        customer: {
+          personType: /ltda|cnpj|me\b|epp\b|clube|industria|comercio|solucoes/i.test(
+            parsed.customerName
+          )
+            ? "company"
+            : "individual",
+          name: parsed.customerName,
+          document: "A confirmar",
+          email: "odoo-sync@xpoint.local",
+          whatsapp: "A confirmar",
+        },
+        deliveryAddress: deliveryAddressPayload,
+        shippingMethod: parsed.shippingMethod,
+        subtotalCents: 0,
+        shippingCents: 0,
+        totalCents: 0,
+        status: parsed.status as any,
+        manufacturingSheetJson: JSON.stringify(sheetsPayload),
+        items: [
+          {
+            cabinetName: parsed.cabinetName,
+            colorName: parsed.colorName,
+            monitorName: parsed.monitorName,
+            printerName: parsed.printerName,
+            readerName: parsed.readerName,
+            quantity: parsed.quantity,
+            unitPriceCents: 0,
+            subtotalCents: 0,
+          },
+        ],
+        payment: {
+          provider: "manual_odoo",
+          amountCents: 0,
+          status: "paid",
+          pixCode: `ODOO-${task.id}`,
+          expiresAt: nowIso,
+          method: "pix",
+        },
+      });
+
+      usedOrderIds.add(saved.orderId);
+      createdDetails.push({
+        orderNumber: parsed.orderNumber,
+        customerName: parsed.customerName,
+        stage: parsed.stageKey,
+        odooTaskId: task.id,
+      });
+    } catch (taskErr: any) {
+      console.error(`[ODOO_SYNC] Falha na tarefa Odoo #${task.id} (${task.name}):`, taskErr?.message || taskErr);
+      syncErrors.push({
+        odooTaskId: task.id,
+        customerName: String(task.name || `Odoo #${task.id}`),
+        error: String(taskErr?.message || "Erro inesperado ao sincronizar card"),
+      });
+    }
   }
 
   // 2. Concilia pedidos que estavam em etapas ativas no Totem mas NÃO estão em etapas ativas do Odoo
@@ -827,25 +853,33 @@ export async function syncProductionBoardWithOdoo(options?: {
       });
 
       const nextStatus = status === "delivered" ? "delivered" : "shipped";
-      const serializedAddr = JSON.stringify(mergedAddr);
+      const budgetedArchAddr = serializeDeliveryAddressWithBudget(mergedAddr);
 
-      if (order.$id && !String(order.$id).startsWith("ord_")) {
-        await updateOrderAdmin(order.$id, {
-          status: nextStatus,
-          delivery_address_json: serializedAddr,
+      try {
+        if (order.$id && !String(order.$id).startsWith("ord_")) {
+          await updateOrderAdmin(order.$id, {
+            status: nextStatus,
+            delivery_address_json: budgetedArchAddr.json,
+          });
+        }
+        updateLocalOrderAdmin(order.order_number, {
+          status: nextStatus as any,
+          deliveryAddress: budgetedArchAddr.object as any,
+        });
+
+        dispatchedDetails.push({
+          orderNumber: String(order.order_number),
+          customerName: String(order.customer_name || "Cliente"),
+          previousStage: currentStageKey,
+          ...(archiveMatch ? { odooTaskId: archiveMatch.id } : {}),
+        });
+      } catch (dispErr: any) {
+        syncErrors.push({
+          ...(archiveMatch ? { odooTaskId: archiveMatch.id } : {}),
+          customerName: String(order.customer_name || order.order_number || "Cliente"),
+          error: String(dispErr?.message || "Erro ao atualizar card despachado"),
         });
       }
-      updateLocalOrderAdmin(order.order_number, {
-        status: nextStatus as any,
-        deliveryAddress: mergedAddr as any,
-      });
-
-      dispatchedDetails.push({
-        orderNumber: String(order.order_number),
-        customerName: String(order.customer_name || "Cliente"),
-        previousStage: currentStageKey,
-        ...(archiveMatch ? { odooTaskId: archiveMatch.id } : {}),
-      });
     }
   }
 
@@ -892,6 +926,7 @@ export async function syncProductionBoardWithOdoo(options?: {
     createdCount: createdDetails.length,
     dispatchedCount: dispatchedDetails.length,
     linkedArchiveCount,
+    ...(syncErrors.length > 0 ? { errors: syncErrors } : {}),
     details: {
       moved: movedDetails,
       created: createdDetails,

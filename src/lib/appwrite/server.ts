@@ -1,5 +1,6 @@
 import { Client, Databases, ID, Query } from "node-appwrite";
 import { APPWRITE_CONFIG } from "./config";
+import { serializeDeliveryAddressWithBudget } from "./deliveryAddressBudget";
 import { CustomerInfo, DeliveryAddress, OrderStatus } from "@/types/order";
 import { parseMonitorNotesEnvelope } from "@/modules/catalog/monitorCabinetImpact";
 
@@ -76,28 +77,33 @@ export async function saveOrderWithSnapshot(payload: SaveOrderPayload) {
 
   // 1. Criar Documento na Coleção 'orders'
   const orderDocId = ID.unique();
+  const safeDeliveryAddress = serializeDeliveryAddressWithBudget({
+    ...payload.deliveryAddress,
+    shippingMethod: payload.shippingMethod || null,
+    paymentMethod: payload.payment.method || "pix",
+    couponCode: payload.couponCode || null,
+    discountCents: payload.discountCents || 0,
+  });
+  const safeManufacturingSheetJson =
+    payload.manufacturingSheetJson && payload.manufacturingSheetJson.length > 65000
+      ? payload.manufacturingSheetJson.slice(0, 65000)
+      : payload.manufacturingSheetJson || "";
   const orderDoc = await db.createDocument(
     dbId,
     cols.orders,
     orderDocId,
     {
-      order_number: payload.orderNumber,
+      order_number: String(payload.orderNumber || "").slice(0, 64),
       status: payload.status || "awaiting_payment",
-      customer_name: payload.customer.name,
-      customer_document: payload.customer.document,
-      customer_email: payload.customer.email,
-      customer_whatsapp: payload.customer.whatsapp,
-      delivery_address_json: JSON.stringify({
-        ...payload.deliveryAddress,
-        shippingMethod: payload.shippingMethod || null,
-        paymentMethod: payload.payment.method || "pix",
-        couponCode: payload.couponCode || null,
-        discountCents: payload.discountCents || 0,
-      }),
+      customer_name: String(payload.customer.name || "Cliente").slice(0, 128),
+      customer_document: String(payload.customer.document || "").slice(0, 64),
+      customer_email: String(payload.customer.email || "").slice(0, 128),
+      customer_whatsapp: String(payload.customer.whatsapp || "").slice(0, 64),
+      delivery_address_json: safeDeliveryAddress.json,
       subtotal_cents: payload.subtotalCents,
       shipping_cents: payload.shippingCents,
       total_cents: payload.totalCents,
-      manufacturing_sheet_json: payload.manufacturingSheetJson || "",
+      manufacturing_sheet_json: safeManufacturingSheetJson,
     }
   );
 
@@ -636,15 +642,32 @@ export async function updateOrderAdmin(orderId: string, payload: AdminOrderUpdat
 
   const docUpdates: Record<string, any> = {};
   if (payload.status !== undefined) docUpdates.status = payload.status;
-  if (payload.customer_name !== undefined) docUpdates.customer_name = payload.customer_name;
-  if (payload.customer_document !== undefined) docUpdates.customer_document = payload.customer_document;
-  if (payload.customer_email !== undefined) docUpdates.customer_email = payload.customer_email;
-  if (payload.customer_whatsapp !== undefined) docUpdates.customer_whatsapp = payload.customer_whatsapp;
+  if (payload.customer_name !== undefined) {
+    docUpdates.customer_name = String(payload.customer_name || "").slice(0, 128);
+  }
+  if (payload.customer_document !== undefined) {
+    docUpdates.customer_document = String(payload.customer_document || "").slice(0, 64);
+  }
+  if (payload.customer_email !== undefined) {
+    docUpdates.customer_email = String(payload.customer_email || "").slice(0, 128);
+  }
+  if (payload.customer_whatsapp !== undefined) {
+    docUpdates.customer_whatsapp = String(payload.customer_whatsapp || "").slice(0, 64);
+  }
   if (payload.subtotal_cents !== undefined) docUpdates.subtotal_cents = payload.subtotal_cents;
   if (payload.shipping_cents !== undefined) docUpdates.shipping_cents = payload.shipping_cents;
   if (payload.total_cents !== undefined) docUpdates.total_cents = payload.total_cents;
-  if (payload.delivery_address_json !== undefined) docUpdates.delivery_address_json = payload.delivery_address_json;
-  if (payload.manufacturing_sheet_json !== undefined) docUpdates.manufacturing_sheet_json = payload.manufacturing_sheet_json;
+  if (payload.delivery_address_json !== undefined) {
+    docUpdates.delivery_address_json = serializeDeliveryAddressWithBudget(
+      payload.delivery_address_json
+    ).json;
+  }
+  if (payload.manufacturing_sheet_json !== undefined) {
+    docUpdates.manufacturing_sheet_json =
+      payload.manufacturing_sheet_json.length > 65000
+        ? payload.manufacturing_sheet_json.slice(0, 65000)
+        : payload.manufacturing_sheet_json;
+  }
 
   const updatedOrder = await db.updateDocument(dbId, cols.orders, orderId, docUpdates);
 

@@ -4,6 +4,7 @@ import {
   getOrderWithDetails,
   updateOrderAdmin,
 } from "@/lib/appwrite/server";
+import { serializeDeliveryAddressWithBudget } from "@/lib/appwrite/deliveryAddressBudget";
 import {
   getAllLocalOrders,
   updateLocalOrderAdmin,
@@ -1168,7 +1169,9 @@ export async function PATCH(
       };
     }
 
-    const serializedAddr = JSON.stringify(mergedAddr);
+    const budgetedAddr = serializeDeliveryAddressWithBudget(mergedAddr);
+    const serializedAddr = budgetedAddr.json;
+    const boundedAddrObj = budgetedAddr.object;
 
     if (appwriteRes?.order?.$id) {
       await updateOrderAdmin(appwriteRes.order.$id, {
@@ -1212,7 +1215,7 @@ export async function PATCH(
             })) as any,
           }
         : {}),
-      deliveryAddress: mergedAddr as any,
+      deliveryAddress: boundedAddrObj as any,
     });
 
     const updatedMergedOrder = {
@@ -1223,7 +1226,7 @@ export async function PATCH(
       ...(updatedItemsForLocal ? { items: updatedItemsForLocal } : {}),
       ...(updatedSheetJson ? { manufacturing_sheet_json: updatedSheetJson } : {}),
       ...(updatedSheetsArray ? { manufacturing_sheets: updatedSheetsArray } : {}),
-      delivery_address: mergedAddr,
+      delivery_address: boundedAddrObj,
       delivery_address_json: serializedAddr,
     };
 

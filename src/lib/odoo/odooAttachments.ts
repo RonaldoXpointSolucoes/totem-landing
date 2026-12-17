@@ -1,4 +1,5 @@
 import { executeOdooKw } from "./odooClient";
+import { stripBloatedHtmlAttributes } from "@/lib/appwrite/deliveryAddressBudget";
 
 export interface OdooAttachmentRecord {
   id: number;
@@ -72,11 +73,7 @@ export function rewriteOdooDescriptionHtmlImages(rawHtml: string): {
   const source = String(rawHtml || "").trim();
   if (!source) return { html: "", inlineImageIds: [] };
 
-  const cleaned = source
-    // Remove blocos potencialmente perigosos/pesados antes de armazenar na O.S.
-    .replace(/<(script|style|iframe|object|embed)\b[\s\S]*?<\/\1>/gi, "")
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/javascript:/gi, "");
+  const cleaned = stripBloatedHtmlAttributes(source).replace(/javascript:/gi, "");
 
   const rewritten = cleaned
     .replace(
@@ -89,12 +86,15 @@ export function rewriteOdooDescriptionHtmlImages(rawHtml: string): {
         `data-original-src=${quote}/api/production/odoo/image?id=${idStr}${quote}`
     );
 
-  // Mantém payload HTML seguro dentro do limite confortável do atributo Appwrite (65535 chars)
-  const bounded = rewritten.length > 26000 ? `${rewritten.slice(0, 25980)}...` : rewritten;
+  // Extrai todos os IDs inline antes do recorte de segurança
+  const inlineImageIds = extractInlineWebImageIdsFromHtml(rewritten);
+
+  // Mantém payload HTML seguro dentro do orçamento confortável do Appwrite (<= 65.535 chars no JSON total)
+  const bounded = rewritten.length > 12000 ? `${rewritten.slice(0, 11980)}...` : rewritten;
 
   return {
     html: bounded,
-    inlineImageIds: extractInlineWebImageIdsFromHtml(rewritten),
+    inlineImageIds,
   };
 }
 
