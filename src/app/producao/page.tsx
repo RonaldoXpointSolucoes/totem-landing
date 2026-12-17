@@ -1437,16 +1437,30 @@ export default function ProductionPwaPage() {
     });
   };
 
-  const toggleNativeFullscreen = async () => {
+  const enterNativeFullscreen = async () => {
     try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-        setIsNativeFullscreen(false);
-      } else if (document.documentElement?.requestFullscreen) {
+      if (!document.fullscreenElement && document.documentElement?.requestFullscreen) {
         await document.documentElement.requestFullscreen();
         setIsNativeFullscreen(true);
       }
     } catch {}
+  };
+
+  const exitNativeFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        setIsNativeFullscreen(false);
+      }
+    } catch {}
+  };
+
+  const toggleNativeFullscreen = async () => {
+    if (document.fullscreenElement) {
+      await exitNativeFullscreen();
+    } else {
+      await enterNativeFullscreen();
+    }
   };
 
   if (isAuthenticated === null) {
@@ -1961,6 +1975,8 @@ export default function ProductionPwaPage() {
             onToggleCleanTopMode={toggleCleanTopMode}
             isNativeFullscreen={isNativeFullscreen}
             onToggleNativeFullscreen={toggleNativeFullscreen}
+            onEnterNativeFullscreen={enterNativeFullscreen}
+            onExitNativeFullscreen={exitNativeFullscreen}
             canNativeFullscreen={canNativeFullscreen}
             theme={theme}
             onToggleTheme={toggleTheme}

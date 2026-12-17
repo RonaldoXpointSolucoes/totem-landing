@@ -84,7 +84,7 @@ export const PRODUCTION_CARD_STATUS_LIST: ReadonlyArray<ProductionCardStatusDef>
     description: "Separado para execução ativa na bancada / marcenaria hoje",
     executionPhase: "active_production",
     isTodayFocus: true,
-    sortRank: 2,
+    sortRank: 1,
     accentHex: "#10b981",
     cardBorderCompactClass:
       "border-emerald-400 ring-2 ring-emerald-400/35 shadow-md shadow-emerald-950/40",
@@ -108,7 +108,7 @@ export const PRODUCTION_CARD_STATUS_LIST: ReadonlyArray<ProductionCardStatusDef>
     description: "Chapa MDF na mesa da Router CNC / usinagem em andamento",
     executionPhase: "active_production",
     isTodayFocus: true,
-    sortRank: 3,
+    sortRank: 2,
     accentHex: "#06b6d4",
     cardBorderCompactClass:
       "border-cyan-400 ring-2 ring-cyan-400/35 shadow-md shadow-cyan-950/40",
@@ -132,7 +132,7 @@ export const PRODUCTION_CARD_STATUS_LIST: ReadonlyArray<ProductionCardStatusDef>
     description: "Compromisso de despacho, coleta ou retirada do cliente ainda hoje",
     executionPhase: "active_production",
     isTodayFocus: true,
-    sortRank: 1,
+    sortRank: 3,
     accentHex: "#f43f5e",
     cardBorderCompactClass:
       "border-rose-500 ring-2 ring-rose-500/40 shadow-md shadow-rose-950/45",
@@ -204,7 +204,7 @@ export const PRODUCTION_CARD_STATUS_LIST: ReadonlyArray<ProductionCardStatusDef>
     description: "Organizado na fila para iniciar no próximo turno / amanhã",
     executionPhase: "queued_hold",
     isTodayFocus: false,
-    sortRank: 6,
+    sortRank: 60,
     accentHex: "#a855f7",
     cardBorderCompactClass:
       "border-violet-400/90 ring-1 ring-violet-400/25 shadow-sm",
@@ -228,7 +228,7 @@ export const PRODUCTION_CARD_STATUS_LIST: ReadonlyArray<ProductionCardStatusDef>
     description: "Pausado aguardando chegar MDF, tela, impressora, fonte ou acessório",
     executionPhase: "blocked_pause",
     isTodayFocus: false,
-    sortRank: 7,
+    sortRank: 70,
     accentHex: "#f97316",
     cardBorderCompactClass:
       "border-orange-400 ring-1 ring-orange-400/30 shadow-sm",
@@ -252,7 +252,7 @@ export const PRODUCTION_CARD_STATUS_LIST: ReadonlyArray<ProductionCardStatusDef>
     description: "Aguardando medida de tela, foto, gabarito CNC ou resposta comercial",
     executionPhase: "blocked_pause",
     isTodayFocus: false,
-    sortRank: 8,
+    sortRank: 80,
     accentHex: "#eab308",
     cardBorderCompactClass:
       "border-amber-400 ring-1 ring-amber-400/30 shadow-sm",

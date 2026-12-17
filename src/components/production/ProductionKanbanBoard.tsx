@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpDown,
   BarChart3,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -16,6 +17,7 @@ import {
   LayoutGrid,
   LayoutList,
   Maximize,
+  Menu,
   Minimize,
   Monitor,
   MonitorOff,
@@ -107,6 +109,8 @@ export interface ProductionKanbanBoardProps {
   onToggleCleanTopMode?: () => void;
   isNativeFullscreen?: boolean;
   onToggleNativeFullscreen?: () => void;
+  onEnterNativeFullscreen?: () => Promise<void>;
+  onExitNativeFullscreen?: () => Promise<void>;
   canNativeFullscreen?: boolean;
   theme?: "dark" | "light";
   onToggleTheme?: () => void;
@@ -347,6 +351,8 @@ export function ProductionKanbanBoard({
   onToggleCleanTopMode,
   isNativeFullscreen = false,
   onToggleNativeFullscreen,
+  onEnterNativeFullscreen,
+  onExitNativeFullscreen,
   canNativeFullscreen = true,
   theme = "dark",
   onToggleTheme,
@@ -413,8 +419,11 @@ export function ProductionKanbanBoard({
   const [tvMode, setTvMode] = useState(false);
   const [tvHideEmpty, setTvHideEmpty] = useState(true);
   const [tvMacro, setTvMacro] = useState(true);
+  const [tvMenuOpen, setTvMenuOpen] = useState(false);
   const [tvExpandedOverrides, setTvExpandedOverrides] = useState<Record<string, boolean>>({});
   const [clockStr, setClockStr] = useState("");
+  const tvMenuRef = useRef<HTMLDivElement | null>(null);
+  const tvEnteredFullscreenRef = useRef(false);
   const userCollapsedStorageKey = `${COLLAPSED_COLS_STORAGE_PREFIX}${userKey || "default"}`;
 
   const [collapsedColumns, setCollapsedColumns] = useState<Record<string, boolean>>(() => {
@@ -615,16 +624,99 @@ export function ProductionKanbanBoard({
     return () => clearInterval(t);
   }, [tvMode, cleanTopMode]);
 
+  const enterTvMode = async () => {
+    setTvMode(true);
+    setTvMenuOpen(false);
+    if (canNativeFullscreen && typeof document !== "undefined" && !document.fullscreenElement) {
+      try {
+        if (onEnterNativeFullscreen) {
+          await onEnterNativeFullscreen();
+        } else if (document.documentElement?.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+        if (document.fullscreenElement) {
+          tvEnteredFullscreenRef.current = true;
+        }
+      } catch {}
+    }
+  };
+
+  const exitTvMode = async () => {
+    tvEnteredFullscreenRef.current = false;
+    setTvMode(false);
+    setTvMenuOpen(false);
+    if (typeof document !== "undefined" && document.fullscreenElement) {
+      try {
+        if (onExitNativeFullscreen) {
+          await onExitNativeFullscreen();
+        } else {
+          await document.exitFullscreen();
+        }
+      } catch {}
+    }
+  };
+
   useEffect(() => {
-    if (!tvMode) return;
+    if (!tvMenuOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (tvMenuRef.current && !tvMenuRef.current.contains(e.target as Node)) {
+        setTvMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [tvMenuOpen]);
+
+  useEffect(() => {
+    if (!tvMode) {
+      tvEnteredFullscreenRef.current = false;
+      return;
+    }
+    const handleFsChange = () => {
+      if (!document.fullscreenElement && tvEnteredFullscreenRef.current) {
+        tvEnteredFullscreenRef.current = false;
+        setTvMode(false);
+        setTvMenuOpen(false);
+      }
+    };
+    document.addEventListener("fullscreenchange", handleFsChange);
+    return () => document.removeEventListener("fullscreenchange", handleFsChange);
+  }, [tvMode]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      const targetTag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      const isTyping = targetTag === "input" || targetTag === "textarea" || targetTag === "select";
+
+      if (e.key === "F11" && !isTyping) {
+        if (
+          zoomPhoto ||
+          activeModalOrderId ||
+          printingOrderId ||
+          quickEditState ||
+          statusModalOrderId ||
+          forecastEditOrderId ||
+          cutLibraryModalState.open
+        ) {
+          return;
+        }
+        e.preventDefault();
+        if (tvMode) void exitTvMode();
+        else void enterTvMode();
+        return;
+      }
+
+      if (!tvMode || e.key !== "Escape") return;
+      if (tvMenuOpen) {
+        setTvMenuOpen(false);
+        return;
+      }
       if (zoomPhoto || activeModalOrderId || printingOrderId || quickEditState) return;
-      setTvMode(false);
+      void exitTvMode();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [tvMode, zoomPhoto, activeModalOrderId, printingOrderId, quickEditState]);
+  });
 
   const toggleTvHideEmpty = () => {
     setTvHideEmpty((prev) => {
@@ -777,7 +869,11 @@ export function ProductionKanbanBoard({
     );
     const orderedBottomIds = [...existingTargetIds, orderId];
 
-    setColumnSortBy((prev) => ({ ...prev, [targetStage]: "odoo_order" }));
+    setColumnSortBy((prev) => {
+      const cur = prev[targetStage];
+      if (!cur || cur === "today_first" || cur === "odoo_order") return prev;
+      return { ...prev, [targetStage]: "today_first" };
+    });
     await onMoveStage(orderId, targetStage, nextBottomSortOrder);
     if (onReorderColumn) {
       await onReorderColumn(targetStage, orderedBottomIds);
@@ -850,7 +946,7 @@ export function ProductionKanbanBoard({
 
   const columnsWithData = useMemo(() => {
     return activeColumns.map((stageCol) => {
-      const sortMode = columnSortBy[stageCol.key] || "odoo_order";
+      const sortMode = columnSortBy[stageCol.key] || "today_first";
 
       const colOrders = filteredOrders
         .filter((o) => o.production_stage === stageCol.key)
@@ -863,9 +959,10 @@ export function ProductionKanbanBoard({
           if (sortMode === "today_first") {
             const aOp = extractOrderCardOperationalStatus(a);
             const bOp = extractOrderCardOperationalStatus(b);
-            const aRank = aOp.statusDef ? aOp.statusDef.sortRank : 99;
-            const bRank = bOp.statusDef ? bOp.statusDef.sortRank : 99;
+            const aRank = aOp.statusDef ? aOp.statusDef.sortRank : 50;
+            const bRank = bOp.statusDef ? bOp.statusDef.sortRank : 50;
             if (aRank !== bRank) return aRank - bRank;
+            return compareOrdersByQueueRank(a, b);
           }
           if (sortMode === "fifo") {
             return aTime - bTime;
@@ -944,7 +1041,11 @@ export function ProductionKanbanBoard({
     );
     const fullOrderedIds = [...withoutSource, ...hiddenSameStageIds];
 
-    setColumnSortBy((prev) => ({ ...prev, [stageKey]: "odoo_order" }));
+    setColumnSortBy((prev) => {
+      const cur = prev[stageKey];
+      if (!cur || cur === "today_first" || cur === "odoo_order") return prev;
+      return { ...prev, [stageKey]: "today_first" };
+    });
 
     if (onReorderColumn) {
       await onReorderColumn(stageKey, fullOrderedIds);
@@ -1266,7 +1367,11 @@ export function ProductionKanbanBoard({
     const nextIds = [...ids];
     const [item] = nextIds.splice(idx, 1);
     nextIds.splice(nextIdx, 0, item);
-    setColumnSortBy((prev) => ({ ...prev, [stageKey]: "odoo_order" }));
+    setColumnSortBy((prev) => {
+      const cur = prev[stageKey];
+      if (!cur || cur === "today_first" || cur === "odoo_order") return prev;
+      return { ...prev, [stageKey]: "today_first" };
+    });
     await onReorderColumn(stageKey, nextIds);
   };
 
@@ -1447,21 +1552,21 @@ export function ProductionKanbanBoard({
       {/* BARRA SUPERIOR: MODO TV | MODO SEM TOPO | MODO NORMAL */}
       {tvMode ? (
         <div
-          className={`admin-pwa-header shrink-0 px-2.5 sm:px-3.5 py-1.5 space-y-1.5 transition-colors ${
+          className={`admin-pwa-header shrink-0 px-2.5 sm:px-3.5 py-1.5 space-y-1 transition-colors relative z-40 ${
             theme === "light"
               ? "bg-white/95 border-b border-slate-200 shadow-sm"
               : "bg-gradient-to-r from-[#090d16] via-[#0d1e2b] to-[#090d16] border-b border-cyan-500/35 shadow-lg"
           }`}
         >
-          <div className="flex items-center justify-between gap-2 flex-wrap xl:flex-nowrap">
-            {/* Esquerda TV: Status Ao Vivo + Relógio + KPIs enxutos */}
-            <div className="flex items-center gap-1.5 min-w-0 flex-wrap xl:flex-nowrap">
+          <div className="flex items-center justify-between gap-2 flex-wrap lg:flex-nowrap">
+            {/* Esquerda TV: Status Ao Vivo + Relógio + KPIs interativos */}
+            <div className="flex items-center gap-1.5 min-w-0 flex-wrap lg:flex-nowrap">
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-black text-emerald-300 shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 <span>{isOnline ? "AO VIVO" : "OFFLINE"}</span>
               </span>
 
-              <span className="font-black text-white text-xs sm:text-sm truncate max-w-[165px] 2xl:max-w-[260px]">
+              <span className="font-black text-white text-xs sm:text-sm truncate max-w-[155px] xl:max-w-[230px]">
                 {boardTitle}
               </span>
 
@@ -1478,202 +1583,300 @@ export function ProductionKanbanBoard({
                 </span>
               )}
 
-              <div className="hidden lg:flex items-center gap-1 text-[10px] shrink-0">
+              <div className="hidden md:flex items-center gap-1 text-[10px] shrink-0">
                 <span className="px-1.5 py-0.5 rounded-lg bg-slate-900/90 border border-slate-700 font-bold text-slate-200">
                   📦 <strong>{kpis.totalCards}</strong> ({kpis.totalUnits} un.)
                 </span>
                 <span className="px-1.5 py-0.5 rounded-lg bg-blue-950/70 border border-blue-500/40 font-bold text-blue-200">
                   ⚙️ <strong>{kpis.cuttingUnits}</strong>
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setOnlyTodayFocus((p) => !p)}
+                  className={`px-1.5 py-0.5 rounded-lg border font-black inline-flex items-center gap-1 cursor-pointer transition-all ${
+                    onlyTodayFocus
+                      ? "bg-emerald-500 text-slate-950 border-emerald-200 shadow"
+                      : "bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-300"
+                  }`}
+                  title="Filtrar apenas cards Em Produção Hoje / Cortando"
+                >
+                  🔥 <strong>{kpis.todayFocusCount}</strong>
+                </button>
                 {kpis.alertCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-lg bg-amber-500/20 border border-amber-400/50 font-black text-amber-300">
+                  <button
+                    type="button"
+                    onClick={() => setOnlyAlerts((p) => !p)}
+                    className={`px-1.5 py-0.5 rounded-lg border font-black cursor-pointer transition-all ${
+                      onlyAlerts
+                        ? "bg-amber-500 text-slate-950 border-amber-300"
+                        : "bg-amber-500/20 border-amber-400/50 text-amber-300"
+                    }`}
+                    title="Filtrar cards com atenção pendente"
+                  >
                     ⚠️ <strong>{kpis.alertCount}</strong>
-                  </span>
+                  </button>
                 )}
               </div>
             </div>
 
-            {/* Direita TV: Controles Panorâmicos sempre fixos no topo em 1 linha */}
-            <div className="flex items-center gap-1 shrink-0 flex-wrap">
+            {/* Direita TV: Barra enxuta em 1 linha com Submenu organizado + Tela Cheia (F11) + Sair TV */}
+            <div className="flex items-center gap-1.5 shrink-0 ml-auto">
               {renderDisplayModeToggle("sm")}
 
-              <button
-                type="button"
-                onClick={() => setShowAnalyticsModal(true)}
-                className="min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border bg-slate-900 text-cyan-300 border-cyan-500/40 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition-all"
-                title="Abrir Gestão de Gargalos, Previsões e Analytics da Fila"
-              >
-                <BarChart3 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Analytics</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  setCutLibraryModalState({
-                    open: true,
-                    targetOrderId: null,
-                    inspectFileId: null,
-                  })
-                }
-                className="min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border bg-slate-900 text-emerald-300 border-emerald-500/40 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition-all"
-                title="Abrir Coleção & Base Inteligente de Arquivos de Corte CNC"
-              >
-                <FolderKanban className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Cortes ({cutFileLibrary.length})</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowLogsModal(true)}
-                className="min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border bg-slate-900 text-amber-300 border-amber-500/40 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition-all"
-                title="Ver Histórico de Alterações (Logs de Auditoria)"
-              >
-                <History className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Logs</span>
-              </button>
-
-              {onSaveTeamMembers && (
+              <div className="relative" ref={tvMenuRef}>
                 <button
                   type="button"
-                  onClick={() => setShowTeamManager(true)}
-                  className="min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border bg-slate-900 text-emerald-300 border-emerald-500/40 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition-all"
-                  title="Cadastrar e gerenciar equipe da marcenaria"
-                >
-                  <Users className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">
-                    Time ({teamMembers.filter((m) => m.active !== false).length})
-                  </span>
-                </button>
-              )}
-
-              {onColumnsChange && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setListManagerFocusKey(null);
-                    setShowListManager(true);
-                  }}
-                  className="min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border bg-slate-900 text-indigo-300 border-indigo-500/40 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer transition-all"
-                  title="Editar, reordenar e criar listas da produção"
-                >
-                  <Settings2 className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Listas</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={toggleTvHideEmpty}
-                className={`min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1 cursor-pointer transition-all ${
-                  tvHideEmpty
-                    ? "bg-cyan-600 text-white border-cyan-400"
-                    : "bg-slate-900 text-slate-300 border-slate-700 hover:text-white"
-                }`}
-                title="Compactar colunas sem pedidos para expandir as colunas ativas na TV"
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">
-                  {tvHideEmpty ? "Vazias Compactas" : "Todas Abertas"}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={toggleTvMacro}
-                className={`min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1 cursor-pointer transition-all ${
-                  tvMacro
-                    ? "bg-indigo-600 text-white border-indigo-400"
-                    : "bg-slate-900 text-slate-300 border-slate-700 hover:text-white"
-                }`}
-                title="Alternar leitura ampliada à distância para Smart TV"
-              >
-                <Tv className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{tvMacro ? "TV Grande" : "TV Normal"}</span>
-              </button>
-
-              {canNativeFullscreen && onToggleNativeFullscreen && (
-                <button
-                  type="button"
-                  onClick={onToggleNativeFullscreen}
-                  className={`min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1 cursor-pointer transition-all ${
-                    isNativeFullscreen
-                      ? "bg-amber-500 text-slate-950 border-amber-300"
-                      : "bg-slate-900 text-slate-200 border-slate-700 hover:text-white"
+                  onClick={() => setTvMenuOpen((p) => !p)}
+                  className={`min-h-[30px] px-2.5 py-1 rounded-xl text-[11px] font-black border inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                    tvMenuOpen
+                      ? "bg-cyan-600 text-white border-cyan-400 shadow"
+                      : "bg-slate-900 text-slate-100 border-slate-700 hover:border-cyan-400/60"
                   }`}
-                  title={isNativeFullscreen ? "Sair da Tela Cheia do navegador" : "Expandir para Tela Cheia real (F11)"}
+                  title="Abrir submenu de exibição da TV, filtros e ferramentas"
                 >
-                  {isNativeFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
-                  <span className="hidden md:inline">
-                    {isNativeFullscreen ? "Janela" : "Tela Cheia"}
-                  </span>
+                  <Menu className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Menu TV</span>
+                  <ChevronDown
+                    className={`w-3 h-3 transition-transform ${tvMenuOpen ? "rotate-180" : ""}`}
+                  />
                 </button>
-              )}
 
-              {onToggleTheme && (
-                <button
-                  type="button"
-                  onClick={onToggleTheme}
-                  className="min-h-[30px] px-2 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-all"
-                  title={theme === "light" ? "Mudar para Tema Escuro" : "Mudar para Tema Claro"}
-                >
-                  {theme === "light" ? (
-                    <>
-                      <Moon className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                      <span>Escuro</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      <span>Claro</span>
-                    </>
-                  )}
-                </button>
-              )}
+                {tvMenuOpen && (
+                  <div className="absolute right-0 top-full mt-1.5 w-[290px] sm:w-[320px] max-w-[calc(100vw-16px)] rounded-2xl bg-slate-900/95 backdrop-blur-xl border border-cyan-500/45 shadow-2xl p-3 space-y-3 z-[80]">
+                    <div className="space-y-1.5">
+                      <div className="text-[9px] font-black uppercase tracking-wider text-slate-400 px-1">
+                        Exibição &amp; Painel TV
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={toggleTvHideEmpty}
+                          className={`min-h-[34px] px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                            tvHideEmpty
+                              ? "bg-cyan-600 text-white border-cyan-400"
+                              : "bg-slate-950 text-slate-300 border-slate-800 hover:text-white"
+                          }`}
+                        >
+                          <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">
+                            {tvHideEmpty ? "Vazias Ocultas" : "Todas Abertas"}
+                          </span>
+                        </button>
 
-              {onCreateCard && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCreateCardInitialStage(activeColumns[0]?.key || "design")
-                  }
-                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-200 border-emerald-400/55 inline-flex items-center gap-1 cursor-pointer transition-all"
-                  title="Criar um novo card manualmente em qualquer lista e sincronizar no Odoo"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Card</span>
-                </button>
-              )}
+                        <button
+                          type="button"
+                          onClick={toggleTvMacro}
+                          className={`min-h-[34px] px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                            tvMacro
+                              ? "bg-indigo-600 text-white border-indigo-400"
+                              : "bg-slate-950 text-slate-300 border-slate-800 hover:text-white"
+                          }`}
+                        >
+                          <Tv className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">
+                            {tvMacro ? "TV Grande" : "TV Normal"}
+                          </span>
+                        </button>
 
-              {onSyncOdoo && (
-                <button
-                  type="button"
-                  disabled={isSyncingOdoo}
-                  onClick={onSyncOdoo}
-                  className="min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-extrabold border bg-violet-600/25 hover:bg-violet-600/40 text-violet-200 border-violet-500/45 inline-flex items-center gap-1 cursor-pointer transition-all disabled:opacity-60"
-                  title="Sincronizar posições, novos cards e despachos com o Odoo (Projeto 62)"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOdoo ? "animate-spin" : ""}`} />
-                  <span className="hidden sm:inline">{isSyncingOdoo ? "Sync..." : "Sync Odoo"}</span>
-                </button>
-              )}
+                        {onToggleTheme && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onToggleTheme();
+                              setTvMenuOpen(false);
+                            }}
+                            className="min-h-[34px] px-2.5 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            {theme === "light" ? (
+                              <>
+                                <Moon className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                                <span>Tema Escuro</span>
+                              </>
+                            ) : (
+                              <>
+                                <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                <span>Tema Claro</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+
+                        {canNativeFullscreen && onToggleNativeFullscreen && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void onToggleNativeFullscreen();
+                              setTvMenuOpen(false);
+                            }}
+                            className={`min-h-[34px] px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1.5 cursor-pointer ${
+                              isNativeFullscreen
+                                ? "bg-amber-500 text-slate-950 border-amber-300"
+                                : "bg-slate-950 text-slate-200 border-slate-800 hover:text-white"
+                            }`}
+                          >
+                            {isNativeFullscreen ? (
+                              <Minimize className="w-3.5 h-3.5 shrink-0" />
+                            ) : (
+                              <Maximize className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>{isNativeFullscreen ? "Sair F11" : "Tela Cheia F11"}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 pt-2 border-t border-slate-800">
+                      <div className="text-[9px] font-black uppercase tracking-wider text-slate-400 px-1">
+                        Operação, Relatórios &amp; Cadastros
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {onCreateCard && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCreateCardInitialStage(activeColumns[0]?.key || "design");
+                              setTvMenuOpen(false);
+                            }}
+                            className="min-h-[34px] px-2.5 py-1.5 rounded-xl text-[11px] font-black border bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-200 border-emerald-400/50 inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5 shrink-0" />
+                            <span>+ Novo Card</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowAnalyticsModal(true);
+                            setTvMenuOpen(false);
+                          }}
+                          className="min-h-[34px] px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border bg-slate-950 text-cyan-300 border-cyan-500/40 hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Analytics</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCutLibraryModalState({
+                              open: true,
+                              targetOrderId: null,
+                              inspectFileId: null,
+                            });
+                            setTvMenuOpen(false);
+                          }}
+                          className="min-h-[34px] px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border bg-slate-950 text-emerald-300 border-emerald-500/40 hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <FolderKanban className="w-3.5 h-3.5 shrink-0" />
+                          <span>Cortes ({cutFileLibrary.length})</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowLogsModal(true);
+                            setTvMenuOpen(false);
+                          }}
+                          className="min-h-[34px] px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border bg-slate-950 text-amber-300 border-amber-500/40 hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <History className="w-3.5 h-3.5 shrink-0" />
+                          <span>Logs</span>
+                        </button>
+
+                        {onSaveTeamMembers && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowTeamManager(true);
+                              setTvMenuOpen(false);
+                            }}
+                            className="min-h-[34px] px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border bg-slate-950 text-emerald-300 border-emerald-500/40 hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Users className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              Time ({teamMembers.filter((m) => m.active !== false).length})
+                            </span>
+                          </button>
+                        )}
+
+                        {onColumnsChange && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setListManagerFocusKey(null);
+                              setShowListManager(true);
+                              setTvMenuOpen(false);
+                            }}
+                            className="min-h-[34px] px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border bg-slate-950 text-indigo-300 border-indigo-500/40 hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Settings2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>Listas</span>
+                          </button>
+                        )}
+
+                        {onSyncOdoo && (
+                          <button
+                            type="button"
+                            disabled={isSyncingOdoo}
+                            onClick={() => {
+                              onSyncOdoo();
+                              setTvMenuOpen(false);
+                            }}
+                            className="min-h-[34px] px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border bg-violet-600/20 hover:bg-violet-600/35 text-violet-200 border-violet-500/45 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 col-span-2 justify-center"
+                          >
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 ${isSyncingOdoo ? "animate-spin" : ""}`}
+                            />
+                            <span>{isSyncingOdoo ? "Sincronizando Odoo..." : "Sync Odoo"}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {onRefresh && (
                 <button
                   type="button"
                   onClick={onRefresh}
                   className="min-h-[30px] px-2 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 inline-flex items-center justify-center cursor-pointer"
-                  title="Sincronizar agora"
+                  title="Atualizar agora"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-cyan-400" : ""}`} />
                 </button>
               )}
 
+              {canNativeFullscreen && onToggleNativeFullscreen && (
+                <button
+                  type="button"
+                  onClick={onToggleNativeFullscreen}
+                  className={`min-h-[30px] px-2 py-1 rounded-xl text-[11px] font-black border inline-flex items-center gap-1 cursor-pointer transition-all ${
+                    isNativeFullscreen
+                      ? "bg-amber-500 text-slate-950 border-amber-300"
+                      : "bg-slate-900 text-slate-200 border-slate-700 hover:text-white"
+                  }`}
+                  title={
+                    isNativeFullscreen
+                      ? "Alternar para janela normal (F11)"
+                      : "Expandir para Tela Cheia real (F11)"
+                  }
+                >
+                  {isNativeFullscreen ? (
+                    <Minimize className="w-3.5 h-3.5" />
+                  ) : (
+                    <Maximize className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden sm:inline">F11</span>
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => setTvMode(false)}
+                onClick={() => void exitTvMode()}
                 className="min-h-[30px] px-2.5 py-1 rounded-xl bg-rose-600 hover:bg-rose-500 active:scale-95 text-white border border-rose-400 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer shadow"
-                title="Sair do Modo TV (ESC)"
+                title="Sair do Modo TV e da Tela Cheia (ESC / F11)"
               >
                 <MonitorOff className="w-3.5 h-3.5" />
                 <span>Sair TV</span>
@@ -1809,9 +2012,9 @@ export function ProductionKanbanBoard({
 
               <button
                 type="button"
-                onClick={() => setTvMode(true)}
+                onClick={() => void enterTvMode()}
                 className="min-h-[32px] px-2.5 py-1 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/45 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
-                title="Abrir Painel Panorâmico Modo TV"
+                title="Abrir Painel Panorâmico Modo TV + Tela Cheia (F11)"
               >
                 <Monitor className="w-3.5 h-3.5" />
                 <span>Modo TV</span>
@@ -1910,12 +2113,12 @@ export function ProductionKanbanBoard({
           {renderMobileStageTabs()}
         </div>
       ) : (
-        /* MODO NORMAL ENXUTO: Compacto no Mobile com Gaveta Retrátil + Panorâmico no Desktop */
+        /* MODO NORMAL ENXUTO: Distribuído em 2 linhas no Desktop + Gaveta Retrátil no Mobile */
         <div className="p-2.5 sm:px-3 sm:py-2 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-cyan-500/25 shadow-xl space-y-2">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
-            {/* Linha 1 Mobile / Direita Primária Desktop: Busca full-width + Filtros + Card */}
-            <div className="order-1 lg:order-2 flex items-center gap-1.5 w-full lg:w-auto lg:flex-1 lg:justify-end min-w-0">
-              <div className="relative flex-1 min-w-0 lg:max-w-[230px]">
+            {/* Linha 1 Mobile / Direita Desktop: Busca + Ações Principais (eliminando 3ª linha sobrando no topo) */}
+            <div className="order-1 lg:order-2 flex items-center gap-1.5 w-full lg:w-auto lg:flex-1 lg:justify-end min-w-0 flex-wrap lg:flex-nowrap">
+              <div className="relative flex-1 min-w-0 lg:max-w-[215px]">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="production-kanban-search"
@@ -1943,6 +2146,68 @@ export function ProductionKanbanBoard({
                     <X className="w-3 h-3" />
                   </button>
                 )}
+              </div>
+
+              <div className="hidden md:flex items-center gap-1.5 shrink-0">
+                {renderDisplayModeToggle("sm")}
+
+                {onCreateCard && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCreateCardInitialStage(activeColumns[0]?.key || "design")
+                    }
+                    className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-200 border-emerald-400/55 inline-flex items-center gap-1 cursor-pointer transition-all"
+                    title="Criar um novo card manualmente em qualquer lista e sincronizar no Odoo"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Card</span>
+                  </button>
+                )}
+
+                {onSyncOdoo && (
+                  <button
+                    type="button"
+                    disabled={isSyncingOdoo}
+                    onClick={onSyncOdoo}
+                    className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-violet-600/25 hover:bg-violet-600/40 text-violet-200 border-violet-500/45 inline-flex items-center gap-1 cursor-pointer transition-all disabled:opacity-60"
+                    title="Sincronizar posições, novos cards e despachos com o Odoo (Projeto 62)"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOdoo ? "animate-spin" : ""}`} />
+                    <span>{isSyncingOdoo ? "Sync Odoo..." : "Sync Odoo"}</span>
+                  </button>
+                )}
+
+                {onToggleTheme && (
+                  <button
+                    type="button"
+                    onClick={onToggleTheme}
+                    className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-slate-950 hover:bg-slate-800 text-slate-200 border-slate-700 inline-flex items-center gap-1.5 cursor-pointer transition-all"
+                    title={theme === "light" ? "Mudar para Tema Escuro" : "Mudar para Tema Claro"}
+                  >
+                    {theme === "light" ? (
+                      <>
+                        <Moon className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                        <span>Escuro</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span>Claro</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void enterTvMode()}
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border-emerald-500/45 inline-flex items-center gap-1 cursor-pointer transition-all"
+                  title="Abrir Painel Panorâmico Modo TV + Tela Cheia (F11)"
+                >
+                  <Monitor className="w-3.5 h-3.5" />
+                  <span>Modo TV</span>
+                </button>
               </div>
 
               <button
@@ -2023,13 +2288,13 @@ export function ProductionKanbanBoard({
             </div>
           </div>
 
-          {/* GAVETA RETRÁTIL DE FILTROS & FERRAMENTAS */}
+          {/* LINHA 2 DESKTOP (FILTROS À ESQUERDA + FERRAMENTAS À DIREITA) / GAVETA MOBILE */}
           <div
             className={`${
               mobileToolsOpen ? "flex pt-2 border-t border-slate-800/70" : "hidden md:flex"
-            } flex-wrap items-center justify-start md:justify-end gap-1.5`}
+            } flex-wrap items-center justify-between gap-1.5`}
           >
-
+            <div className="flex flex-wrap items-center gap-1.5">
               <div className="flex items-center gap-1 px-2 min-h-[32px] bg-slate-950 border border-slate-800 rounded-xl">
                 <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 <select
@@ -2137,11 +2402,9 @@ export function ProductionKanbanBoard({
               >
                 <span>Entregues ({deliveredCount})</span>
               </button>
+            </div>
 
-              <div className="hidden md:block">
-                {renderDisplayModeToggle("sm")}
-              </div>
-
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setShowAnalyticsModal(true)}
@@ -2217,33 +2480,6 @@ export function ProductionKanbanBoard({
                 </button>
               )}
 
-              {onCreateCard && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCreateCardInitialStage(activeColumns[0]?.key || "design")
-                  }
-                  className="hidden md:inline-flex min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-200 border-emerald-400/55 items-center gap-1 cursor-pointer transition-all"
-                  title="Criar um novo card manualmente em qualquer lista e sincronizar no Odoo"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Card</span>
-                </button>
-              )}
-
-              {onSyncOdoo && (
-                <button
-                  type="button"
-                  disabled={isSyncingOdoo}
-                  onClick={onSyncOdoo}
-                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-violet-600/25 hover:bg-violet-600/40 text-violet-200 border-violet-500/45 inline-flex items-center gap-1 cursor-pointer transition-all disabled:opacity-60"
-                  title="Sincronizar posições, novos cards e despachos com o Odoo (Projeto 62)"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOdoo ? "animate-spin" : ""}`} />
-                  <span>{isSyncingOdoo ? "Sync Odoo..." : "Sync Odoo"}</span>
-                </button>
-              )}
-
               {onToggleCleanTopMode && (
                 <button
                   type="button"
@@ -2256,12 +2492,24 @@ export function ProductionKanbanBoard({
                 </button>
               )}
 
+              {onSyncOdoo && (
+                <button
+                  type="button"
+                  disabled={isSyncingOdoo}
+                  onClick={onSyncOdoo}
+                  className="md:hidden min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-violet-600/25 hover:bg-violet-600/40 text-violet-200 border-violet-500/45 inline-flex items-center gap-1 cursor-pointer transition-all disabled:opacity-60"
+                  title="Sincronizar com Odoo"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOdoo ? "animate-spin" : ""}`} />
+                  <span>{isSyncingOdoo ? "Sync..." : "Sync Odoo"}</span>
+                </button>
+              )}
+
               {onToggleTheme && (
                 <button
                   type="button"
                   onClick={onToggleTheme}
-                  className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-slate-950 hover:bg-slate-800 text-slate-200 border-slate-700 inline-flex items-center gap-1.5 cursor-pointer transition-all"
-                  title={theme === "light" ? "Mudar para Tema Escuro" : "Mudar para Tema Claro"}
+                  className="md:hidden min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-slate-950 hover:bg-slate-800 text-slate-200 border-slate-700 inline-flex items-center gap-1.5 cursor-pointer transition-all"
                 >
                   {theme === "light" ? (
                     <>
@@ -2279,14 +2527,15 @@ export function ProductionKanbanBoard({
 
               <button
                 type="button"
-                onClick={() => setTvMode(true)}
-                className="min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border-emerald-500/45 inline-flex items-center gap-1 cursor-pointer transition-all"
-                title="Abrir Painel Panorâmico Modo TV"
+                onClick={() => void enterTvMode()}
+                className="md:hidden min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-black border bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border-emerald-500/45 inline-flex items-center gap-1 cursor-pointer transition-all"
+                title="Abrir Painel Panorâmico Modo TV + Tela Cheia (F11)"
               >
                 <Monitor className="w-3.5 h-3.5" />
                 <span>Modo TV</span>
               </button>
             </div>
+          </div>
 
           {renderMobileStageTabs()}
         </div>
@@ -2667,8 +2916,8 @@ export function ProductionKanbanBoard({
                         }
                         className="pl-5 pr-1 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-[10px] font-bold text-slate-300 focus:outline-none cursor-pointer"
                       >
+                        <option value="today_first">🔥 Em Produção Hoje 1º</option>
                         <option value="odoo_order">Posição Odoo</option>
-                        <option value="today_first">🔥 Produzindo Hoje 1º</option>
                         <option value="fifo">Fila Antigos 1º</option>
                         <option value="newest">Mais Recentes</option>
                         <option value="urgent_first">Atenção CNC 1º</option>
