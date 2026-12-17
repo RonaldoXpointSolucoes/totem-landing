@@ -547,6 +547,34 @@ export async function syncProductionBoardWithOdoo(options?: {
         productionUpdatedAt: nowIso,
         productionUpdatedBy: actor,
         enteredQueueAt: `${parsed.originalEntryDate}T12:00:00.000Z`,
+        productionLifecycle: {
+          enteredQueueAt: `${parsed.originalEntryDate}T12:00:00.000Z`,
+          ...(parsed.stageKey === "pre_production_paulo" || parsed.stageKey === "pre_production"
+            ? {
+                enteredPauloAt: nowIso,
+                enteredProductionLineAt: nowIso,
+                enteredProductionLineStageKey: parsed.stageKey,
+                enteredProductionLineStageTitle: initialStageTitle,
+                enteredProductionLineActor: actor,
+              }
+            : parsed.stageKey === "in_production"
+            ? {
+                enteredCncAt: nowIso,
+                enteredProductionLineAt: nowIso,
+                enteredProductionLineStageKey: parsed.stageKey,
+                enteredProductionLineStageTitle: initialStageTitle,
+                enteredProductionLineActor: actor,
+              }
+            : {}),
+          ...(["ready_collection", "ready_pickup", "dispatched"].includes(parsed.stageKey)
+            ? {
+                completedAt: nowIso,
+                completedStageKey: parsed.stageKey,
+                completedStageTitle: initialStageTitle,
+                completedBy: actor,
+              }
+            : {}),
+        },
         ...(wipSnapshot ? { entryWipSnapshot: wipSnapshot } : {}),
         stageHistory: initialHistory,
         auditLog: [initialCardAudit],

@@ -3,6 +3,13 @@ import {
   ProductionStageColumnDef,
 } from "./productionStages";
 import {
+  CardStatusHistoryEntry,
+  PRODUCTION_CARD_STATUS_LIST,
+  ProductionLifecycleRecord,
+  isActiveProductionCardStatus,
+  resolveProductionCardStatus,
+} from "./cardStatus";
+import {
   ProductionCardAssignee,
   ProductionWorkTimerState,
   WorkTimerSession,
@@ -96,6 +103,7 @@ export interface OrderTraceabilityAnalysis {
   isOverdue: boolean;
   overdueDays: number;
   isCompleted: boolean;
+  isProductionFinished: boolean;
   stageTimeline: OrderStageDurationItem[];
   durationByStageKey: Record<string, number>;
   entryWipSnapshot: ProductionWipSnapshot | null;
@@ -109,6 +117,22 @@ export interface OrderTraceabilityAnalysis {
   workActiveElapsedMs: number;
   isTimerRunning: boolean;
   timerSessionsCount: number;
+  enteredPauloAtIso: string | null;
+  enteredCncAtIso: string | null;
+  enteredProductionLineAtIso: string | null;
+  enteredProductionLineTitle: string | null;
+  activeProductionStartedAtIso: string | null;
+  activeProductionStartedBy: string | null;
+  activeProductionTriggerLabel: string | null;
+  activeProductionStageEnteredAtIso: string | null;
+  productionCompletedAtIso: string | null;
+  productionCompletedStageTitle: string | null;
+  productionCompletedBy: string | null;
+  queueWaitBeforeActiveMs: number | null;
+  activeToCollectionMs: number | null;
+  productionLineToCollectionMs: number | null;
+  blockedPauseMs: number;
+  statusTimeline: CardStatusHistoryEntry[];
 }
 
 export interface ColumnAnalyticsStat {
@@ -141,6 +165,11 @@ export interface WorkshopAnalyticsSummary {
   bottleneckStage: ColumnAnalyticsStat | null;
   columnStats: ColumnAnalyticsStat[];
   orderAnalyses: OrderTraceabilityAnalysis[];
+  avgQueueWaitBeforeStartMs: number;
+  avgActiveToCollectionMs: number;
+  completedToCollectionCount: number;
+  activelyProducingNowCount: number;
+  waitingToStartInProductionCount: number;
 }
 
 export const DELAY_CAUSE_LABELS: Record<DelayRootCause, string> = {
@@ -268,6 +297,18 @@ export function formatDurationVerbose(ms: number): string {
   return parts.length > 0 ? parts.join(" ") : "Agora";
 }
 
+export function formatOrderTimestampPtBr(iso?: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 function addBusinessDaysIsoFromIso(startIso: string, businessDays: number): string {
   const d = new Date(startIso || Date.now());
   if (Number.isNaN(d.getTime())) return new Date().toISOString().slice(0, 10);
@@ -301,6 +342,15 @@ export function analyzeOrderTraceability(
     order.status === "delivered" ||
     order.status === "shipped" ||
     currentStageKey === "dispatched";
+
+  const isProductionFinished =
+    isCompleted ||
+    currentStageKey === "ready_collection" ||
+    currentStageKey === "ready_pickup" ||
+    order.status === "ready" ||
+    currentCol?.linkedOrderStatus === "ready" ||
+    currentCol?.linkedOrderStatus === "shipped" ||
+    currentCol?.linkedOrderStatus === "delivered";
 
   const rawHistory: StageHistoryEntry[] = Array.isArray(exec.stageHistory)
     ? exec.stageHistory
@@ -398,7 +448,7 @@ export function analyzeOrderTraceability(
   const diffDays = Math.round(
     (dueDateObj.getTime() - todayMidnight.getTime()) / (1000 * 60 * 60 * 24)
   );
-  const isOverdue = !isCompleted && diffDays < 0;
+  const isOverdue = !isProductionFinished && diffDays < 0;
   const overdueDays = isOverdue ? Math.abs(diffDays) : 0;
 
   const entryWipSnapshot: ProductionWipSnapshot | null =
@@ -445,6 +495,10 @@ export function analyzeOrderTraceability(
     diagnosisCode = "completed";
     diagnosisLabel = "Concluído / Expedido";
     diagnosisDetail = `Ciclo fabril concluído com permanência registrada em ${stageTimeline.length} etapa(s).`;
+  } else if (isProductionFinished) {
+    diagnosisCode = "completed";
+    diagnosisLabel = "Pronto na Coleta / Produção Concluída";
+    diagnosisDetail = `Produção concluída e entregue na etapa "${currentStageTitle}" aguardando retirada/coleta.`;
   } else if (hasTechnicalIncident) {
     diagnosisCode = "technical_or_bottleneck";
     diagnosisLabel = "Falha Técnica / Retrabalho";
@@ -481,6 +535,221 @@ export function analyzeOrderTraceability(
   const timerStats = resolveWorkTimerStats(order, nowMs);
   const assignedMembers = sanitizeCardAssignees(exec?.assignedMembers);
 
+  // Rastreabilidade Industrial do Ciclo Real: Entrada Paulo/CNC -> Status "Em Produção Hoje" -> Coleta
+  const rawLifecycle: ProductionLifecycleRecord =
+    exec?.productionLifecycle && typeof exec.productionLifecycle === "object"
+      ? (exec.productionLifecycle as ProductionLifecycleRecord)
+      : {};
+
+  const firstPauloEntry = stageTimeline.find(
+    (s) => s.stageKey === "pre_production_paulo" || s.stageKey === "pre_production"
+  );
+  const firstCncEntry = stageTimeline.find((s) => s.stageKey === "in_production");
+  const firstMainProdEntry = stageTimeline.find((s) => {
+    const c = columns.find((col) => col.key === s.stageKey);
+    return (
+      s.stageKey === "pre_production_paulo" ||
+      s.stageKey === "in_production" ||
+      c?.linkedOrderStatus === "in_production"
+    );
+  });
+
+  const enteredPauloAtIso =
+    (rawLifecycle.enteredPauloAt && !Number.isNaN(Date.parse(rawLifecycle.enteredPauloAt))
+      ? rawLifecycle.enteredPauloAt
+      : null) ||
+    firstPauloEntry?.enteredAt ||
+    null;
+
+  const enteredCncAtIso =
+    (rawLifecycle.enteredCncAt && !Number.isNaN(Date.parse(rawLifecycle.enteredCncAt))
+      ? rawLifecycle.enteredCncAt
+      : null) ||
+    firstCncEntry?.enteredAt ||
+    null;
+
+  const enteredProductionLineAtIso =
+    (rawLifecycle.enteredProductionLineAt &&
+    !Number.isNaN(Date.parse(rawLifecycle.enteredProductionLineAt))
+      ? rawLifecycle.enteredProductionLineAt
+      : null) ||
+    firstMainProdEntry?.enteredAt ||
+    enteredPauloAtIso ||
+    null;
+
+  const enteredProductionLineTitle =
+    rawLifecycle.enteredProductionLineStageTitle ||
+    firstMainProdEntry?.stageTitle ||
+    firstPauloEntry?.stageTitle ||
+    null;
+
+  // Histórico de status operacionais + inferência retroativa via auditLog / cardStatusUpdatedAt
+  const rawStatusHistory: CardStatusHistoryEntry[] = Array.isArray(exec?.statusHistory)
+    ? exec.statusHistory.filter((s: any) => s && typeof s === "object" && s.startedAt)
+    : [];
+
+  let activeProductionStartedAtIso: string | null =
+    rawLifecycle.activeStartedAt && !Number.isNaN(Date.parse(rawLifecycle.activeStartedAt))
+      ? rawLifecycle.activeStartedAt
+      : null;
+  let activeProductionStartedBy: string | null = rawLifecycle.activeStartedBy || null;
+  let activeProductionTriggerLabel: string | null = rawLifecycle.activeStartedStatusLabel || null;
+
+  if (!activeProductionStartedAtIso && timerStats.startedAtIso) {
+    activeProductionStartedAtIso = timerStats.startedAtIso;
+    activeProductionStartedBy =
+      timerStats.timer.activeMemberName || timerStats.sessions[0]?.memberName || activeProductionStartedBy;
+    activeProductionTriggerLabel = activeProductionTriggerLabel || "⏱ Cronômetro Manual";
+  }
+
+  if (!activeProductionStartedAtIso && rawStatusHistory.length > 0) {
+    const firstActiveHist = rawStatusHistory.find((s) => s.phase === "active_production");
+    if (firstActiveHist) {
+      activeProductionStartedAtIso = firstActiveHist.startedAt;
+      activeProductionStartedBy = firstActiveHist.actor || activeProductionStartedBy;
+      activeProductionTriggerLabel =
+        `${firstActiveHist.emoji || ""} ${firstActiveHist.statusLabel}`.trim() || activeProductionTriggerLabel;
+    }
+  }
+
+  if (!activeProductionStartedAtIso && Array.isArray(exec?.auditLog)) {
+    const chronoAudits = [...exec.auditLog].reverse();
+    for (const aud of chronoAudits) {
+      if (!aud || typeof aud !== "object" || !aud.at) continue;
+      const chgs: any[] = Array.isArray(aud.changes) ? aud.changes : [];
+      const stChg = chgs.find((c) => c?.field === "cardStatus");
+      if (stChg?.to) {
+        const matchedDef = PRODUCTION_CARD_STATUS_LIST.find(
+          (def) =>
+            stChg.to.includes(def.shortLabel) ||
+            stChg.to.includes(def.label)
+        );
+        if (matchedDef && matchedDef.executionPhase === "active_production") {
+          activeProductionStartedAtIso = String(aud.at);
+          activeProductionStartedBy = String(aud.actor || "");
+          activeProductionTriggerLabel = `${matchedDef.emoji} ${matchedDef.shortLabel}`;
+          break;
+        }
+      }
+    }
+  }
+
+  if (
+    !activeProductionStartedAtIso &&
+    isActiveProductionCardStatus(exec?.cardStatus) &&
+    typeof exec?.cardStatusUpdatedAt === "string" &&
+    !Number.isNaN(Date.parse(exec.cardStatusUpdatedAt))
+  ) {
+    const curDef = resolveProductionCardStatus(exec.cardStatus);
+    activeProductionStartedAtIso = exec.cardStatusUpdatedAt;
+    activeProductionStartedBy = exec?.cardStatusUpdatedBy ? String(exec.cardStatusUpdatedBy) : null;
+    activeProductionTriggerLabel = curDef ? `${curDef.emoji} ${curDef.shortLabel}` : "Em Produção Hoje";
+  }
+
+  const firstReadyEntry = stageTimeline.find((s) => {
+    const c = columns.find((col) => col.key === s.stageKey);
+    return (
+      s.stageKey === "ready_collection" ||
+      s.stageKey === "ready_pickup" ||
+      s.stageKey === "dispatched" ||
+      c?.linkedOrderStatus === "ready" ||
+      c?.linkedOrderStatus === "shipped"
+    );
+  });
+
+  const productionCompletedAtIso: string | null = isProductionFinished
+    ? (rawLifecycle.completedAt && !Number.isNaN(Date.parse(rawLifecycle.completedAt))
+        ? rawLifecycle.completedAt
+        : null) ||
+      firstReadyEntry?.enteredAt ||
+      timerStats.timer.completedAt ||
+      (exec?.productionUpdatedAt && !Number.isNaN(Date.parse(String(exec.productionUpdatedAt)))
+        ? String(exec.productionUpdatedAt)
+        : null)
+    : null;
+
+  const productionCompletedStageTitle: string | null = isProductionFinished
+    ? rawLifecycle.completedStageTitle || firstReadyEntry?.stageTitle || currentStageTitle
+    : null;
+
+  const productionCompletedBy: string | null = isProductionFinished
+    ? rawLifecycle.completedBy || firstReadyEntry?.actor || exec?.productionUpdatedBy || null
+    : null;
+
+  const effectiveEndMs =
+    productionCompletedAtIso && !Number.isNaN(Date.parse(productionCompletedAtIso))
+      ? Date.parse(productionCompletedAtIso)
+      : nowMs;
+
+  const statusTimeline: CardStatusHistoryEntry[] = rawStatusHistory.map((item, idx) => {
+    const startMs = Date.parse(item.startedAt);
+    const hasEnded = Boolean(item.endedAt);
+    const endMs = hasEnded
+      ? Date.parse(String(item.endedAt))
+      : idx === rawStatusHistory.length - 1
+      ? effectiveEndMs
+      : startMs;
+    const dur =
+      typeof item.durationMs === "number" && hasEnded
+        ? Math.max(0, item.durationMs)
+        : !Number.isNaN(startMs) && !Number.isNaN(endMs)
+        ? Math.max(0, endMs - startMs)
+        : 0;
+    return {
+      ...item,
+      endedAt: hasEnded ? item.endedAt : null,
+      durationMs: dur,
+    };
+  });
+
+  const blockedPauseMs = statusTimeline
+    .filter((s) => s.phase === "blocked_pause" || s.phase === "queued_hold")
+    .reduce((acc, s) => acc + Math.max(0, Number(s.durationMs) || 0), 0);
+
+  const activeProductionStageEnteredAtIso =
+    (rawLifecycle.activeStartedStageEnteredAt &&
+    !Number.isNaN(Date.parse(rawLifecycle.activeStartedStageEnteredAt))
+      ? rawLifecycle.activeStartedStageEnteredAt
+      : null) ||
+    enteredProductionLineAtIso ||
+    currentStageEnteredAtIso;
+
+  let queueWaitBeforeActiveMs: number | null = null;
+  if (activeProductionStartedAtIso && !Number.isNaN(Date.parse(activeProductionStartedAtIso))) {
+    const startMs = Date.parse(activeProductionStartedAtIso);
+    const baseWaitIso = activeProductionStageEnteredAtIso || enteredAtIso;
+    const baseWaitMs = Date.parse(baseWaitIso);
+    if (!Number.isNaN(baseWaitMs)) {
+      queueWaitBeforeActiveMs = Math.max(0, startMs - baseWaitMs);
+    }
+  } else if (
+    !isProductionFinished &&
+    (currentStageKey === "pre_production_paulo" ||
+      currentStageKey === "in_production" ||
+      currentStageKey === "pre_production" ||
+      currentCol?.linkedOrderStatus === "in_production")
+  ) {
+    const curStartMs = Date.parse(currentStageEnteredAtIso);
+    if (!Number.isNaN(curStartMs)) {
+      queueWaitBeforeActiveMs = Math.max(0, nowMs - curStartMs);
+    }
+  }
+
+  let activeToCollectionMs: number | null = null;
+  if (activeProductionStartedAtIso && !Number.isNaN(Date.parse(activeProductionStartedAtIso))) {
+    activeToCollectionMs = Math.max(0, effectiveEndMs - Date.parse(activeProductionStartedAtIso));
+  }
+
+  let productionLineToCollectionMs: number | null = null;
+  if (enteredProductionLineAtIso && !Number.isNaN(Date.parse(enteredProductionLineAtIso))) {
+    productionLineToCollectionMs = Math.max(
+      0,
+      effectiveEndMs - Date.parse(enteredProductionLineAtIso)
+    );
+  } else if (productionCompletedAtIso) {
+    productionLineToCollectionMs = Math.max(0, effectiveEndMs - safeEnteredMs);
+  }
+
   return {
     orderId: order.$id,
     orderNumber: order.order_number,
@@ -498,6 +767,7 @@ export function analyzeOrderTraceability(
     isOverdue,
     overdueDays,
     isCompleted,
+    isProductionFinished,
     stageTimeline,
     durationByStageKey,
     entryWipSnapshot,
@@ -511,6 +781,22 @@ export function analyzeOrderTraceability(
     workActiveElapsedMs: timerStats.activeElapsedMs,
     isTimerRunning: timerStats.isRunning,
     timerSessionsCount: timerStats.sessions.length,
+    enteredPauloAtIso,
+    enteredCncAtIso,
+    enteredProductionLineAtIso,
+    enteredProductionLineTitle,
+    activeProductionStartedAtIso,
+    activeProductionStartedBy,
+    activeProductionTriggerLabel,
+    activeProductionStageEnteredAtIso,
+    productionCompletedAtIso,
+    productionCompletedStageTitle,
+    productionCompletedBy,
+    queueWaitBeforeActiveMs,
+    activeToCollectionMs,
+    productionLineToCollectionMs,
+    blockedPauseMs,
+    statusTimeline,
   };
 }
 
@@ -615,6 +901,33 @@ export function computeWorkshopAnalytics(
     isBottleneck: Boolean(bottleneckStage && bottleneckStage.key === c.key),
   }));
 
+  const queueWaitSamples = analyses
+    .filter((a) => a.activeProductionStartedAtIso !== null && a.queueWaitBeforeActiveMs !== null)
+    .map((a) => Number(a.queueWaitBeforeActiveMs));
+  const avgQueueWaitBeforeStartMs =
+    queueWaitSamples.length > 0
+      ? queueWaitSamples.reduce((acc, v) => acc + v, 0) / queueWaitSamples.length
+      : 0;
+
+  const finishedActiveSamples = analyses
+    .filter((a) => a.isProductionFinished && a.activeToCollectionMs !== null)
+    .map((a) => Number(a.activeToCollectionMs));
+  const avgActiveToCollectionMs =
+    finishedActiveSamples.length > 0
+      ? finishedActiveSamples.reduce((acc, v) => acc + v, 0) / finishedActiveSamples.length
+      : 0;
+
+  const completedToCollectionCount = analyses.filter((a) => a.isProductionFinished).length;
+  const activelyProducingNowCount = activeAnalyses.filter(
+    (a) => !a.isProductionFinished && (a.isTimerRunning || Boolean(a.activeProductionStartedAtIso))
+  ).length;
+  const waitingToStartInProductionCount = activeAnalyses.filter(
+    (a) =>
+      !a.isProductionFinished &&
+      !a.activeProductionStartedAtIso &&
+      (a.currentStageKey === "pre_production_paulo" || a.currentStageKey === "in_production")
+  ).length;
+
   return {
     totalActiveOrders,
     totalActiveUnits,
@@ -630,6 +943,11 @@ export function computeWorkshopAnalytics(
     bottleneckStage,
     columnStats,
     orderAnalyses: analyses,
+    avgQueueWaitBeforeStartMs,
+    avgActiveToCollectionMs,
+    completedToCollectionCount,
+    activelyProducingNowCount,
+    waitingToStartInProductionCount,
   };
 }
 
@@ -644,6 +962,17 @@ export function buildProductionAnalyticsCsv(
     "Data_Entrada",
     "Qtd_Gabinetes",
     "Lista_Atual",
+    "Entrada_Paulo",
+    "Entrada_CNC_Ivan",
+    "Inicio_Producao_Hoje",
+    "Status_Gatilho_Inicio",
+    "Quem_Iniciou_Prod",
+    "Espera_Fila_Antes_Iniciar",
+    "Chegou_Coleta_Pronto",
+    "Tempo_Em_Prod_Ate_Coleta_Corrido",
+    "Tempo_Cronometro_Liquido",
+    "Tempo_Pausado_Bloqueio",
+    "Tempo_Total_Prod_Ate_Coleta",
     "Tempo_Lista_Atual",
     "Tempo_Total_Fila",
     "Meta_Prazo",
@@ -656,7 +985,6 @@ export function buildProductionAnalyticsCsv(
     "Diagnostico_Atraso",
     "Causa_Confirmada",
     "Membros_Alocados",
-    "Tempo_Cronometro_Ativo",
     ...stageHeaders,
   ];
 
@@ -675,10 +1003,27 @@ export function buildProductionAnalyticsCsv(
       a.dayMonthLabel,
       a.totalUnits,
       a.currentStageTitle,
+      a.enteredPauloAtIso ? formatOrderTimestampPtBr(a.enteredPauloAtIso) : "—",
+      a.enteredCncAtIso ? formatOrderTimestampPtBr(a.enteredCncAtIso) : "—",
+      a.activeProductionStartedAtIso ? formatOrderTimestampPtBr(a.activeProductionStartedAtIso) : "Aguardando",
+      a.activeProductionTriggerLabel || "—",
+      a.activeProductionStartedBy || "—",
+      a.queueWaitBeforeActiveMs !== null ? formatDurationCompact(a.queueWaitBeforeActiveMs) : "—",
+      a.productionCompletedAtIso ? formatOrderTimestampPtBr(a.productionCompletedAtIso) : "Em aberto",
+      a.activeToCollectionMs !== null ? formatDurationCompact(a.activeToCollectionMs) : "—",
+      a.workActiveElapsedMs > 0 ? formatDurationCompact(a.workActiveElapsedMs) : "0m",
+      a.blockedPauseMs > 0 ? formatDurationCompact(a.blockedPauseMs) : "0m",
+      a.productionLineToCollectionMs !== null ? formatDurationCompact(a.productionLineToCollectionMs) : "—",
       formatDurationCompact(a.currentStageElapsedMs),
       formatDurationCompact(a.totalQueueElapsedMs),
       a.dueDateIso,
-      a.isCompleted ? "Concluido" : a.isOverdue ? `Atrasado ${a.overdueDays}d` : "No Prazo",
+      a.isCompleted
+        ? "Expedido"
+        : a.isProductionFinished
+        ? "Pronto p/ Coleta"
+        : a.isOverdue
+        ? `Atrasado ${a.overdueDays}d`
+        : "No Prazo",
       a.entryWipSnapshot?.preProductionOrders ?? "",
       a.entryWipSnapshot?.inProductionOrders ?? "",
       a.entryWipSnapshot?.activeTotalUnits ?? "",
@@ -687,7 +1032,6 @@ export function buildProductionAnalyticsCsv(
       a.diagnosisLabel,
       DELAY_CAUSE_LABELS[a.manualCause],
       a.assignedMembers.map((m) => m.name).join(" / ") || "-",
-      a.workActiveElapsedMs > 0 ? formatDurationCompact(a.workActiveElapsedMs) : "0m",
       ...stageCols,
     ]
       .map(escapeCsv)

@@ -15,8 +15,16 @@ import {
 } from "./productionAnalytics";
 import {
   ProductionWorkTimerState,
+  ProductionTeamMember,
   WorkTimerSession,
+  sanitizeCardAssignees,
 } from "./productionTeam";
+import {
+  CardStatusHistoryEntry,
+  ProductionCardOperationalStatusId,
+  ProductionLifecycleRecord,
+  resolveProductionCardStatus,
+} from "./cardStatus";
 
 export function normalizeWorkTimerState(raw: any): ProductionWorkTimerState {
   if (!raw || typeof raw !== "object") {
@@ -280,9 +288,124 @@ export async function computeCurrentWorkshopWipSnapshot(options?: {
   };
 }
 
+export function isCollectionOrTerminalStageDef(
+  stageKey?: string | null,
+  colDef?: ProductionStageColumnDef | null
+): boolean {
+  const k = String(stageKey || "").trim();
+  return (
+    k === "ready_collection" ||
+    k === "ready_pickup" ||
+    k === "dispatched" ||
+    colDef?.linkedOrderStatus === "ready" ||
+    colDef?.linkedOrderStatus === "shipped" ||
+    colDef?.linkedOrderStatus === "delivered"
+  );
+}
+
+export function isMainProductionStageDef(
+  stageKey?: string | null,
+  colDef?: ProductionStageColumnDef | null
+): boolean {
+  const k = String(stageKey || "").trim();
+  return (
+    k === "pre_production_paulo" ||
+    k === "in_production" ||
+    colDef?.linkedOrderStatus === "in_production"
+  );
+}
+
+function hydrateLifecycleFromHistory(
+  prevLifecycleRaw: any,
+  stageHistory: StageHistoryEntry[],
+  enteredQueueAt: string,
+  columns: ReadonlyArray<ProductionStageColumnDef>
+): ProductionLifecycleRecord {
+  const lc: ProductionLifecycleRecord =
+    prevLifecycleRaw && typeof prevLifecycleRaw === "object" ? { ...prevLifecycleRaw } : {};
+  lc.enteredQueueAt = lc.enteredQueueAt || enteredQueueAt;
+
+  for (const entry of stageHistory) {
+    if (!entry || typeof entry !== "object") continue;
+    const stKey = String(entry.stageKey || "").trim();
+    const colDef = columns.find((c) => c.key === stKey);
+    const stTitle = colDef?.title || entry.stageTitle || stKey;
+
+    if (!lc.enteredPauloAt && (stKey === "pre_production_paulo" || stKey === "pre_production")) {
+      lc.enteredPauloAt = entry.enteredAt;
+    }
+    if (!lc.enteredCncAt && stKey === "in_production") {
+      lc.enteredCncAt = entry.enteredAt;
+    }
+    if (!lc.enteredProductionLineAt && isMainProductionStageDef(stKey, colDef)) {
+      lc.enteredProductionLineAt = entry.enteredAt;
+      lc.enteredProductionLineStageKey = stKey;
+      lc.enteredProductionLineStageTitle = stTitle;
+      lc.enteredProductionLineActor = entry.actor || null;
+    }
+  }
+
+  return lc;
+}
+
+function matchTeamMemberForActor(
+  actor: string,
+  teamMembers?: ReadonlyArray<ProductionTeamMember>
+): ProductionTeamMember | null {
+  if (!Array.isArray(teamMembers) || teamMembers.length === 0) return null;
+  const cleanActor = String(actor || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+  if (!cleanActor) return null;
+  const active = teamMembers.filter((m) => m.active !== false);
+  const exact = active.find(
+    (m) =>
+      m.name
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim() === cleanActor
+  );
+  if (exact) return exact;
+  const actorFirst = cleanActor.split(/[\s.@_-]+/)[0];
+  if (!actorFirst || actorFirst.length < 3) return null;
+  const firstMatches = active.filter((m) =>
+    m.name
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .split(/\s+/)[0]
+      ?.startsWith(actorFirst)
+  );
+  return firstMatches.length === 1 ? firstMatches[0] : null;
+}
+
+function closeOpenStatusHistory(
+  rawStatusHistory: unknown,
+  closeIso: string
+): CardStatusHistoryEntry[] {
+  if (!Array.isArray(rawStatusHistory)) return [];
+  const closeMs = Date.parse(closeIso);
+  return rawStatusHistory
+    .filter((item) => item && typeof item === "object")
+    .map((item: any) => {
+      const next = { ...item } as CardStatusHistoryEntry;
+      if (!next.endedAt) {
+        const startMs = Date.parse(next.startedAt || closeIso);
+        next.endedAt = closeIso;
+        next.durationMs =
+          Number.isNaN(startMs) || Number.isNaN(closeMs) ? 0 : Math.max(0, closeMs - startMs);
+      }
+      return next;
+    })
+    .slice(-40);
+}
+
 /**
- * Atualiza de forma idempotente `enteredQueueAt`, `entryWipSnapshot` e o histórico
- * `stageHistory[]` quando um pedido entra ou troca de lista na Marcenaria.
+ * Atualiza de forma idempotente `enteredQueueAt`, `entryWipSnapshot`, `productionLifecycle`,
+ * `workTimer` e o histórico `stageHistory[]` quando um pedido entra ou troca de lista na Marcenaria.
  */
 export function applyStageTransitionTelemetry(
   existingAddress: Record<string, any> | null,
@@ -368,41 +491,103 @@ export function applyStageTransitionTelemetry(
   // Limita histórico a 30 passagens mantendo JSON leve no Appwrite
   const trimmedHistory = prevHistory.slice(-30);
 
-  // Atualiza temporizador ativo se o card mudar de lista enquanto o cronômetro estiver rodando
+  // Atualiza marcos de ciclo industrial (Entrada Paulo / Entrada CNC / Conclusão na Coleta)
+  const prevStageKey = String(prevExec.productionStage || "").trim();
+  const prevColDef = prevStageKey ? cols.find((c) => c.key === prevStageKey) : null;
+  const wasPrevTerminal = prevStageKey ? isCollectionOrTerminalStageDef(prevStageKey, prevColDef) : false;
+  const isTargetTerminal = isCollectionOrTerminalStageDef(params.targetStage, targetCol);
+  const nextLifecycle = hydrateLifecycleFromHistory(
+    prevExec.productionLifecycle,
+    trimmedHistory,
+    enteredQueueAt,
+    cols
+  );
+
+  if (params.targetStage === "pre_production_paulo" && !nextLifecycle.enteredPauloAt) {
+    nextLifecycle.enteredPauloAt = nowIso;
+  } else if (params.targetStage === "pre_production" && !nextLifecycle.enteredPauloAt) {
+    nextLifecycle.enteredPauloAt = nowIso;
+  }
+  if (params.targetStage === "in_production" && !nextLifecycle.enteredCncAt) {
+    nextLifecycle.enteredCncAt = nowIso;
+  }
+  if (isMainProductionStageDef(params.targetStage, targetCol) && !nextLifecycle.enteredProductionLineAt) {
+    nextLifecycle.enteredProductionLineAt = nowIso;
+    nextLifecycle.enteredProductionLineStageKey = params.targetStage;
+    nextLifecycle.enteredProductionLineStageTitle = targetTitle;
+    nextLifecycle.enteredProductionLineActor = params.actor.slice(0, 60);
+  }
+
+  let nextStatusHistory: CardStatusHistoryEntry[] | undefined = Array.isArray(prevExec.statusHistory)
+    ? prevExec.statusHistory.map((s: any) => ({ ...s }))
+    : undefined;
+
+  if (isTargetTerminal && (!prevStageKey || prevStageKey !== params.targetStage)) {
+    // Registra conclusão da fabricação assim que o card entra em Disponível — Coleta / Retirada Local
+    if (!nextLifecycle.completedAt) {
+      nextLifecycle.completedAt = nowIso;
+      nextLifecycle.completedStageKey = params.targetStage;
+      nextLifecycle.completedStageTitle = targetTitle;
+      nextLifecycle.completedBy = params.actor.slice(0, 60);
+    }
+    if (nextStatusHistory) {
+      nextStatusHistory = closeOpenStatusHistory(nextStatusHistory, nowIso);
+    }
+  } else if (wasPrevTerminal && !isTargetTerminal) {
+    // Se retornou de Coleta/Retirada para produção (retrabalho), reabre ciclo
+    if (nextLifecycle.completedAt) {
+      nextLifecycle.completedAt = null;
+      nextLifecycle.completedStageKey = null;
+      nextLifecycle.completedStageTitle = null;
+      nextLifecycle.completedBy = null;
+      nextLifecycle.reopenedCount = (Number(nextLifecycle.reopenedCount) || 0) + 1;
+    }
+  }
+
+  // Atualiza temporizador ativo se o card mudar de lista enquanto rodando ou ao chegar na Coleta
   let nextWorkTimer = prevExec.workTimer
     ? normalizeWorkTimerState(prevExec.workTimer)
     : undefined;
-  const prevStageKey = String(prevExec.productionStage || "").trim();
-  if (nextWorkTimer?.runningSince && prevStageKey && prevStageKey !== params.targetStage) {
-    const prevCol = cols.find((c) => c.key === prevStageKey);
-    const paused = applyWorkTimerAction(nextWorkTimer, {
-      action:
-        ["ready_collection", "ready_pickup", "dispatched"].includes(params.targetStage) ||
-        targetCol?.linkedOrderStatus === "ready" ||
-        targetCol?.linkedOrderStatus === "shipped"
-          ? "finish"
-          : "pause",
-      stageKey: prevStageKey,
-      stageTitle: prevCol?.title || prevStageKey,
-      nowIso,
-      note: `Movido para ${targetTitle}`,
-    });
 
-    const isTargetTerminal =
-      ["ready_collection", "ready_pickup", "dispatched"].includes(params.targetStage) ||
-      targetCol?.linkedOrderStatus === "ready" ||
-      targetCol?.linkedOrderStatus === "shipped";
-
-    nextWorkTimer = isTargetTerminal
-      ? paused
-      : applyWorkTimerAction(paused, {
-          action: "start",
-          stageKey: params.targetStage,
-          stageTitle: targetTitle,
-          memberId: paused.activeMemberId,
-          memberName: paused.activeMemberName,
+  if (prevStageKey && prevStageKey !== params.targetStage) {
+    if (isTargetTerminal) {
+      // Sempre encerra cronômetro ao chegar na Coleta / Retirada Local / Despacho
+      const hadTimerActivity = Boolean(
+        nextWorkTimer &&
+          (nextWorkTimer.runningSince ||
+            nextWorkTimer.startedAt ||
+            nextWorkTimer.sessions.length > 0 ||
+            nextLifecycle.activeStartedAt)
+      );
+      if (hadTimerActivity) {
+        const prevCol = cols.find((c) => c.key === prevStageKey);
+        nextWorkTimer = applyWorkTimerAction(nextWorkTimer || {}, {
+          action: "finish",
+          stageKey: prevStageKey,
+          stageTitle: prevCol?.title || prevStageKey,
           nowIso,
+          note: `Concluído ao mover para ${targetTitle}`,
         });
+      }
+    } else if (nextWorkTimer?.runningSince) {
+      const prevCol = cols.find((c) => c.key === prevStageKey);
+      const paused = applyWorkTimerAction(nextWorkTimer, {
+        action: "pause",
+        stageKey: prevStageKey,
+        stageTitle: prevCol?.title || prevStageKey,
+        nowIso,
+        note: `Movido para ${targetTitle}`,
+      });
+
+      nextWorkTimer = applyWorkTimerAction(paused, {
+        action: "start",
+        stageKey: params.targetStage,
+        stageTitle: targetTitle,
+        memberId: paused.activeMemberId,
+        memberName: paused.activeMemberName,
+        nowIso,
+      });
+    }
   }
 
   return {
@@ -412,12 +597,233 @@ export function applyStageTransitionTelemetry(
       enteredQueueAt,
       entryWipSnapshot,
       stageHistory: trimmedHistory,
+      productionLifecycle: nextLifecycle,
+      ...(nextStatusHistory ? { statusHistory: nextStatusHistory } : {}),
       ...(nextWorkTimer ? { workTimer: nextWorkTimer } : {}),
       productionStage: params.targetStage,
       productionUpdatedAt: nowIso,
       productionUpdatedBy: params.actor.slice(0, 60),
       updatedAt: nowIso,
     },
+  };
+}
+
+/**
+ * Conecta mudanças de Status Operacional (ex: "🔥 Em Produção Hoje", "⚙️ Cortando na CNC",
+ * "🧱 Falta Material", "⏸️ Aguardando Definição") diretamente aos horários de ciclo,
+ * histórico de status (`statusHistory`) e cronômetro automático (`workTimer`).
+ */
+export function applyCardStatusTransitionTelemetry(
+  existingAddress: Record<string, any> | null,
+  params: {
+    nextCardStatus: ProductionCardOperationalStatusId;
+    nextCardStatusNote?: string;
+    currentStageKey: string;
+    columns?: ReadonlyArray<ProductionStageColumnDef>;
+    actor: string;
+    teamMembers?: ReadonlyArray<ProductionTeamMember>;
+    nowIso?: string;
+    orderCreatedAtIso?: string;
+  }
+): {
+  nextAddr: Record<string, any>;
+  autoTimerAction: "start" | "pause" | null;
+  startedProductionForFirstTime: boolean;
+  queueWaitMsBeforeStart: number | null;
+  activeStatusLabel: string;
+} {
+  const baseAddr =
+    existingAddress && typeof existingAddress === "object" ? { ...existingAddress } : {};
+  const prevExec =
+    baseAddr.executionOrder && typeof baseAddr.executionOrder === "object"
+      ? { ...baseAddr.executionOrder }
+      : {};
+
+  const nowIso = params.nowIso || new Date().toISOString();
+  const nowMs = Date.parse(nowIso);
+  const cols =
+    params.columns && params.columns.length > 0 ? params.columns : PRODUCTION_STAGE_COLUMNS;
+  const currentCol = cols.find((c) => c.key === params.currentStageKey);
+  const currentStageTitle = currentCol?.title || params.currentStageKey;
+  const isTargetTerminal = isCollectionOrTerminalStageDef(params.currentStageKey, currentCol);
+
+  const stageHistory: StageHistoryEntry[] = Array.isArray(prevExec.stageHistory)
+    ? prevExec.stageHistory.map((s: any) => ({ ...s }))
+    : [];
+  const enteredQueueAt =
+    prevExec.enteredQueueAt ||
+    resolveOrderEntryDateIso({
+      delivery_address: baseAddr,
+      $createdAt: params.orderCreatedAtIso,
+    });
+
+  const lifecycle = hydrateLifecycleFromHistory(
+    prevExec.productionLifecycle,
+    stageHistory,
+    enteredQueueAt,
+    cols
+  );
+
+  // Descobre o momento exato em que o card entrou na lista atual (ex: Paulo / CNC)
+  let currentStageEnteredAt = enteredQueueAt;
+  for (let i = stageHistory.length - 1; i >= 0; i--) {
+    if (stageHistory[i]?.stageKey === params.currentStageKey && stageHistory[i]?.enteredAt) {
+      currentStageEnteredAt = String(stageHistory[i].enteredAt);
+      break;
+    }
+  }
+  if (
+    currentStageEnteredAt === enteredQueueAt &&
+    typeof prevExec.localStageMovedAt === "string" &&
+    !Number.isNaN(Date.parse(prevExec.localStageMovedAt))
+  ) {
+    currentStageEnteredAt = prevExec.localStageMovedAt;
+  }
+
+  const nextStatusId = params.nextCardStatus || "none";
+  const nextStatusDef = resolveProductionCardStatus(nextStatusId);
+  const nextPhase = nextStatusDef ? nextStatusDef.executionPhase : "none";
+  const cleanNote = String(params.nextCardStatusNote ?? prevExec.cardStatusNote ?? "")
+    .trim()
+    .slice(0, 140);
+
+  let statusHistory: CardStatusHistoryEntry[] = closeOpenStatusHistory(
+    prevExec.statusHistory,
+    nowIso
+  );
+  statusHistory.push({
+    id: `csh_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+    statusId: nextStatusId,
+    statusLabel: nextStatusDef ? nextStatusDef.label : "Sem status especial",
+    emoji: nextStatusDef ? nextStatusDef.emoji : "",
+    phase: nextPhase,
+    stageKey: params.currentStageKey,
+    stageTitle: currentStageTitle,
+    startedAt: nowIso,
+    endedAt: isTargetTerminal ? nowIso : null,
+    durationMs: isTargetTerminal ? 0 : null,
+    actor: params.actor.slice(0, 60),
+    ...(cleanNote ? { note: cleanNote } : {}),
+  });
+  statusHistory = statusHistory.slice(-40);
+
+  let nextWorkTimer = normalizeWorkTimerState(prevExec.workTimer);
+  let nextAssignedMembers = sanitizeCardAssignees(prevExec.assignedMembers);
+  let nextTechnicianName = prevExec.technicianName;
+  let autoTimerAction: "start" | "pause" | null = null;
+  let startedProductionForFirstTime = false;
+  let queueWaitMsBeforeStart: number | null = null;
+
+  if (nextPhase === "active_production" && !isTargetTerminal) {
+    if (!lifecycle.activeStartedAt) {
+      startedProductionForFirstTime = true;
+      lifecycle.activeStartedAt = nowIso;
+      lifecycle.activeStartedBy = params.actor.slice(0, 60);
+      lifecycle.activeStartedStatusId = nextStatusId;
+      lifecycle.activeStartedStatusLabel = nextStatusDef
+        ? `${nextStatusDef.emoji} ${nextStatusDef.label}`
+        : "Em Produção";
+      lifecycle.activeStartedInStageKey = params.currentStageKey;
+      lifecycle.activeStartedInStageTitle = currentStageTitle;
+      lifecycle.activeStartedStageEnteredAt = currentStageEnteredAt;
+    }
+    lifecycle.lastResumedAt = nowIso;
+
+    const waitRefIso =
+      lifecycle.activeStartedStageEnteredAt ||
+      lifecycle.enteredProductionLineAt ||
+      currentStageEnteredAt ||
+      enteredQueueAt;
+    const waitRefMs = Date.parse(waitRefIso);
+    if (!Number.isNaN(waitRefMs) && !Number.isNaN(nowMs)) {
+      queueWaitMsBeforeStart = Math.max(0, nowMs - waitRefMs);
+    }
+
+    const matchedTeamMember = matchTeamMemberForActor(params.actor, params.teamMembers);
+    const activeMemberId =
+      matchedTeamMember?.id ||
+      nextWorkTimer.activeMemberId ||
+      nextAssignedMembers[0]?.memberId ||
+      null;
+    const activeMemberName =
+      matchedTeamMember?.name ||
+      nextWorkTimer.activeMemberName ||
+      nextAssignedMembers[0]?.name ||
+      params.actor.slice(0, 60);
+
+    if (!nextWorkTimer.runningSince) {
+      autoTimerAction = "start";
+    }
+    nextWorkTimer = applyWorkTimerAction(nextWorkTimer, {
+      action: "start",
+      stageKey: params.currentStageKey,
+      stageTitle: currentStageTitle,
+      memberId: activeMemberId,
+      memberName: activeMemberName,
+      nowIso,
+      note: `Status: ${nextStatusDef?.label || "Em Produção Hoje"}`,
+    });
+
+    if (
+      matchedTeamMember &&
+      !nextAssignedMembers.some((m) => m.memberId === matchedTeamMember.id)
+    ) {
+      nextAssignedMembers = [
+        ...nextAssignedMembers,
+        {
+          memberId: matchedTeamMember.id,
+          name: matchedTeamMember.name,
+          shortName: matchedTeamMember.shortName,
+          role: matchedTeamMember.role,
+          accentHex: matchedTeamMember.accentHex,
+          assignedAt: nowIso,
+        },
+      ];
+      nextTechnicianName = nextAssignedMembers.map((m) => m.name).join(", ");
+    }
+  } else if (
+    nextPhase === "blocked_pause" ||
+    nextPhase === "queued_hold" ||
+    nextStatusId === "none"
+  ) {
+    if (nextWorkTimer.runningSince) {
+      autoTimerAction = "pause";
+      nextWorkTimer = applyWorkTimerAction(nextWorkTimer, {
+        action: "pause",
+        stageKey: params.currentStageKey,
+        stageTitle: currentStageTitle,
+        nowIso,
+        note: nextStatusDef
+          ? `Pausa automática: ${nextStatusDef.label}`
+          : "Status de produção removido",
+      });
+    }
+  }
+
+  return {
+    nextAddr: {
+      ...baseAddr,
+      executionOrder: {
+        ...prevExec,
+        enteredQueueAt,
+        productionLifecycle: lifecycle,
+        statusHistory,
+        workTimer: nextWorkTimer,
+        assignedMembers: nextAssignedMembers,
+        ...(nextTechnicianName !== undefined ? { technicianName: nextTechnicianName } : {}),
+        cardStatus: nextStatusId,
+        cardStatusNote: cleanNote,
+        cardStatusUpdatedAt: nowIso,
+        cardStatusUpdatedBy: params.actor.slice(0, 60),
+        updatedAt: nowIso,
+      },
+    },
+    autoTimerAction,
+    startedProductionForFirstTime,
+    queueWaitMsBeforeStart,
+    activeStatusLabel: nextStatusDef
+      ? `${nextStatusDef.emoji} ${nextStatusDef.label}`
+      : "Sem status",
   };
 }
 

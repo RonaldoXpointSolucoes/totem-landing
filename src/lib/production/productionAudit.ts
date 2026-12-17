@@ -70,6 +70,19 @@ export function formatFileBytesShort(bytes?: number | null): string {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function formatDurationAuditShort(ms: number): string {
+  const safe = Math.max(0, Math.round(ms));
+  const mins = Math.floor(safe / 60_000);
+  if (mins < 1) return "<1m";
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remM = mins % 60;
+  if (hrs < 24) return remM > 0 ? `${hrs}h ${remM}m` : `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  const remH = hrs % 24;
+  return remH > 0 ? `${days}d ${remH}h` : `${days}d`;
+}
+
 export function buildOrderMutationAuditEntries(params: {
   orderId: string;
   orderNumber: string;
@@ -86,6 +99,9 @@ export function buildOrderMutationAuditEntries(params: {
   prevExec?: Record<string, any> | null;
   nextExec?: Record<string, any> | null;
   timerAction?: string;
+  autoTimerAction?: "start" | "pause" | null;
+  queueWaitMsBeforeStart?: number | null;
+  stageMovedToCollection?: boolean;
 }): ProductionAuditEntry[] {
   const {
     orderId,
@@ -103,26 +119,72 @@ export function buildOrderMutationAuditEntries(params: {
     prevExec,
     nextExec,
     timerAction,
+    autoTimerAction,
+    queueWaitMsBeforeStart,
+    stageMovedToCollection,
   } = params;
 
   const entries: ProductionAuditEntry[] = [];
   const baseMeta = { orderId, orderNumber, customerName, actor };
 
   if (stageChanged && nextStageTitle) {
+    const nextLc = (nextExec as any)?.productionLifecycle || {};
+    const nextTimer = (nextExec as any)?.workTimer || {};
+    let cycleExtras = "";
+    const changes: ProductionAuditFieldChange[] = [
+      {
+        field: "productionStage",
+        label: "Lista / Etapa",
+        from: prevStageTitle || "—",
+        to: nextStageTitle,
+      },
+    ];
+
+    if (stageMovedToCollection) {
+      const doneMs = nextLc?.completedAt ? Date.parse(String(nextLc.completedAt)) : Date.now();
+      const parts: string[] = [];
+      if (nextLc?.activeStartedAt && !Number.isNaN(Date.parse(String(nextLc.activeStartedAt)))) {
+        const activeWallMs = Math.max(0, doneMs - Date.parse(String(nextLc.activeStartedAt)));
+        parts.push(`Produção ativa → Coleta: ${formatDurationAuditShort(activeWallMs)}`);
+        changes.push({
+          field: "activeToCollection",
+          label: "Duração Em Produção → Coleta",
+          from: new Date(String(nextLc.activeStartedAt)).toLocaleTimeString("pt-BR", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          to: formatDurationAuditShort(activeWallMs),
+        });
+      }
+      if (
+        nextLc?.enteredProductionLineAt &&
+        !Number.isNaN(Date.parse(String(nextLc.enteredProductionLineAt)))
+      ) {
+        const totalLineMs = Math.max(
+          0,
+          doneMs - Date.parse(String(nextLc.enteredProductionLineAt))
+        );
+        parts.push(`Total desde fila: ${formatDurationAuditShort(totalLineMs)}`);
+      }
+      if (Number(nextTimer?.accumulatedActiveMs) > 0) {
+        parts.push(
+          `Cronômetro líquido: ${formatDurationAuditShort(Number(nextTimer.accumulatedActiveMs))}`
+        );
+      }
+      if (parts.length > 0) {
+        cycleExtras = ` [${parts.join(" • ")}]`;
+      }
+    }
+
     entries.push(
       createProductionAuditEntry({
         ...baseMeta,
         scope: "card",
-        action: "Card Movido de Lista",
-        details: `Movido de "${prevStageTitle || "Anterior"}" para "${nextStageTitle}".`,
-        changes: [
-          {
-            field: "productionStage",
-            label: "Lista / Etapa",
-            from: prevStageTitle || "—",
-            to: nextStageTitle,
-          },
-        ],
+        action: stageMovedToCollection
+          ? "Produção Concluída → Coleta"
+          : "Card Movido de Lista",
+        details: `Movido de "${prevStageTitle || "Anterior"}" para "${nextStageTitle}".${cycleExtras}`,
+        changes,
       })
     );
   }
@@ -356,17 +418,34 @@ export function buildOrderMutationAuditEntries(params: {
         to: nextCardNote || "Limpa",
       });
     }
+    const timerStatusNote =
+      autoTimerAction === "start"
+        ? `Cronômetro iniciado automaticamente${
+            queueWaitMsBeforeStart !== null && queueWaitMsBeforeStart !== undefined
+              ? ` (após ${formatDurationAuditShort(queueWaitMsBeforeStart)} aguardando na fila)`
+              : ""
+          }`
+        : autoTimerAction === "pause"
+        ? "Cronômetro pausado automaticamente"
+        : "";
     entries.push(
       createProductionAuditEntry({
         ...baseMeta,
         scope: "card",
         action: nextDef
-          ? `Status: ${nextDef.emoji} ${nextDef.label}`
+          ? autoTimerAction === "start"
+            ? `Status: ${nextDef.emoji} ${nextDef.label} (⏱ Iniciado)`
+            : autoTimerAction === "pause"
+            ? `Status: ${nextDef.emoji} ${nextDef.label} (⏸ Pausado)`
+            : `Status: ${nextDef.emoji} ${nextDef.label}`
           : nextCardNote
           ? "Observação Rápida no Card"
+          : autoTimerAction === "pause"
+          ? "Status do Card Limpo (⏸ Pausado)"
           : "Status do Card Limpo",
         details: [
           prevCardSt !== nextCardSt ? `${prevLabel} → ${nextLabel}` : "",
+          timerStatusNote,
           nextCardNote ? `Obs: "${nextCardNote}"` : "",
         ]
           .filter(Boolean)

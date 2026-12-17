@@ -28,6 +28,7 @@ import {
   buildProductionAnalyticsCsv,
   computeWorkshopAnalytics,
   formatDurationCompact,
+  formatOrderTimestampPtBr,
 } from "@/lib/production/productionAnalytics";
 import { computeWorkshopForecastAndTeamIntel } from "@/lib/production/productionForecasting";
 
@@ -41,7 +42,7 @@ export interface ProductionAnalyticsModalProps {
 }
 
 type AnalyticsTabId = "overview" | "forecasts" | "team";
-type AnalyticsFilterMode = "all" | "overdue" | "high_demand" | "technical";
+type AnalyticsFilterMode = "all" | "producing" | "finished" | "overdue" | "high_demand" | "technical";
 
 export function ProductionAnalyticsModal({
   orders,
@@ -81,6 +82,12 @@ export function ProductionAnalyticsModal({
     const q = query.trim().toLowerCase();
     return summary.orderAnalyses
       .filter((a) => {
+        if (filterMode === "producing" && (a.isProductionFinished || !a.activeProductionStartedAtIso)) {
+          return false;
+        }
+        if (filterMode === "finished" && !a.isProductionFinished) {
+          return false;
+        }
         if (filterMode === "overdue" && !a.isOverdue) return false;
         if (
           filterMode === "high_demand" &&
@@ -225,7 +232,7 @@ export function ProductionAnalyticsModal({
           {activeTab === "overview" && (
             <>
           {/* 1. KPIs Executivos */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
               <span className="text-[10px] font-black uppercase text-slate-400 flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5 text-cyan-400" />
@@ -235,7 +242,23 @@ export function ProductionAnalyticsModal({
                 {formatDurationCompact(summary.avgLeadTimeMs)}
               </div>
               <p className="text-[10px] text-slate-400">
-                Meta industrial: 5 dias úteis • {summary.totalActiveOrders} pedidos ({summary.totalActiveUnits} un.)
+                Meta: 5 dias úteis • {summary.totalActiveOrders} ativos ({summary.totalActiveUnits} un.)
+              </p>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-slate-950 border border-emerald-500/35 space-y-1">
+              <span className="text-[10px] font-black uppercase text-emerald-300 flex items-center gap-1">
+                <Flame className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Ciclo Ativo ➔ Coleta</span>
+              </span>
+              <div className="text-xl sm:text-2xl font-black text-emerald-300 font-mono">
+                {summary.avgActiveToCollectionMs > 0
+                  ? formatDurationCompact(summary.avgActiveToCollectionMs)
+                  : "Em medição"}
+              </div>
+              <p className="text-[10px] text-slate-400">
+                Espera antes de pegar: <strong className="text-amber-300">{summary.avgQueueWaitBeforeStartMs > 0 ? formatDurationCompact(summary.avgQueueWaitBeforeStartMs) : "0m"}</strong> •{" "}
+                <strong className="text-white">{summary.activelyProducingNowCount}</strong> em exec. / <strong className="text-emerald-300">{summary.completedToCollectionCount}</strong> prontos
               </p>
             </div>
 
@@ -364,6 +387,14 @@ export function ProductionAnalyticsModal({
                   [
                     { id: "all", label: `Todos (${summary.orderAnalyses.length})` },
                     {
+                      id: "producing",
+                      label: `🔥 Em Produção Hoje (${summary.activelyProducingNowCount})`,
+                    },
+                    {
+                      id: "finished",
+                      label: `📦 Coleta / Prontos (${summary.completedToCollectionCount})`,
+                    },
+                    {
                       id: "overdue",
                       label: `Em Atraso (${summary.orderAnalyses.filter((a) => a.isOverdue).length})`,
                     },
@@ -405,8 +436,10 @@ export function ProductionAnalyticsModal({
                     <th className="py-2 pr-3">Data</th>
                     <th className="py-2 pr-3">Pedido / Cliente</th>
                     <th className="py-2 pr-3">Lista Atual</th>
-                    <th className="py-2 pr-3">Nesta Fila</th>
-                    <th className="py-2 pr-3">Tempo Total</th>
+                    <th className="py-2 pr-3">Entr. Paulo / CNC</th>
+                    <th className="py-2 pr-3">Início &quot;Em Prod. Hoje&quot;</th>
+                    <th className="py-2 pr-3">Produção ➔ Coleta</th>
+                    <th className="py-2 pr-3">Nesta Fila / Total</th>
                     <th className="py-2 pr-3">Carga na Entrada (Pré / CNC)</th>
                     <th className="py-2 pr-3">Diagnóstico & Causa</th>
                     <th className="py-2 text-right">Ação</th>
@@ -434,17 +467,79 @@ export function ProductionAnalyticsModal({
                         <td className="py-2.5 pr-3 whitespace-nowrap font-bold text-cyan-300">
                           {a.currentStageTitle}
                         </td>
-                        <td className="py-2.5 pr-3 font-mono font-bold whitespace-nowrap text-slate-200">
-                          {formatDurationCompact(a.currentStageElapsedMs)}
+                        <td className="py-2.5 pr-3 font-mono text-[10px] whitespace-nowrap">
+                          {a.enteredPauloAtIso || a.enteredCncAtIso ? (
+                            <div className="space-y-0.5">
+                              {a.enteredPauloAtIso && (
+                                <div className="text-teal-300">
+                                  Paulo: <strong>{formatOrderTimestampPtBr(a.enteredPauloAtIso)}</strong>
+                                </div>
+                              )}
+                              {a.enteredCncAtIso && (
+                                <div className="text-blue-300">
+                                  CNC: <strong>{formatOrderTimestampPtBr(a.enteredCncAtIso)}</strong>
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-500">
+                              Lista: {formatOrderTimestampPtBr(a.currentStageEnteredAtIso)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono text-[10px] whitespace-nowrap">
+                          {a.activeProductionStartedAtIso ? (
+                            <div className="space-y-0.5">
+                              <div className="text-emerald-300 font-black">
+                                🔥 {formatOrderTimestampPtBr(a.activeProductionStartedAtIso)}
+                              </div>
+                              <div className="text-slate-400">
+                                {a.activeProductionStartedBy ? `${a.activeProductionStartedBy} • ` : ""}
+                                Espera:{" "}
+                                <strong className="text-amber-300">
+                                  {a.queueWaitBeforeActiveMs !== null
+                                    ? formatDurationCompact(a.queueWaitBeforeActiveMs)
+                                    : "0m"}
+                                </strong>
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-amber-300/90 font-bold">
+                              ⏳ Não iniciado
+                              {a.queueWaitBeforeActiveMs !== null
+                                ? ` (${formatDurationCompact(a.queueWaitBeforeActiveMs)} fila)`
+                                : ""}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono text-[10px] whitespace-nowrap">
+                          <div className="space-y-0.5">
+                            {a.productionCompletedAtIso ? (
+                              <div className="text-purple-300 font-black">
+                                📦 Coleta: {formatOrderTimestampPtBr(a.productionCompletedAtIso)}
+                              </div>
+                            ) : (
+                              <div className="text-slate-400">
+                                {a.isTimerRunning ? "▶ Produzindo agora" : "Em andamento"}
+                              </div>
+                            )}
+                            <div className="text-emerald-300 font-bold">
+                              {a.activeToCollectionMs !== null
+                                ? `Corrido: ${formatDurationCompact(a.activeToCollectionMs)}`
+                                : a.productionLineToCollectionMs !== null
+                                ? `Linha: ${formatDurationCompact(a.productionLineToCollectionMs)}`
+                                : "—"}
+                              {a.workActiveElapsedMs > 0
+                                ? ` • Timer: ${formatDurationCompact(a.workActiveElapsedMs)}`
+                                : ""}
+                            </div>
+                          </div>
                         </td>
                         <td className="py-2.5 pr-3 font-mono font-bold whitespace-nowrap">
-                          <span
-                            className={
-                              a.isOverdue ? "text-rose-400" : "text-emerald-300"
-                            }
-                          >
-                            {formatDurationCompact(a.totalQueueElapsedMs)}
-                          </span>
+                          <div className="text-slate-200">{formatDurationCompact(a.currentStageElapsedMs)}</div>
+                          <div className={a.isOverdue ? "text-rose-400 text-[10px]" : "text-emerald-300 text-[10px]"}>
+                            Total: {formatDurationCompact(a.totalQueueElapsedMs)}
+                          </div>
                         </td>
                         <td className="py-2.5 pr-3 whitespace-nowrap">
                           {a.entryWipSnapshot ? (

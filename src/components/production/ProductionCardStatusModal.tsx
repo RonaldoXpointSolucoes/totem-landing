@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
-import { Check, MessageSquarePlus, RotateCcw, Sparkles, X } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { Check, Clock, MessageSquarePlus, Pause, Play, RotateCcw, Sparkles, X } from "lucide-react";
 import { SanitizedProductionOrder } from "@/lib/production/sanitizeOrderForProduction";
 import {
   CARD_STATUS_QUICK_NOTES,
@@ -9,6 +9,11 @@ import {
   ProductionCardOperationalStatusId,
   extractOrderCardOperationalStatus,
 } from "@/lib/production/cardStatus";
+import {
+  analyzeOrderTraceability,
+  formatDurationCompact,
+  formatOrderTimestampPtBr,
+} from "@/lib/production/productionAnalytics";
 
 export interface ProductionCardStatusModalProps {
   order: SanitizedProductionOrder;
@@ -28,6 +33,7 @@ export function ProductionCardStatusModal({
   onSaveStatus,
 }: ProductionCardStatusModalProps) {
   const current = extractOrderCardOperationalStatus(order);
+  const trace = useMemo(() => analyzeOrderTraceability(order), [order]);
   const [selectedStatus, setSelectedStatus] = useState<ProductionCardOperationalStatusId>(
     current.statusId
   );
@@ -97,6 +103,31 @@ export function ProductionCardStatusModal({
 
         {/* Corpo */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
+          {/* Resumo Rastreável de Início & Cronômetro Conectado */}
+          <div className="p-2.5 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-2 min-w-0">
+              <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <div className="min-w-0">
+                <span className="text-slate-400">Lista atual: </span>
+                <strong className="text-white">{trace.currentStageTitle}</strong>
+                <span className="text-slate-400"> (entrada {formatOrderTimestampPtBr(trace.currentStageEnteredAtIso)})</span>
+              </div>
+            </div>
+            {trace.activeProductionStartedAtIso ? (
+              <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/45 text-emerald-200 font-black text-[10px]">
+                🔥 Início: {formatOrderTimestampPtBr(trace.activeProductionStartedAtIso)}
+                {trace.activeProductionStartedBy ? ` • ${trace.activeProductionStartedBy}` : ""}
+                {trace.queueWaitBeforeActiveMs !== null
+                  ? ` (fila ${formatDurationCompact(trace.queueWaitBeforeActiveMs)})`
+                  : ""}
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-200 font-bold text-[10px]">
+                ⏱ Ainda não iniciado — status ativo dispara o cronômetro
+              </span>
+            )}
+          </div>
+
           {errorMsg && (
             <div className="p-2.5 rounded-xl bg-rose-500/20 border border-rose-500/50 text-rose-200 font-bold">
               ⚠️ {errorMsg}
@@ -158,6 +189,19 @@ export function ProductionCardStatusModal({
                       <p className="text-[10px] text-slate-400 leading-snug line-clamp-2 mt-0.5">
                         {st.description}
                       </p>
+                      <div className="mt-1">
+                        {st.executionPhase === "active_production" ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[9px] font-black">
+                            <Play className="w-2.5 h-2.5 shrink-0" />
+                            <span>Inicia / mantém cronômetro</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 text-[9px] font-black">
+                            <Pause className="w-2.5 h-2.5 shrink-0" />
+                            <span>Pausa cronômetro automaticamente</span>
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </button>
                 );
@@ -216,7 +260,7 @@ export function ProductionCardStatusModal({
         {/* Rodapé */}
         <div className="px-4 sm:px-5 py-3 border-t border-slate-800 bg-slate-950 flex items-center justify-between gap-2 shrink-0">
           <span className="text-[10px] text-slate-400 hidden sm:inline">
-            Atualiza em tempo real em todas as telas da fábrica
+            Sincroniza cronômetro, logs de horário e telas da fábrica ao vivo
           </span>
           <div className="flex items-center gap-2 ml-auto">
             <button

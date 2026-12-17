@@ -14,6 +14,7 @@ import {
   Download,
   FileCode2,
   FileText,
+  Flame,
   Gauge,
   History,
   Home,
@@ -63,6 +64,7 @@ import {
   DelayRootCause,
   formatDurationCompact,
   formatDurationVerbose,
+  formatOrderTimestampPtBr,
   formatStopwatchHms,
   resolveWorkTimerStats,
 } from "@/lib/production/productionAnalytics";
@@ -1749,6 +1751,135 @@ export function ProductionOrderModal({
               <strong className="text-white">Diagnóstico automático:</strong> {trace.diagnosisDetail}
             </div>
 
+            {/* Marcos do Processo Real: Entrada Paulo/CNC -> Status "Em Produção Hoje" -> Disponível Coleta */}
+            <div className="p-3 rounded-2xl bg-slate-900/80 border border-emerald-500/35 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10px] font-black uppercase text-emerald-300 flex items-center gap-1.5">
+                  <Activity className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Linha do Tempo Industrial (Entrada Lista ➔ Início Hoje ➔ Coleta)</span>
+                </span>
+                {trace.productionCompletedAtIso ? (
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-black text-[10px]">
+                    ✓ Processo finalizado na Coleta
+                  </span>
+                ) : trace.activeProductionStartedAtIso ? (
+                  <span className="px-2 py-0.5 rounded-md bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-black text-[10px]">
+                    ▶ Contabilizando até ir para Coleta
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-200 font-black text-[10px]">
+                    ⏳ Aguardando marcar Em Produção Hoje
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-0.5">
+                  <div className="text-[9px] font-black uppercase text-cyan-300">
+                    1. Entrada Lista Produção
+                  </div>
+                  <div className="text-xs font-black text-white font-mono">
+                    {formatOrderTimestampPtBr(
+                      trace.enteredPauloAtIso ||
+                        trace.enteredCncAtIso ||
+                        trace.enteredProductionLineAtIso ||
+                        trace.currentStageEnteredAtIso
+                    )}
+                  </div>
+                  <div className="text-[10px] text-slate-400 space-y-0.5 font-mono">
+                    {trace.enteredPauloAtIso && (
+                      <div>Paulo: {formatOrderTimestampPtBr(trace.enteredPauloAtIso)}</div>
+                    )}
+                    {trace.enteredCncAtIso && (
+                      <div>CNC Ivan: {formatOrderTimestampPtBr(trace.enteredCncAtIso)}</div>
+                    )}
+                    {!trace.enteredPauloAtIso && !trace.enteredCncAtIso && (
+                      <div>Atual: {trace.currentStageTitle}</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-slate-950 border border-emerald-500/30 space-y-0.5">
+                  <div className="text-[9px] font-black uppercase text-emerald-300">
+                    2. Início Status Ativo
+                  </div>
+                  <div className="text-xs font-black text-white font-mono">
+                    {trace.activeProductionStartedAtIso
+                      ? formatOrderTimestampPtBr(trace.activeProductionStartedAtIso)
+                      : "Ainda não iniciado"}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    {trace.activeProductionStartedAtIso ? (
+                      <>
+                        <span>{trace.activeProductionTriggerLabel || "Em Produção Hoje"}</span>
+                        {trace.activeProductionStartedBy ? (
+                          <span> • {trace.activeProductionStartedBy}</span>
+                        ) : null}
+                        {trace.queueWaitBeforeActiveMs !== null && (
+                          <div className="text-amber-300 font-bold font-mono">
+                            Espera antes de pegar: {formatDurationVerbose(trace.queueWaitBeforeActiveMs)}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <span>Aguardando operador pegar o pedido</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-0.5">
+                  <div className="text-[9px] font-black uppercase text-indigo-300">
+                    3. Tempo de Execução Real
+                  </div>
+                  <div className="text-xs font-black text-emerald-300 font-mono">
+                    {trace.activeToCollectionMs !== null
+                      ? formatDurationVerbose(trace.activeToCollectionMs)
+                      : "0m"}{" "}
+                    <span className="text-[10px] font-normal text-slate-400">corridos</span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 font-mono">
+                    Cronômetro líquido:{" "}
+                    <strong className="text-white">
+                      {trace.workActiveElapsedMs > 0
+                        ? formatDurationVerbose(trace.workActiveElapsedMs)
+                        : "0m"}
+                    </strong>
+                    {trace.blockedPauseMs > 0 && (
+                      <div className="text-amber-300">
+                        Pausas/Bloqueios: {formatDurationCompact(trace.blockedPauseMs)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-slate-950 border border-purple-500/30 space-y-0.5">
+                  <div className="text-[9px] font-black uppercase text-purple-300">
+                    4. Chegada na Coleta
+                  </div>
+                  <div className="text-xs font-black text-white font-mono">
+                    {trace.productionCompletedAtIso
+                      ? formatOrderTimestampPtBr(trace.productionCompletedAtIso)
+                      : "Em andamento"}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    {trace.productionCompletedAtIso ? (
+                      <>
+                        <span>{trace.productionCompletedStageTitle || "Disp. Coleta"}</span>
+                        {trace.productionCompletedBy ? ` • ${trace.productionCompletedBy}` : ""}
+                        {trace.productionLineToCollectionMs !== null && (
+                          <div className="text-purple-200 font-bold font-mono">
+                            Ciclo linha ➔ Coleta: {formatDurationVerbose(trace.productionLineToCollectionMs)}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <span>Contagem encerra ao mover para Coleta</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
             {/* Permanência em cada Lista */}
             {trace.stageTimeline.length > 0 && (
               <div className="space-y-1.5">
@@ -1783,10 +1914,8 @@ export function ProductionOrderModal({
                           </div>
                           <div className="flex items-center gap-2 shrink-0 font-mono text-[10px]">
                             <span className="text-slate-400">
-                              {new Date(item.enteredAt).toLocaleDateString("pt-BR", {
-                                day: "2-digit",
-                                month: "2-digit",
-                              })}
+                              {formatOrderTimestampPtBr(item.enteredAt)}
+                              {item.exitedAt ? ` → ${formatOrderTimestampPtBr(item.exitedAt)}` : ""}
                             </span>
                             <span className="font-black text-cyan-300">
                               {formatDurationCompact(item.durationMs)}
@@ -1804,6 +1933,49 @@ export function ProductionOrderModal({
                       </div>
                     );
                   })}
+                </div>
+              </div>
+            )}
+
+            {/* Permanência em cada Status Operacional */}
+            {trace.statusTimeline.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-black uppercase text-slate-400 flex items-center gap-1.5">
+                  <Flame className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Linha do Tempo de Status no Card ({trace.statusTimeline.length})</span>
+                </div>
+                <div className="space-y-1.5">
+                  {trace.statusTimeline.map((stItem, sIdx) => (
+                    <div
+                      key={`${stItem.id}_${sIdx}`}
+                      className="p-2 rounded-xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span>{stItem.emoji || "•"}</span>
+                        <span className="font-bold text-white truncate">{stItem.statusLabel}</span>
+                        <span className="text-[10px] text-slate-400">
+                          em {stItem.stageTitle} • {stItem.actor}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 font-mono text-[10px] shrink-0">
+                        <span className="text-slate-400">
+                          {formatOrderTimestampPtBr(stItem.startedAt)}
+                          {stItem.endedAt ? ` → ${formatOrderTimestampPtBr(stItem.endedAt)}` : " → Agora"}
+                        </span>
+                        <span
+                          className={`font-black ${
+                            stItem.phase === "active_production"
+                              ? "text-emerald-300"
+                              : stItem.phase === "blocked_pause"
+                              ? "text-amber-300"
+                              : "text-slate-300"
+                          }`}
+                        >
+                          {formatDurationCompact(stItem.durationMs || 0)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}

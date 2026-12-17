@@ -2813,6 +2813,7 @@ export function ProductionKanbanBoard({
 
                           <ProductionKanbanCard
                             order={ord}
+                            allColumns={activeColumns}
                             prevStage={prevStage}
                             nextStage={nextStage}
                             forecast={workshopIntel.forecastByOrderId[ord.$id]}

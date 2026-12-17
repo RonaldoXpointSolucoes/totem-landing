@@ -9,12 +9,58 @@ export type ProductionCardOperationalStatusId =
   | "waiting_material"
   | "waiting_definition";
 
+export type ProductionCardExecutionPhase =
+  | "active_production"
+  | "queued_hold"
+  | "blocked_pause"
+  | "none";
+
+export interface CardStatusHistoryEntry {
+  id: string;
+  statusId: ProductionCardOperationalStatusId;
+  statusLabel: string;
+  emoji: string;
+  phase: ProductionCardExecutionPhase;
+  stageKey: string;
+  stageTitle: string;
+  startedAt: string;
+  endedAt?: string | null;
+  durationMs?: number | null;
+  actor: string;
+  note?: string;
+}
+
+export interface ProductionLifecycleRecord {
+  enteredQueueAt?: string | null;
+  enteredProductionLineAt?: string | null;
+  enteredProductionLineStageKey?: string | null;
+  enteredProductionLineStageTitle?: string | null;
+  enteredProductionLineActor?: string | null;
+  enteredPauloAt?: string | null;
+  enteredCncAt?: string | null;
+  activeStartedAt?: string | null;
+  activeStartedBy?: string | null;
+  activeStartedStatusId?: ProductionCardOperationalStatusId | null;
+  activeStartedStatusLabel?: string | null;
+  activeStartedInStageKey?: string | null;
+  activeStartedInStageTitle?: string | null;
+  activeStartedStageEnteredAt?: string | null;
+  lastResumedAt?: string | null;
+  completedAt?: string | null;
+  completedStageKey?: string | null;
+  completedStageTitle?: string | null;
+  completedBy?: string | null;
+  reopenedCount?: number;
+}
+
 export interface ProductionCardStatusDef {
   id: ProductionCardOperationalStatusId;
   label: string;
   shortLabel: string;
   emoji: string;
   description: string;
+  /** Define se o status inicia/mantém o cronômetro ativo ou pausa a produção */
+  executionPhase: ProductionCardExecutionPhase;
   /** Conta no filtro e KPI "🔥 Hoje" (sendo executado/despachado hoje) */
   isTodayFocus: boolean;
   /** Ordem de prioridade ao ordenar a lista por "Produzindo Hoje 1º" */
@@ -36,6 +82,7 @@ export const PRODUCTION_CARD_STATUS_LIST: ReadonlyArray<ProductionCardStatusDef>
     shortLabel: "Produzindo Hoje",
     emoji: "🔥",
     description: "Separado para execução ativa na bancada / marcenaria hoje",
+    executionPhase: "active_production",
     isTodayFocus: true,
     sortRank: 2,
     accentHex: "#10b981",
@@ -59,6 +106,7 @@ export const PRODUCTION_CARD_STATUS_LIST: ReadonlyArray<ProductionCardStatusDef>
     shortLabel: "Cortando na CNC",
     emoji: "⚙️",
     description: "Chapa MDF na mesa da Router CNC / usinagem em andamento",
+    executionPhase: "active_production",
     isTodayFocus: true,
     sortRank: 3,
     accentHex: "#06b6d4",
@@ -82,6 +130,7 @@ export const PRODUCTION_CARD_STATUS_LIST: ReadonlyArray<ProductionCardStatusDef>
     shortLabel: "Sai Hoje!",
     emoji: "🚚",
     description: "Compromisso de despacho, coleta ou retirada do cliente ainda hoje",
+    executionPhase: "active_production",
     isTodayFocus: true,
     sortRank: 1,
     accentHex: "#f43f5e",
@@ -105,6 +154,7 @@ export const PRODUCTION_CARD_STATUS_LIST: ReadonlyArray<ProductionCardStatusDef>
     shortLabel: "Montagem / Kit",
     emoji: "🔧",
     description: "Acabamento MDF, fita, fechadura, coolers, tela e impressora",
+    executionPhase: "active_production",
     isTodayFocus: true,
     sortRank: 4,
     accentHex: "#3b82f6",
@@ -128,6 +178,7 @@ export const PRODUCTION_CARD_STATUS_LIST: ReadonlyArray<ProductionCardStatusDef>
     shortLabel: "Embalando / QA",
     emoji: "📦",
     description: "Teste final do totem, limpeza e proteção com cantoneiras",
+    executionPhase: "active_production",
     isTodayFocus: true,
     sortRank: 5,
     accentHex: "#14b8a6",
@@ -151,6 +202,7 @@ export const PRODUCTION_CARD_STATUS_LIST: ReadonlyArray<ProductionCardStatusDef>
     shortLabel: "P/ Amanhã",
     emoji: "📅",
     description: "Organizado na fila para iniciar no próximo turno / amanhã",
+    executionPhase: "queued_hold",
     isTodayFocus: false,
     sortRank: 6,
     accentHex: "#a855f7",
@@ -174,6 +226,7 @@ export const PRODUCTION_CARD_STATUS_LIST: ReadonlyArray<ProductionCardStatusDef>
     shortLabel: "Falta Peça/Mat.",
     emoji: "🧱",
     description: "Pausado aguardando chegar MDF, tela, impressora, fonte ou acessório",
+    executionPhase: "blocked_pause",
     isTodayFocus: false,
     sortRank: 7,
     accentHex: "#f97316",
@@ -197,6 +250,7 @@ export const PRODUCTION_CARD_STATUS_LIST: ReadonlyArray<ProductionCardStatusDef>
     shortLabel: "Aguard. Cliente",
     emoji: "⏸️",
     description: "Aguardando medida de tela, foto, gabarito CNC ou resposta comercial",
+    executionPhase: "blocked_pause",
     isTodayFocus: false,
     sortRank: 8,
     accentHex: "#eab308",
@@ -241,6 +295,22 @@ export function resolveProductionCardStatus(
   const clean = String(rawStatusId || "").trim().toLowerCase();
   if (!clean || clean === "none") return null;
   return STATUS_MAP.get(clean) || null;
+}
+
+export function getCardStatusExecutionPhase(
+  rawStatusId?: string | null
+): ProductionCardExecutionPhase {
+  const def = resolveProductionCardStatus(rawStatusId);
+  return def ? def.executionPhase : "none";
+}
+
+export function isActiveProductionCardStatus(rawStatusId?: string | null): boolean {
+  return getCardStatusExecutionPhase(rawStatusId) === "active_production";
+}
+
+export function isPausedOrHoldCardStatus(rawStatusId?: string | null): boolean {
+  const phase = getCardStatusExecutionPhase(rawStatusId);
+  return phase === "blocked_pause" || phase === "queued_hold";
 }
 
 export function extractOrderCardOperationalStatus(order: {

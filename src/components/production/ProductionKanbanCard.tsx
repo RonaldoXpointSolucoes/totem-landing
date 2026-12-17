@@ -53,6 +53,7 @@ import {
   analyzeOrderTraceability,
   formatDurationCompact,
   formatOrderDayMonth,
+  formatOrderTimestampPtBr,
   formatStopwatchHms,
   resolveOrderEntryDateIso,
   resolveWorkTimerStats,
@@ -67,6 +68,7 @@ import {
 
 export interface ProductionKanbanCardProps {
   order: SanitizedProductionOrder;
+  allColumns?: ReadonlyArray<ProductionStageColumnDef>;
   prevStage: ProductionStageColumnDef | null;
   nextStage: ProductionStageColumnDef | null;
   forecast?: OrderForecastResult;
@@ -347,6 +349,7 @@ export function ColorSwatchDot({
 
 export function ProductionKanbanCard({
   order,
+  allColumns,
   prevStage,
   nextStage,
   forecast,
@@ -574,7 +577,11 @@ export function ProductionKanbanCard({
     ? `#${order.order_number.slice(-8)}`
     : `#${order.$id.slice(0, 8)}`;
   const orderDateShort = formatOrderDayMonth(order);
-  const trace = analyzeOrderTraceability(order, undefined, rawTimerStats.isRunning ? liveNowMs : undefined);
+  const trace = analyzeOrderTraceability(
+    order,
+    allColumns,
+    rawTimerStats.isRunning ? liveNowMs : undefined
+  );
   const queueTimeCompact = formatDurationCompact(trace.currentStageElapsedMs);
   const assignees = trace.assignedMembers;
   const recentCardUpdates = extractCardRecentUpdates(order, 2);
@@ -1498,11 +1505,59 @@ export function ProductionKanbanCard({
                       ? "bg-emerald-500/25 text-emerald-200 border-emerald-400/60 animate-pulse"
                       : "bg-slate-800 text-cyan-300 border-slate-700"
                   }`}
-                  title={`Cronômetro de trabalho: ${stopwatchLabel}`}
+                  title={`Cronômetro de execução: ${stopwatchLabel}${
+                    trace.activeProductionStartedAtIso
+                      ? ` • Iniciado em ${formatOrderTimestampPtBr(trace.activeProductionStartedAtIso)}`
+                      : ""
+                  }${
+                    trace.queueWaitBeforeActiveMs !== null
+                      ? ` • Espera prévia: ${formatDurationCompact(trace.queueWaitBeforeActiveMs)}`
+                      : ""
+                  }`}
                 >
                   {timerStats.isRunning ? "▶" : "⏸"} {stopwatchLabel}
                 </span>
               )}
+              {!timerStats.isRunning &&
+                timerStats.activeElapsedMs === 0 &&
+                trace.activeProductionStartedAtIso &&
+                !trace.isProductionFinished && (
+                  <span
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 font-mono font-bold leading-none"
+                    title={`Status de produção ativo desde ${formatOrderTimestampPtBr(
+                      trace.activeProductionStartedAtIso
+                    )}${trace.activeProductionStartedBy ? ` por ${trace.activeProductionStartedBy}` : ""}`}
+                  >
+                    🔥 {formatShortTimestamp(trace.activeProductionStartedAtIso)}
+                  </span>
+                )}
+              {trace.isProductionFinished &&
+                (trace.activeToCollectionMs !== null ||
+                  trace.productionLineToCollectionMs !== null) && (
+                  <span
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-200 border border-emerald-400/50 font-mono font-black leading-none"
+                    title={`Concluído p/ Coleta em ${formatOrderTimestampPtBr(
+                      trace.productionCompletedAtIso
+                    )}${
+                      trace.activeToCollectionMs !== null
+                        ? ` • Execução até Coleta: ${formatDurationCompact(
+                            trace.activeToCollectionMs
+                          )}`
+                        : ""
+                    }${
+                      trace.productionLineToCollectionMs !== null
+                        ? ` • Total desde entrada na fila: ${formatDurationCompact(
+                            trace.productionLineToCollectionMs
+                          )}`
+                        : ""
+                    }`}
+                  >
+                    ✓{" "}
+                    {formatDurationCompact(
+                      trace.activeToCollectionMs ?? trace.productionLineToCollectionMs ?? 0
+                    )}
+                  </span>
+                )}
               {forecast && forecast.riskLevel !== "concluido" && (
                 <button
                   type="button"
@@ -2215,23 +2270,48 @@ export function ProductionKanbanCard({
           )}
         </div>
 
-        {/* Rastreabilidade rápida no card detalhado: Tempo na fila + WIP na entrada */}
+        {/* Rastreabilidade rápida no card detalhado: Lista -> Início Hoje -> Coleta */}
         <div
           onClick={() => onOpenModal(order)}
-          className="px-2.5 py-1.5 rounded-xl bg-slate-950/75 border border-slate-800/90 flex items-center justify-between gap-2 text-[10px] cursor-pointer hover:border-cyan-500/40"
+          className="p-2 rounded-xl bg-slate-950/75 border border-slate-800/90 space-y-1 text-[10px] cursor-pointer hover:border-cyan-500/40"
         >
-          <span className="inline-flex items-center gap-1 font-bold text-slate-300">
-            <Clock className="w-3 h-3 text-cyan-400" />
-            <span>
-              Fila: <strong className="text-white">{queueTimeCompact}</strong> • Total:{" "}
-              <strong className="text-cyan-300">{formatDurationCompact(trace.totalQueueElapsedMs)}</strong>
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1 font-bold text-slate-300">
+              <Clock className="w-3 h-3 text-cyan-400" />
+              <span>
+                Fila: <strong className="text-white">{queueTimeCompact}</strong> • Total:{" "}
+                <strong className="text-cyan-300">{formatDurationCompact(trace.totalQueueElapsedMs)}</strong>
+              </span>
             </span>
-          </span>
-          {trace.entryWipSnapshot && (
-            <span className="font-mono text-slate-400 truncate">
-              Entr: {trace.entryWipSnapshot.preProductionOrders} pré / {trace.entryWipSnapshot.inProductionOrders} CNC
+            {trace.entryWipSnapshot && (
+              <span className="font-mono text-slate-400 truncate">
+                Entr: {trace.entryWipSnapshot.preProductionOrders} pré / {trace.entryWipSnapshot.inProductionOrders} CNC
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-1.5 flex-wrap text-[9.5px] font-mono pt-0.5 border-t border-slate-800/70">
+            <span className="text-slate-300">
+              Entr: <strong>{formatOrderTimestampPtBr(trace.enteredProductionLineAtIso || trace.currentStageEnteredAtIso)}</strong>
             </span>
-          )}
+            <span className={trace.activeProductionStartedAtIso ? "text-emerald-300 font-bold" : "text-amber-300 font-bold"}>
+              {trace.activeProductionStartedAtIso
+                ? `🔥 Início: ${formatShortTimestamp(trace.activeProductionStartedAtIso)}${
+                    trace.queueWaitBeforeActiveMs !== null
+                      ? ` (+${formatDurationCompact(trace.queueWaitBeforeActiveMs)})`
+                      : ""
+                  }`
+                : "⏳ Não iniciado"}
+            </span>
+            {trace.productionCompletedAtIso && (
+              <span className="text-purple-300 font-black">
+                Coleta: {formatShortTimestamp(trace.productionCompletedAtIso)}
+                {trace.activeToCollectionMs !== null
+                  ? ` (${formatDurationCompact(trace.activeToCollectionMs)})`
+                  : ""}
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Progresso Checklist de Bancada */}

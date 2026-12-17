@@ -253,6 +253,26 @@ function scrubStringsDeep(input: unknown): any {
       k === "createdAt" ||
       k === "updatedAt" ||
       k === "at" ||
+      k === "enteredAt" ||
+      k === "exitedAt" ||
+      k === "startedAt" ||
+      k === "endedAt" ||
+      k === "completedAt" ||
+      k === "runningSince" ||
+      k === "assignedAt" ||
+      k === "enteredQueueAt" ||
+      k === "enteredPauloAt" ||
+      k === "enteredCncAt" ||
+      k === "enteredProductionLineAt" ||
+      k === "activeStartedAt" ||
+      k === "activeStartedStageEnteredAt" ||
+      k === "lastResumedAt" ||
+      k === "cardStatusUpdatedAt" ||
+      k === "localStageMovedAt" ||
+      k === "productionUpdatedAt" ||
+      k === "stageKey" ||
+      k === "statusId" ||
+      k === "phase" ||
       k === "productionStage"
     ) {
       out[k] = v;

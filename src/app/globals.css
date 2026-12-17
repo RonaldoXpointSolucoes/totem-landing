@@ -812,6 +812,9 @@ body {
   background-color: #ffffff !important;
   border-color: #6ee7b7 !important;
 }
+.admin-light .card-cutfile-download-link .text-emerald-200\/85 {
+  color: #065f46 !important;
+}
 .admin-light .card-cutfile-upload-btn {
   background-color: #f8fafc !important;
   border-color: #cbd5e1 !important;

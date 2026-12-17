@@ -21,10 +21,13 @@ import {
 } from "@/lib/production/productionStages";
 import { loadProductionWorkshopConfig } from "@/lib/production/productionConfig";
 import {
+  applyCardStatusTransitionTelemetry,
   applyStageTransitionTelemetry,
   applyWorkTimerAction,
   computeCurrentWorkshopWipSnapshot,
+  isCollectionOrTerminalStageDef,
 } from "@/lib/production/productionTelemetryServer";
+import { ProductionCardOperationalStatusId } from "@/lib/production/cardStatus";
 import { sanitizeCardAssignees } from "@/lib/production/productionTeam";
 import {
   isOrderEligibleForProduction,
@@ -148,20 +151,34 @@ export async function PATCH(
     const nowIso = new Date().toISOString();
     let telemetryAddr = existingAddr;
     if (nextStage) {
-      const wipSnapshot = await computeCurrentWorkshopWipSnapshot({
+      const wipSnapshot = (await computeCurrentWorkshopWipSnapshot({
         columns: activeColumns,
         excludeOrderIdOrNumber: baseOrder.$id,
         source: "stage_transition",
-      }).catch(() => null);
-      if (wipSnapshot) {
-        telemetryAddr = applyStageTransitionTelemetry(existingAddr, {
-          targetStage: nextStage,
-          columns: activeColumns,
-          wipSnapshot,
-          actor: operatorName,
-          orderCreatedAtIso: baseOrder.$createdAt,
-        });
-      }
+      }).catch(() => null)) || {
+        capturedAt: nowIso,
+        source: "stage_transition" as const,
+        designOrders: 0,
+        designUnits: 0,
+        preProductionOrders: 0,
+        preProductionUnits: 0,
+        inProductionOrders: 0,
+        inProductionUnits: 0,
+        readyOrders: 0,
+        readyUnits: 0,
+        activeTotalOrders: 0,
+        activeTotalUnits: 0,
+        capacityReferenceUnits: 40,
+        capacityRatioPct: 0,
+        demandLevel: "normal" as const,
+      };
+      telemetryAddr = applyStageTransitionTelemetry(existingAddr, {
+        targetStage: nextStage,
+        columns: activeColumns,
+        wipSnapshot,
+        actor: operatorName,
+        orderCreatedAtIso: baseOrder.$createdAt,
+      });
     }
 
     const extraExecPatch: Record<string, any> =
@@ -171,6 +188,52 @@ export async function PATCH(
     const extraTrelloPatch: Record<string, any> | undefined =
       body?.trelloCard && typeof body.trelloCard === "object" ? { ...body.trelloCard } : undefined;
 
+    const prevStageKeyBefore = resolveOrderProductionStage(baseOrder, activeColumns);
+    const effectiveStageForTelemetry = nextStage || prevStageKeyBefore || "pre_production";
+
+    let statusTelemetryMeta: {
+      autoTimerAction: "start" | "pause" | null;
+      queueWaitMsBeforeStart: number | null;
+    } = { autoTimerAction: null, queueWaitMsBeforeStart: null };
+
+    // Conecta mudança de Status do Dia (ex: "🔥 Em Produção Hoje") ao ciclo de produção, histórico de status e cronômetro
+    if (extraExecPatch.cardStatus !== undefined) {
+      const requestedStatus = String(
+        extraExecPatch.cardStatus || "none"
+      ) as ProductionCardOperationalStatusId;
+      const requestedNote =
+        extraExecPatch.cardStatusNote !== undefined
+          ? String(extraExecPatch.cardStatusNote || "")
+          : String(telemetryAddr?.executionOrder?.cardStatusNote || "");
+      const prevStatusVal = String(telemetryAddr?.executionOrder?.cardStatus || "none");
+      const prevNoteVal = String(telemetryAddr?.executionOrder?.cardStatusNote || "");
+
+      if (
+        requestedStatus !== prevStatusVal ||
+        requestedNote.trim() !== prevNoteVal.trim() ||
+        !telemetryAddr?.executionOrder?.statusHistory
+      ) {
+        const applied = applyCardStatusTransitionTelemetry(telemetryAddr, {
+          nextCardStatus: requestedStatus,
+          nextCardStatusNote: requestedNote,
+          currentStageKey: effectiveStageForTelemetry,
+          columns: activeColumns,
+          actor: operatorName,
+          teamMembers: workshopConfig?.teamMembers,
+          nowIso,
+          orderCreatedAtIso: baseOrder.$createdAt,
+        });
+        telemetryAddr = applied.nextAddr;
+        statusTelemetryMeta = {
+          autoTimerAction: applied.autoTimerAction,
+          queueWaitMsBeforeStart: applied.queueWaitMsBeforeStart,
+        };
+      }
+      delete extraExecPatch.cardStatus;
+      delete extraExecPatch.cardStatusNote;
+      delete extraExecPatch.cardStatusUpdatedAt;
+      delete extraExecPatch.cardStatusUpdatedBy;
+    }
     // Toda edição manual realizada pelo painel da Marcenaria ativa proteção contra sobrescrita de especificações pelo Odoo
     if (
       nextStage ||
@@ -185,8 +248,6 @@ export async function PATCH(
       extraExecPatch.localDataProtected = true;
       extraExecPatch.productionUpdatedAt = nowIso;
     }
-
-    const prevStageKeyBefore = resolveOrderProductionStage(baseOrder, activeColumns);
 
     if (nextStage) {
       extraExecPatch.localStageMovedAt = nowIso;
@@ -951,8 +1012,75 @@ export async function PATCH(
           memberName: memberNameFromReq,
           customStartedAt: body.timerAction.customStartedAt,
           note: body.timerAction.note,
+          nowIso,
         });
         extraExecPatch.workTimer = nextTimer;
+
+        // Sincroniza ciclo de produção e ativa "🔥 Em Produção Hoje" caso o cronômetro seja iniciado manualmente
+        const prevLc =
+          telemetryAddr?.executionOrder?.productionLifecycle &&
+          typeof telemetryAddr.executionOrder.productionLifecycle === "object"
+            ? { ...telemetryAddr.executionOrder.productionLifecycle }
+            : {};
+        if (act === "start") {
+          const isTerminalStage = isCollectionOrTerminalStageDef(currentStageKey, currentCol);
+          if (!prevLc.activeStartedAt && !isTerminalStage) {
+            const stageHist: any[] = Array.isArray(telemetryAddr?.executionOrder?.stageHistory)
+              ? telemetryAddr.executionOrder.stageHistory
+              : [];
+            const latestStageEntry = [...stageHist]
+              .reverse()
+              .find((s) => s?.stageKey === currentStageKey);
+
+            if (String(telemetryAddr?.executionOrder?.cardStatus || "none") === "none") {
+              const appliedAuto = applyCardStatusTransitionTelemetry(telemetryAddr, {
+                nextCardStatus: "producing_today",
+                currentStageKey,
+                columns: activeColumns,
+                actor: memberNameFromReq || operatorName,
+                teamMembers: workshopConfig?.teamMembers,
+                nowIso,
+                orderCreatedAtIso: baseOrder.$createdAt,
+              });
+              telemetryAddr = {
+                ...appliedAuto.nextAddr,
+                executionOrder: {
+                  ...(appliedAuto.nextAddr.executionOrder || {}),
+                  workTimer: nextTimer,
+                },
+              };
+            } else {
+              extraExecPatch.productionLifecycle = {
+                ...prevLc,
+                activeStartedAt: nextTimer.startedAt || nowIso,
+                activeStartedBy: memberNameFromReq || operatorName,
+                activeStartedStatusLabel: "⏱ Cronômetro Manual",
+                activeStartedInStageKey: currentStageKey,
+                activeStartedInStageTitle: currentCol?.title || currentStageKey,
+                activeStartedStageEnteredAt:
+                  latestStageEntry?.enteredAt ||
+                  telemetryAddr?.executionOrder?.localStageMovedAt ||
+                  telemetryAddr?.executionOrder?.enteredQueueAt ||
+                  nowIso,
+                lastResumedAt: nowIso,
+              };
+            }
+          }
+        } else if (act === "set_start" && nextTimer.startedAt) {
+          extraExecPatch.productionLifecycle = {
+            ...prevLc,
+            activeStartedAt: nextTimer.startedAt,
+          };
+        } else if (act === "reset") {
+          extraExecPatch.productionLifecycle = {
+            ...prevLc,
+            activeStartedAt: null,
+            activeStartedBy: null,
+            activeStartedStatusId: null,
+            activeStartedStatusLabel: null,
+            lastResumedAt: null,
+          };
+        }
 
         // Auto-vincula membro ao card se iniciou timer com um memberId cadastrado e ainda não estava atribuído
         if (act === "start" && memberIdFromReq && memberNameFromReq) {
@@ -1003,6 +1131,15 @@ export async function PATCH(
       nextCustomerName || baseOrder.customer_name || "Cliente"
     );
 
+    const targetColAfter = nextStage
+      ? (activeColumns || []).find((c) => c.key === nextStage)
+      : null;
+    const stageMovedToCollection = Boolean(
+      nextStage &&
+        nextStage !== prevStageKeyBefore &&
+        isCollectionOrTerminalStageDef(nextStage, targetColAfter)
+    );
+
     const auditEntries = buildOrderMutationAuditEntries({
       orderId: String(baseOrder.$id || id),
       orderNumber: String(baseOrder.order_number || id),
@@ -1019,6 +1156,9 @@ export async function PATCH(
       prevExec: existingAddr?.executionOrder || {},
       nextExec: mergedAddr?.executionOrder || {},
       timerAction: body?.timerAction?.action ? String(body.timerAction.action) : undefined,
+      autoTimerAction: statusTelemetryMeta.autoTimerAction,
+      queueWaitMsBeforeStart: statusTelemetryMeta.queueWaitMsBeforeStart,
+      stageMovedToCollection,
     });
 
     if (auditEntries.length > 0) {
