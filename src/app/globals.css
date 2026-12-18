@@ -908,3 +908,42 @@ body {
 .admin-light .admin-pwa-header .admin-pwa-hub-btn svg {
   color: #0369a1 !important;
 }
+
+/* Etiquetas e bloco de notas/fotos do Odoo no Tema Claro (alto contraste) */
+.admin-light .odoo-tag-default {
+  background-color: #f1f5f9 !important;
+  border-color: #94a3b8 !important;
+  color: #0f172a !important;
+}
+.admin-light .odoo-tag-alert {
+  background-color: #fef3c7 !important;
+  border-color: #f59e0b !important;
+  color: #92400e !important;
+}
+.admin-light .odoo-tag-ship {
+  background-color: #eef2ff !important;
+  border-color: #818cf8 !important;
+  color: #312e81 !important;
+}
+.admin-light .odoo-tag-date {
+  background-color: #ecfeff !important;
+  border-color: #22d3ee !important;
+  color: #0e7490 !important;
+}
+.admin-light .odoo-priority-star-pill {
+  background-color: #fef3c7 !important;
+  border-color: #f59e0b !important;
+  color: #92400e !important;
+}
+.admin-light .odoo-id-pill {
+  background-color: #f5f3ff !important;
+  border-color: #a78bfa !important;
+  color: #4c1d95 !important;
+}
+.admin-light .odoo-card-notes-box {
+  background-color: #faf5ff !important;
+  border-color: #c4b5fd !important;
+}
+.admin-light .odoo-card-notes-text {
+  color: #1e1b4b !important;
+}

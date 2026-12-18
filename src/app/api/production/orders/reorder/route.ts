@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
 import { getProductionSessionFromCookies } from "@/lib/auth/session";
 import { reorderProductionColumnAndOdoo } from "@/lib/odoo/odooSyncService";
+import {
+  beginLocalBoardWrite,
+  recordLocalOrderMutationLock,
+} from "@/lib/odoo/odooMutationLocks";
 import { loadProductionWorkshopConfig } from "@/lib/production/productionConfig";
 import { isValidProductionStage } from "@/lib/production/productionStages";
+import { publishProductionRealtimeEvent } from "@/lib/production/productionRealtimeHub";
 
 export const runtime = "nodejs";
 
@@ -15,6 +20,7 @@ export async function POST(req: Request) {
     );
   }
 
+  const endBoardWrite = beginLocalBoardWrite();
   try {
     const body = await req.json();
     const stageKey = String(body?.stageKey || "").trim();
@@ -34,10 +40,20 @@ export async function POST(req: Request) {
       );
     }
 
+    recordLocalOrderMutationLock(orderedOrderIds);
+
+    const actor = session.operatorLabel || "Marcenaria CNC";
     const result = await reorderProductionColumnAndOdoo({
       stageKey,
       orderedOrderIds,
-      actor: session.operatorLabel || "Marcenaria CNC",
+      actor,
+    });
+
+    publishProductionRealtimeEvent({
+      type: "column_reordered",
+      actor,
+      actorUserKey: session.userKey,
+      summary: `${actor} reordenou cards na coluna`,
     });
 
     return NextResponse.json({
@@ -50,5 +66,7 @@ export async function POST(req: Request) {
       { ok: false, error: "Erro ao reordenar coluna: " + (error?.message || "Desconhecido") },
       { status: 500 }
     );
+  } finally {
+    endBoardWrite();
   }
 }

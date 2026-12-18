@@ -41,6 +41,7 @@ import {
 import { appendProductionAuditLogs } from "@/lib/production/productionAuditServer";
 import { publishProductionRealtimeEvent } from "@/lib/production/productionRealtimeHub";
 import { logEcosystemEvent } from "@/lib/logging/ecosystemLogger";
+import { isOrderLockedByRecentLocalMutation } from "./odooMutationLocks";
 import {
   OdooTaskRecord,
   createOdooTask,
@@ -205,6 +206,7 @@ export interface OdooSyncSummary {
   createdCount: number;
   dispatchedCount: number;
   linkedArchiveCount: number;
+  mirroredCount?: number;
   errors?: Array<{ odooTaskId?: number; customerName: string; error: string }>;
   details: {
     moved: Array<{ orderNumber: string; customerName: string; from: string; to: string; odooTaskId: number }>;
@@ -289,6 +291,7 @@ export async function syncProductionBoardWithOdoo(options?: {
   const perCardAuditEntries: ProductionAuditEntry[] = [];
   let reorderedCount = 0;
   let linkedArchiveCount = 0;
+  let mirroredCount = 0;
 
   // Pré-processa HTML (reescrevendo `/web/image/{id}` para proxy autenticado) e busca anexos do Odoo em lote
   const rewrittenDescByTaskId = new Map<number, string>();
@@ -349,20 +352,44 @@ export async function syncProductionBoardWithOdoo(options?: {
         const isUnlinkedManualCard =
           !hasExistingOdooLink && prevAddr?.manualImportSource === "manual_production_ui";
 
+        const inMemoryMoveLock = isOrderLockedByRecentLocalMutation([
+          matchedOrder.$id,
+          matchedOrder.order_number,
+          task.id,
+        ]);
+
+        const recentlyMovedLocally =
+          inMemoryMoveLock ||
+          (localStageMovedMs > 0 &&
+            Date.now() - localStageMovedMs < 90_000 &&
+            (odooWriteMs === 0 || odooWriteMs <= localStageMovedMs + 30_000));
+
         const odooStageChangedSinceLastKnown =
           hasExistingOdooLink &&
           Number(prevExec.odooStageId || 0) > 0 &&
           Number(prevExec.odooStageId) !== Number(task.stageId);
         const odooNewerThanLocalStageMove =
-          localStageMovedMs === 0 || (odooWriteMs > 0 && odooWriteMs > localStageMovedMs + 5_000);
+          localStageMovedMs === 0 || (odooWriteMs > 0 && odooWriteMs > localStageMovedMs + 12_000);
         const odooIsNewerThanLocal =
-          odooWriteMs > 0 && (localEditedMs === 0 || odooWriteMs > localEditedMs + 10_000);
+          odooWriteMs > 0 && (localEditedMs === 0 || odooWriteMs > localEditedMs + 12_000);
 
         const stageChangedInOdoo = currentStageKey !== targetStageKey;
         const allowStageFromOdoo =
           stageChangedInOdoo &&
           !isUnlinkedManualCard &&
+          !recentlyMovedLocally &&
           (odooStageChangedSinceLastKnown || odooNewerThanLocalStageMove);
+
+        // Se o card acabou de ser movido na Marcenaria e o Odoo ainda está atrasado, empurra a etapa local para o Odoo
+        if (recentlyMovedLocally && stageChangedInOdoo && isOdooConfigured()) {
+          const desiredOdooStageId = resolveOdooStageIdForProductionStage(
+            currentStageKey,
+            activeColumns
+          );
+          if (desiredOdooStageId && desiredOdooStageId !== Number(task.stageId)) {
+            void updateOdooTask(task.id, { stage_id: desiredOdooStageId }).catch(() => {});
+          }
+        }
 
         const effectiveStageKey = allowStageFromOdoo ? targetStageKey : currentStageKey;
         const statusUpdate = buildStatusUpdateForProductionStage(
@@ -375,6 +402,7 @@ export async function syncProductionBoardWithOdoo(options?: {
           Number(prevExec.odooTaskId) !== task.id ||
           (allowStageFromOdoo && Number(prevExec.odooStageId) !== Number(task.stageId));
         const rankChanged =
+          !recentlyMovedLocally &&
           odooIsNewerThanLocal &&
           (Number(prevExec.sortOrder) !== columnRank ||
             String(prevExec.odooPriority || "") !== task.priority);
@@ -392,11 +420,18 @@ export async function syncProductionBoardWithOdoo(options?: {
           Array.isArray(prevExec.odooAttachments) ? prevExec.odooAttachments : []
         );
         const nextOdooAttJson = JSON.stringify(taskAttachments);
+        const prevOdooPrio = String(prevExec.odooPriority || "0");
+        const prevOdooDdl = String(prevExec.odooDateDeadline || "");
+        const nextOdooDdl = String(task.dateDeadline || "");
+        const prevOdooTaskName = String(prevExec.odooTaskName || "");
 
         const odooMirrorChanged =
           prevTagsJson !== nextTagsJson ||
           prevOdooHtml !== rewrittenOdooHtml ||
           prevOdooAttJson !== nextOdooAttJson ||
+          prevOdooPrio !== task.priority ||
+          prevOdooDdl !== nextOdooDdl ||
+          prevOdooTaskName !== task.name ||
           hasLegacyBloatedTechHtml;
 
         if (allowStageFromOdoo || metaLinkMissingOrChanged || rankChanged || odooMirrorChanged) {
@@ -465,7 +500,10 @@ export async function syncProductionBoardWithOdoo(options?: {
                     sortOrder: columnRank,
                   }
                 : {}),
-              // Espelho fiel de etiquetas, descrição HTML e fotos do card do Odoo (nunca apaga dados/anexos locais)
+              // Espelho fiel de etiquetas, prioridade, prazo, descrição HTML e fotos do card do Odoo (nunca apaga dados/anexos locais)
+              odooTaskName: task.name,
+              odooPriority: task.priority,
+              odooDateDeadline: task.dateDeadline || null,
               odooTagNames: nextOdooTags,
               odooDescriptionHtml: rewrittenOdooHtml,
               odooAttachments: taskAttachments,
@@ -507,6 +545,8 @@ export async function syncProductionBoardWithOdoo(options?: {
             });
           } else if (rankChanged) {
             reorderedCount++;
+          } else if (odooMirrorChanged) {
+            mirroredCount++;
           }
         }
         continue;
@@ -755,12 +795,15 @@ export async function syncProductionBoardWithOdoo(options?: {
               odooSyncedAt: new Date().toISOString(),
             },
           });
+          const budgetedArchMirror = serializeDeliveryAddressWithBudget(patched);
           if (order.$id && !String(order.$id).startsWith("ord_")) {
             await updateOrderAdmin(order.$id, {
-              delivery_address_json: JSON.stringify(patched),
+              delivery_address_json: budgetedArchMirror.json,
             }).catch(() => {});
           }
-          updateLocalOrderAdmin(order.order_number, { deliveryAddress: patched as any });
+          updateLocalOrderAdmin(order.order_number, {
+            deliveryAddress: budgetedArchMirror.object as any,
+          });
         }
         continue;
       }
@@ -780,9 +823,15 @@ export async function syncProductionBoardWithOdoo(options?: {
       const archiveWriteMs = parseTimestampMs(archiveMatch?.writeDate);
       const localStageMovedMsArch = parseTimestampMs(prevExecArch.localStageMovedAt);
       const justMovedLocally =
-        localStageMovedMsArch > 0 &&
-        Date.now() - localStageMovedMsArch < 20_000 &&
-        (!archiveWriteMs || archiveWriteMs <= localStageMovedMsArch);
+        isOrderLockedByRecentLocalMutation([
+          order.$id,
+          order.order_number,
+          prevExecArch.odooTaskId,
+          archiveMatch?.id,
+        ]) ||
+        (localStageMovedMsArch > 0 &&
+          Date.now() - localStageMovedMsArch < 90_000 &&
+          (!archiveWriteMs || archiveWriteMs <= localStageMovedMsArch + 30_000));
       if (justMovedLocally) {
         continue;
       }
@@ -886,8 +935,14 @@ export async function syncProductionBoardWithOdoo(options?: {
   invalidateOrdersAdminCache();
 
   try {
-    if (movedDetails.length > 0 || createdDetails.length > 0 || dispatchedDetails.length > 0 || reorderedCount > 0) {
-      const summaryText = `Movidos: ${movedDetails.length}, Reordenados: ${reorderedCount}, Criados: ${createdDetails.length}, Despachados: ${dispatchedDetails.length}`;
+    if (
+      movedDetails.length > 0 ||
+      createdDetails.length > 0 ||
+      dispatchedDetails.length > 0 ||
+      reorderedCount > 0 ||
+      mirroredCount > 0
+    ) {
+      const summaryText = `Movidos: ${movedDetails.length}, Reordenados: ${reorderedCount}, Espelhados: ${mirroredCount}, Criados: ${createdDetails.length}, Despachados: ${dispatchedDetails.length}`;
       await appendProductionAuditLogs([
         ...perCardAuditEntries.slice(0, 30),
         createProductionAuditEntry({
@@ -926,6 +981,7 @@ export async function syncProductionBoardWithOdoo(options?: {
     createdCount: createdDetails.length,
     dispatchedCount: dispatchedDetails.length,
     linkedArchiveCount,
+    mirroredCount,
     ...(syncErrors.length > 0 ? { errors: syncErrors } : {}),
     details: {
       moved: movedDetails,
@@ -1166,7 +1222,14 @@ export async function reorderProductionColumnAndOdoo(params: {
   }
 
   let updatedCount = 0;
-  let odooUpdatedCount = 0;
+  const appwriteWrites: Promise<unknown>[] = [];
+  const backgroundOdooUpdates: Array<{
+    odooTaskId: number;
+    sequence: number;
+    priority: "0" | "1";
+  }> = [];
+
+  invalidateOrdersAdminCache();
 
   for (let idx = 0; idx < params.orderedOrderIds.length; idx++) {
     const oid = String(params.orderedOrderIds[idx] || "").trim();
@@ -1174,11 +1237,20 @@ export async function reorderProductionColumnAndOdoo(params: {
     const match = byKey.get(oid) || (await getOrderWithDetails(oid).catch(() => null))?.order;
     if (!match) continue;
 
-    const prevAddr = safeParseJson(match.delivery_address || match.delivery_address_json || match.deliveryAddress);
+    const prevAddr = safeParseJson(
+      match.delivery_address || match.delivery_address_json || match.deliveryAddress
+    );
     const prevRank = prevAddr?.executionOrder?.sortOrder;
     const prevStage = prevAddr?.executionOrder?.productionStage;
     const rankReallyChanged = Number(prevRank) !== idx;
-    const colTitle = activeCols.find((c) => c.key === params.stageKey)?.shortTitle || params.stageKey;
+    const stageReallyChanged = prevStage !== params.stageKey;
+
+    if (!rankReallyChanged && !stageReallyChanged) {
+      continue;
+    }
+
+    const colTitle =
+      activeCols.find((c) => c.key === params.stageKey)?.shortTitle || params.stageKey;
     const reorderCardAudit =
       rankReallyChanged && prevStage === params.stageKey
         ? createProductionAuditEntry({
@@ -1209,7 +1281,7 @@ export async function reorderProductionColumnAndOdoo(params: {
         odooSequence: idx,
         odooStageId: targetOdooStageId,
         odooSyncedAt: nowReorderIso,
-        ...(prevStage !== params.stageKey ? { localStageMovedAt: nowReorderIso } : {}),
+        ...(stageReallyChanged ? { localStageMovedAt: nowReorderIso } : {}),
         localDataProtected: true,
         ...(reorderCardAudit
           ? {
@@ -1221,13 +1293,15 @@ export async function reorderProductionColumnAndOdoo(params: {
       },
     });
 
-    const serialized = JSON.stringify(mergedAddr);
+    const budgeted = serializeDeliveryAddressWithBudget(mergedAddr);
     if (match.$id && !String(match.$id).startsWith("ord_")) {
-      await updateOrderAdmin(match.$id, { delivery_address_json: serialized }).catch(() => {});
+      appwriteWrites.push(
+        updateOrderAdmin(match.$id, { delivery_address_json: budgeted.json }).catch(() => {})
+      );
     }
     if (match.order_number || match.orderNumber) {
       updateLocalOrderAdmin(String(match.order_number || match.orderNumber), {
-        deliveryAddress: mergedAddr as any,
+        deliveryAddress: budgeted.object as any,
       });
     }
     updatedCount++;
@@ -1239,36 +1313,62 @@ export async function reorderProductionColumnAndOdoo(params: {
         mergedAddr?.executionOrder?.odooPriority === "1"
           ? "1"
           : "0";
-      const okOdoo = await updateOdooTask(odooTaskId, {
-        stage_id: targetOdooStageId,
+      backgroundOdooUpdates.push({
+        odooTaskId,
         sequence: idx,
         priority: prio,
-      }).catch(() => false);
-      if (okOdoo) odooUpdatedCount++;
+      });
     }
   }
 
+  if (appwriteWrites.length > 0) {
+    await Promise.all(appwriteWrites);
+  }
   invalidateOrdersAdminCache();
 
-  try {
-    const colTitle = activeCols.find((c) => c.key === params.stageKey)?.title || params.stageKey;
-    if (updatedCount > 0) {
-      await appendProductionAuditLogs([
-        createProductionAuditEntry({
-          actor,
-          scope: "board",
-          action: "Fila Reordenada",
-          details: `Ordem de ${updatedCount} card(s) atualizada em "${colTitle}".`,
-          changes: [{ field: "sortOrder", label: "Lista Reordenada", from: "Anterior", to: `${colTitle} (${updatedCount} cards)` }],
-        }),
-      ]);
-      publishProductionRealtimeEvent({
-        type: "column_reordered",
-        actor,
-        summary: `${actor} reordenou a fila "${colTitle}"`,
-      });
-    }
-  } catch {}
+  const colTitle = activeCols.find((c) => c.key === params.stageKey)?.title || params.stageKey;
+  if (updatedCount > 0) {
+    publishProductionRealtimeEvent({
+      type: "column_reordered",
+      actor,
+      summary: `${actor} reordenou a fila "${colTitle}"`,
+    });
+  }
 
-  return { ok: true, updatedCount, odooUpdatedCount };
+  // Espelha posições no Odoo e salva log consolidado em background sem travar a UI
+  void (async () => {
+    try {
+      await Promise.allSettled(
+        backgroundOdooUpdates.map((u) =>
+          updateOdooTask(u.odooTaskId, {
+            stage_id: targetOdooStageId,
+            sequence: u.sequence,
+            priority: u.priority,
+          })
+        )
+      );
+    } catch {}
+    try {
+      if (updatedCount > 0) {
+        await appendProductionAuditLogs([
+          createProductionAuditEntry({
+            actor,
+            scope: "board",
+            action: "Fila Reordenada",
+            details: `Ordem de ${updatedCount} card(s) atualizada em "${colTitle}".`,
+            changes: [
+              {
+                field: "sortOrder",
+                label: "Lista Reordenada",
+                from: "Anterior",
+                to: `${colTitle} (${updatedCount} cards)`,
+              },
+            ],
+          }),
+        ]);
+      }
+    } catch {}
+  })();
+
+  return { ok: true, updatedCount, odooUpdatedCount: backgroundOdooUpdates.length };
 }

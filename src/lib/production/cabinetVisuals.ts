@@ -86,8 +86,16 @@ export interface ProductionOrderVisualSummary {
   customTags: ProductionCardCustomTag[];
   odooTags: string[];
   rawOdooTags: string[];
+  odooTaskId: number | null;
+  odooTaskName: string;
+  odooStageName: string;
+  odooPriorityStar: boolean;
+  odooDeadlineShort: string;
   odooDescriptionHtml: string;
+  odooDescriptionSnippet: string;
   odooAttachments: ProductionOdooAttachmentPreview[];
+  odooImageAttachments: ProductionOdooAttachmentPreview[];
+  odooDocAttachments: ProductionOdooAttachmentPreview[];
 }
 
 export function cleanDisplayLabel(text?: string | null): string {
@@ -1039,16 +1047,19 @@ function isOdooTagRedundantWithCardSpecs(params: {
     customTags.map((t) => normalizeTagComparisonText(t.label))
   );
 
-  const odooTags = rawOdooTags.filter(
-    (tag) =>
-      !customTagNormSet.has(normalizeTagComparisonText(tag)) &&
-      !isOdooTagRedundantWithCardSpecs({
-        rawTag: tag,
-        itemsSummary,
-        hasReaderSignal,
-        hasCameraSignal,
-      })
-  );
+  // Exibe TODAS as etiquetas do Odoo no card principal (desduplicando apenas tags idênticas entre si ou já promovidas para customTags manuais)
+  const seenOdooTagKeys = new Set<string>();
+  const odooTags: string[] = [];
+  for (const tag of rawOdooTags) {
+    const trimmed = String(tag || "").trim();
+    if (!trimmed) continue;
+    const exactLower = trimmed.toLowerCase();
+    if (seenOdooTagKeys.has(exactLower)) continue;
+    seenOdooTagKeys.add(exactLower);
+    const norm = normalizeTagComparisonText(trimmed);
+    if (norm && customTagNormSet.has(norm)) continue;
+    odooTags.push(trimmed);
+  }
 
   const odooAttachments: ProductionOdooAttachmentPreview[] = Array.isArray(execOrder?.odooAttachments)
     ? execOrder.odooAttachments
@@ -1078,11 +1089,66 @@ function isOdooTagRedundantWithCardSpecs(params: {
         })
     : [];
 
+  const odooImageAttachments = odooAttachments.filter((a) => a.isImage);
+  const odooDocAttachments = odooAttachments.filter((a) => !a.isImage);
+
   const odooDescriptionHtml = String(
     execOrder?.odooDescriptionHtml || execOrder?.technicalHtml || ""
   ).trim();
 
-  const totalAttachmentCount = attachmentsPreview.length + odooAttachments.filter((a) => a.isImage).length;
+  const extractOdooDescriptionSnippet = (html: string): string => {
+    if (!html) return "";
+    const text = html
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<(?:br|\/p|\/div|\/li|\/tr|\/h[1-6])\b[^>]*>/gi, "\n")
+      .replace(/<li\b[^>]*>/gi, "• ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&amp;/gi, "&")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&#(\d+);/g, (_, d) => {
+        const code = Number.parseInt(d, 10);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : " ";
+      })
+      .replace(/https?:\/\/(?:[\w-]+\.)*mercadolivre\.com(?:\.br)?\/\S+/gi, "[Link Mercado Livre]")
+      .replace(/https?:\/\/\S+/gi, "[Link]")
+      .replace(/[+-]?\s*R\$\s*[\d.,]+/gi, "")
+      .replace(/(?:\+?55\s*)?\(?\d{2}\)?\s*9?\d{4}[-\s]?\d{4}\b/g, "");
+
+    const cleanLines = text
+      .split(/\r?\n/)
+      .map((line) => line.replace(/\s{2,}/g, " ").trim())
+      .filter((line) => {
+        if (!line || line.length < 2) return false;
+        if (/^pedido\s+totem\s+pro:/i.test(line)) return false;
+        if (/^gerado\s+manualmente\s+na\s+marcenaria/i.test(line)) return false;
+        if (/^etiquetas\s*:/i.test(line)) return false;
+        return true;
+      });
+
+    if (cleanLines.length === 0) return "";
+    const joined = cleanLines.join(" • ").replace(/(?:•\s*){2,}/g, "• ").trim();
+    return joined.length > 240 ? `${joined.slice(0, 237).trim()}…` : joined;
+  };
+
+  const odooDescriptionSnippet = extractOdooDescriptionSnippet(odooDescriptionHtml);
+  const rawOdooTaskId = Number(execOrder?.odooTaskId || 0);
+  const odooTaskId = Number.isFinite(rawOdooTaskId) && rawOdooTaskId > 0 ? rawOdooTaskId : null;
+  const odooTaskName = cleanDisplayLabel(execOrder?.odooTaskName || "");
+  const odooStageName = cleanDisplayLabel(execOrder?.odooStageName || "");
+  const odooPriorityStar = String(execOrder?.odooPriority || "") === "1";
+
+  const rawOdooDeadline = String(
+    execOrder?.odooDateDeadline || execOrder?.deadlineDate || execOrder?.trelloCard?.dueDate || ""
+  ).trim();
+  const ddlMatch = rawOdooDeadline.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const odooDeadlineShort = ddlMatch ? `${ddlMatch[3]}/${ddlMatch[2]}` : "";
+
+  const totalAttachmentCount = attachmentsPreview.length + odooImageAttachments.length;
 
   return {
     totalUnits,
@@ -1104,7 +1170,15 @@ function isOdooTagRedundantWithCardSpecs(params: {
     customTags,
     odooTags,
     rawOdooTags,
+    odooTaskId,
+    odooTaskName,
+    odooStageName,
+    odooPriorityStar,
+    odooDeadlineShort,
     odooDescriptionHtml,
+    odooDescriptionSnippet,
     odooAttachments,
+    odooImageAttachments,
+    odooDocAttachments,
   };
 }

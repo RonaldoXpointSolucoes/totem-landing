@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getProductionSessionFromCookies } from "@/lib/auth/session";
 import { subscribeProductionRealtimeClient } from "@/lib/production/productionRealtimeHub";
+import { ensureOdooAutoSyncDaemon } from "@/lib/odoo/odooAutoSync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,6 +14,8 @@ export async function GET(req: Request) {
       { status: 401 }
     );
   }
+
+  ensureOdooAutoSyncDaemon();
 
   const encoder = new TextEncoder();
   let cleanupFn: (() => void) | null = null;

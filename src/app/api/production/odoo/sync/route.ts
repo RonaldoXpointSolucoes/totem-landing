@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { getProductionSessionFromCookies } from "@/lib/auth/session";
 import { getOdooConnectionConfig, isOdooConfigured, fetchOdooProjectStages } from "@/lib/odoo/odooClient";
-import { syncProductionBoardWithOdoo } from "@/lib/odoo/odooSyncService";
+import {
+  ensureOdooAutoSyncDaemon,
+  getOdooAutoSyncStatus,
+  runCoalescedOdooSync,
+} from "@/lib/odoo/odooAutoSync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,11 +19,13 @@ export async function GET() {
     );
   }
 
+  ensureOdooAutoSyncDaemon();
   const cfg = getOdooConnectionConfig();
   if (!cfg) {
     return NextResponse.json({
       ok: true,
       configured: false,
+      autoSync: getOdooAutoSyncStatus(),
       message: "ODOO_API_KEY não configurada.",
     });
   }
@@ -32,6 +38,7 @@ export async function GET() {
       url: cfg.url,
       projectId: cfg.projectId,
       stagesCount: stages.length,
+      autoSync: getOdooAutoSyncStatus(),
     });
   } catch (err: any) {
     return NextResponse.json({
@@ -58,18 +65,33 @@ export async function POST(req: Request) {
     );
   }
 
+  ensureOdooAutoSyncDaemon();
+
   try {
     const body = await req.json().catch(() => ({}));
+    const isAuto = body?.auto === true;
     const syncColumnsLayout = body?.syncColumnsLayout === true;
     const createMissingFromOdoo = body?.createMissingFromOdoo !== false;
     const moveMissingActiveToDispatched = body?.moveMissingActiveToDispatched !== false;
 
-    const summary = await syncProductionBoardWithOdoo({
+    const { skipped, summary, status } = await runCoalescedOdooSync({
+      auto: isAuto,
       syncColumnsLayout,
       createMissingFromOdoo,
       moveMissingActiveToDispatched,
-      actor: session.operatorLabel || "Marcenaria / Sync Odoo",
+      actor: isAuto
+        ? "Auto-Sync Odoo (10m)"
+        : session.operatorLabel || "Marcenaria / Sync Odoo",
     });
+
+    if (skipped || !summary) {
+      return NextResponse.json({
+        ok: true,
+        skipped: true,
+        autoSync: status,
+        message: "Sincronização automática em dia (intervalo de 10 minutos ativo).",
+      });
+    }
 
     const warningSuffix =
       summary.errors && summary.errors.length > 0
@@ -81,6 +103,8 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       ...summary,
+      skipped: false,
+      autoSync: status,
       message: `Odoo sincronizado: ${summary.movedCount} movido(s), ${summary.createdCount} novo(s), ${summary.dispatchedCount} despachado(s), ${summary.reorderedCount} reordenado(s).${warningSuffix}`,
     });
   } catch (error: any) {

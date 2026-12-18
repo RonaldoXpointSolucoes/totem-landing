@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getProductionSessionFromCookies } from "@/lib/auth/session";
 import {
   getOrderWithDetails,
+  invalidateOrdersAdminCache,
   updateOrderAdmin,
 } from "@/lib/appwrite/server";
 import { serializeDeliveryAddressWithBudget } from "@/lib/appwrite/deliveryAddressBudget";
@@ -42,6 +43,10 @@ import {
 import { appendProductionAuditLogs } from "@/lib/production/productionAuditServer";
 import { publishProductionRealtimeEvent } from "@/lib/production/productionRealtimeHub";
 import { resolveOdooStageIdForProductionStage } from "@/lib/odoo/odooStageMap";
+import {
+  beginLocalBoardWrite,
+  recordLocalOrderMutationLock,
+} from "@/lib/odoo/odooMutationLocks";
 import { logEcosystemEvent } from "@/lib/logging/ecosystemLogger";
 import {
   loadCutFileLibrary,
@@ -71,9 +76,14 @@ export async function PATCH(
     );
   }
 
+  const endBoardWrite = beginLocalBoardWrite();
   try {
     const { id } = await params;
     const body = await req.json();
+
+    if (body?.productionStage || body?.sortOrder !== undefined) {
+      recordLocalOrderMutationLock([id]);
+    }
 
     // 1. Recupera pedido completo autoritativo do servidor (Appwrite ou Fallback Local)
     const appwriteRes = await getOrderWithDetails(id).catch(() => null);
@@ -94,6 +104,18 @@ export async function PATCH(
           payment: appwriteRes.payment || null,
         }
       : normalizeLocalOrderToConsolidated(localMatch!);
+
+    if (body?.productionStage || body?.sortOrder !== undefined) {
+      const existingExec = safeParseJson(
+        baseOrder.delivery_address || baseOrder.delivery_address_json
+      )?.executionOrder;
+      recordLocalOrderMutationLock([
+        id,
+        baseOrder.$id,
+        baseOrder.order_number,
+        existingExec?.odooTaskId,
+      ]);
+    }
 
     if (!isOrderEligibleForProduction(baseOrder, { includeDelivered: true })) {
       return NextResponse.json(
@@ -256,6 +278,16 @@ export async function PATCH(
         nextStage,
         activeColumns
       );
+
+      const requestedSort =
+        typeof body?.sortOrder === "number" && Number.isFinite(body.sortOrder)
+          ? Math.max(0, Math.round(body.sortOrder))
+          : undefined;
+
+      if (requestedSort !== undefined && typeof extraExecPatch.sortOrder !== "number") {
+        extraExecPatch.sortOrder = requestedSort;
+        extraExecPatch.odooSequence = requestedSort;
+      }
 
       // Sempre que o card entra em outra lista, posiciona obrigatoriamente como o ÚLTIMO da lista destino (preservando o topo)
       if (
@@ -1173,6 +1205,7 @@ export async function PATCH(
     const serializedAddr = budgetedAddr.json;
     const boundedAddrObj = budgetedAddr.object;
 
+    invalidateOrdersAdminCache();
     if (appwriteRes?.order?.$id) {
       await updateOrderAdmin(appwriteRes.order.$id, {
         ...(nextStatus !== baseOrder.status ? { status: nextStatus } : {}),
@@ -1182,6 +1215,7 @@ export async function PATCH(
         delivery_address_json: serializedAddr,
       });
     }
+    invalidateOrdersAdminCache();
 
     const orderNumber = String(baseOrder.order_number || id);
     updateLocalOrderAdmin(orderNumber, {
@@ -1230,54 +1264,62 @@ export async function PATCH(
       delivery_address_json: serializedAddr,
     };
 
-    try {
-      const { syncOrderChangesToOdoo } = await import("@/lib/odoo/odooSyncService");
-      const priorityPatch =
-        extraExecPatch?.priority || extraTrelloPatch?.priority || undefined;
-      const deadlinePatch =
-        extraExecPatch?.deadlineDate !== undefined
-          ? extraExecPatch.deadlineDate
-          : extraTrelloPatch?.dueDate !== undefined
-          ? extraTrelloPatch.dueDate
-          : undefined;
+    // Espelha no Odoo e grava logs de auditoria em background para confirmar o card imediatamente (~250ms) sem bloquear a UI
+    const priorityPatch =
+      extraExecPatch?.priority || extraTrelloPatch?.priority || undefined;
+    const deadlinePatch =
+      extraExecPatch?.deadlineDate !== undefined
+        ? extraExecPatch.deadlineDate
+        : extraTrelloPatch?.dueDate !== undefined
+        ? extraTrelloPatch.dueDate
+        : undefined;
 
-      if (nextStage || priorityPatch || deadlinePatch !== undefined) {
-        await syncOrderChangesToOdoo({
-          order: updatedMergedOrder,
-          targetStageKey: nextStage,
-          ...(typeof extraExecPatch.odooSequence === "number"
-            ? { sequence: extraExecPatch.odooSequence }
-            : {}),
-          priority: priorityPatch === "urgent" ? "urgent" : priorityPatch === "normal" ? "normal" : undefined,
-          deadlineDate: deadlinePatch,
-          columns: activeColumns,
-          actor: operatorName,
-        });
-      }
-    } catch {}
+    void (async () => {
+      try {
+        if (nextStage || priorityPatch || deadlinePatch !== undefined) {
+          const { syncOrderChangesToOdoo } = await import("@/lib/odoo/odooSyncService");
+          await syncOrderChangesToOdoo({
+            order: updatedMergedOrder,
+            targetStageKey: nextStage,
+            ...(typeof extraExecPatch.odooSequence === "number"
+              ? { sequence: extraExecPatch.odooSequence }
+              : {}),
+            priority:
+              priorityPatch === "urgent"
+                ? "urgent"
+                : priorityPatch === "normal"
+                ? "normal"
+                : undefined,
+            deadlineDate: deadlinePatch,
+            columns: activeColumns,
+            actor: operatorName,
+          });
+        }
+      } catch {}
 
-    try {
-      if (auditEntries.length > 0) {
-        await appendProductionAuditLogs(auditEntries);
-      } else {
-        logEcosystemEvent({
-          category: "orders",
-          level: "info",
-          action: nextStage ? "Marcenaria Moveu Card" : "Marcenaria Atualizou O.S.",
-          target: `Pedido #${orderNumber}`,
-          details: nextStage
-            ? `Card movido para "${nextStage}" (${nextStatus}) na Marcenaria por ${operatorName}.`
-            : `Dados atualizados na Marcenaria por ${operatorName}.`,
-          actor: operatorName,
-          metadata: {
-            orderId: baseOrder.$id,
-            orderNumber,
-            nextStatus,
-            nextStage,
-          },
-        });
-      }
-    } catch {}
+      try {
+        if (auditEntries.length > 0) {
+          await appendProductionAuditLogs(auditEntries);
+        } else {
+          logEcosystemEvent({
+            category: "orders",
+            level: "info",
+            action: nextStage ? "Marcenaria Moveu Card" : "Marcenaria Atualizou O.S.",
+            target: `Pedido #${orderNumber}`,
+            details: nextStage
+              ? `Card movido para "${nextStage}" (${nextStatus}) na Marcenaria por ${operatorName}.`
+              : `Dados atualizados na Marcenaria por ${operatorName}.`,
+            actor: operatorName,
+            metadata: {
+              orderId: baseOrder.$id,
+              orderNumber,
+              nextStatus,
+              nextStage,
+            },
+          });
+        }
+      } catch {}
+    })();
 
     let updatedCutFileLibrary = undefined;
     if (Array.isArray(body?.executionOrderPatch?.cutFiles)) {
@@ -1318,5 +1360,7 @@ export async function PATCH(
       { ok: false, error: "Erro ao atualizar pedido na produção: " + (error?.message || "") },
       { status: 500 }
     );
+  } finally {
+    endBoardWrite();
   }
 }

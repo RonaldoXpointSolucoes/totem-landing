@@ -33,13 +33,9 @@ interface ProductionRealtimeHubState {
   revision: number;
   clients: Map<string, RealtimeClientSubscriber>;
   recentEvents: ProductionRealtimeEvent[];
-  odooSyncTimer: ReturnType<typeof setInterval> | null;
-  isOdooAutoSyncRunning: boolean;
-  lastOdooAutoSyncAtMs: number;
 }
 
 const GLOBAL_KEY = "__totemProductionRealtimeHub_v1";
-const ODOO_AUTO_SYNC_INTERVAL_MS = 18_000;
 
 function getHubState(): ProductionRealtimeHubState {
   const g = globalThis as unknown as Record<string, ProductionRealtimeHubState | undefined>;
@@ -48,9 +44,6 @@ function getHubState(): ProductionRealtimeHubState {
       revision: 1,
       clients: new Map(),
       recentEvents: [],
-      odooSyncTimer: null,
-      isOdooAutoSyncRunning: false,
-      lastOdooAutoSyncAtMs: 0,
     };
   }
   return g[GLOBAL_KEY]!;
@@ -107,54 +100,6 @@ export function publishProductionRealtimeEvent(input: {
   return ev;
 }
 
-async function runBackgroundOdooDeltaSync(): Promise<void> {
-  const hub = getHubState();
-  if (hub.clients.size === 0 || hub.isOdooAutoSyncRunning) return;
-  if (Date.now() - hub.lastOdooAutoSyncAtMs < 10_000) return;
-
-  hub.isOdooAutoSyncRunning = true;
-  hub.lastOdooAutoSyncAtMs = Date.now();
-  try {
-    const { isOdooConfigured } = await import("@/lib/odoo/odooClient");
-    if (!isOdooConfigured()) return;
-
-    const { syncProductionBoardWithOdoo } = await import("@/lib/odoo/odooSyncService");
-    await syncProductionBoardWithOdoo({
-      syncColumnsLayout: false,
-      createMissingFromOdoo: true,
-      moveMissingActiveToDispatched: true,
-      actor: "Odoo 18 (Tempo Real)",
-    });
-  } catch {
-    // Falha transitória de rede com Odoo não interrompe o loop SSE
-  } finally {
-    hub.isOdooAutoSyncRunning = false;
-  }
-}
-
-function ensureOdooBackgroundLoop(hub: ProductionRealtimeHubState): void {
-  if (hub.clients.size === 0) {
-    if (hub.odooSyncTimer) {
-      clearInterval(hub.odooSyncTimer);
-      hub.odooSyncTimer = null;
-    }
-    return;
-  }
-
-  if (!hub.odooSyncTimer) {
-    hub.odooSyncTimer = setInterval(() => {
-      void runBackgroundOdooDeltaSync();
-    }, ODOO_AUTO_SYNC_INTERVAL_MS);
-  }
-
-  // Ao abrir o quadro, dispara conciliação imediata com o Odoo se a última ocorreu há >12s
-  if (Date.now() - hub.lastOdooAutoSyncAtMs > 12_000) {
-    setTimeout(() => {
-      void runBackgroundOdooDeltaSync();
-    }, 1200);
-  }
-}
-
 export function subscribeProductionRealtimeClient(params: {
   userKey: string;
   label: string;
@@ -176,7 +121,10 @@ export function subscribeProductionRealtimeClient(params: {
     send: params.send,
   });
 
-  ensureOdooBackgroundLoop(hub);
+  // Garante que o agendador unificado de 10 minutos esteja ativo sem conflitar com o Drag & Drop
+  void import("@/lib/odoo/odooAutoSync")
+    .then((m) => m.ensureOdooAutoSyncDaemon())
+    .catch(() => {});
 
   const welcomeEvent: ProductionRealtimeEvent = {
     id: `rt_init_${clientId}`,
@@ -213,7 +161,6 @@ export function subscribeProductionRealtimeClient(params: {
     unsubscribe: () => {
       if (!hub.clients.has(clientId)) return;
       hub.clients.delete(clientId);
-      ensureOdooBackgroundLoop(hub);
       if (hub.clients.size > 0) {
         const leavePayload: ProductionRealtimeEvent = {
           id: `rt_leave_${Date.now().toString(36)}`,

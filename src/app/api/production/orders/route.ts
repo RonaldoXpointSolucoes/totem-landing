@@ -35,6 +35,7 @@ import { createProductionAuditEntry } from "@/lib/production/productionAudit";
 import { appendProductionAuditLogs } from "@/lib/production/productionAuditServer";
 import { publishProductionRealtimeEvent } from "@/lib/production/productionRealtimeHub";
 import { ensureOdooTaskForOrder } from "@/lib/odoo/odooSyncService";
+import { ensureOdooAutoSyncDaemon, getOdooAutoSyncStatus } from "@/lib/odoo/odooAutoSync";
 import { isOdooConfigured } from "@/lib/odoo/odooClient";
 import { DEFAULT_KIT_SUB_ITEMS } from "@/modules/catalog/kitDefaults";
 import { ensureCutFileLibraryBackfilledFromOrders } from "@/lib/production/cutFileLibraryServer";
@@ -67,6 +68,8 @@ export async function GET(req: Request) {
       { status: 401 }
     );
   }
+
+  ensureOdooAutoSyncDaemon();
 
   try {
     const { searchParams } = new URL(req.url);
@@ -133,6 +136,7 @@ export async function GET(req: Request) {
       username: session.username,
       operatorLabel: session.operatorLabel,
       userPreferences,
+      odooAutoSync: getOdooAutoSyncStatus(),
       orders: visibleOrders,
     });
   } catch (error: any) {

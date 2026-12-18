@@ -113,8 +113,92 @@ export default function ProductionPwaPage() {
   const knownIdsRef = useRef<Set<string>>(new Set());
   const signatureRef = useRef<string>("");
   const mutationEpochRef = useRef<number>(0);
+  const inFlightMutationsRef = useRef<number>(0);
+  const pendingOrderLocksRef = useRef<
+    Map<
+      string,
+      {
+        productionStage?: ProductionStageKey;
+        sortOrder?: number;
+        inFlight: boolean;
+        lockedUntilMs: number;
+      }
+    >
+  >(new Map());
   const userKeyRef = useRef<string>(userKey);
   userKeyRef.current = userKey;
+
+  const [odooAutoSyncEnabled, setOdooAutoSyncEnabled] = useState<boolean>(true);
+  const [lastOdooAutoSyncStr, setLastOdooAutoSyncStr] = useState<string>("");
+
+  const PENDING_STAGE_MOVES_STORAGE_KEY = "totem_pro_pending_stage_moves_v1";
+
+  const persistPendingMoveToStorage = (
+    orderId: string,
+    targetStage: ProductionStageKey,
+    targetSortOrder?: number
+  ) => {
+    try {
+      const raw = localStorage.getItem(PENDING_STAGE_MOVES_STORAGE_KEY);
+      const map: Record<string, { targetStage: ProductionStageKey; sortOrder?: number; at: number }> =
+        raw ? JSON.parse(raw) : {};
+      map[orderId] = { targetStage, sortOrder: targetSortOrder, at: Date.now() };
+      localStorage.setItem(PENDING_STAGE_MOVES_STORAGE_KEY, JSON.stringify(map));
+    } catch {}
+  };
+
+  const removePendingMoveFromStorage = (orderId: string) => {
+    try {
+      const raw = localStorage.getItem(PENDING_STAGE_MOVES_STORAGE_KEY);
+      if (!raw) return;
+      const map = JSON.parse(raw);
+      if (map && typeof map === "object" && orderId in map) {
+        delete map[orderId];
+        localStorage.setItem(PENDING_STAGE_MOVES_STORAGE_KEY, JSON.stringify(map));
+      }
+    } catch {}
+  };
+
+  const applyPendingLocksToOrders = (
+    incoming: SanitizedProductionOrder[]
+  ): SanitizedProductionOrder[] => {
+    const locks = pendingOrderLocksRef.current;
+    if (locks.size === 0) return incoming;
+    const now = Date.now();
+
+    return incoming.map((ord) => {
+      const lock = locks.get(ord.$id);
+      if (!lock) return ord;
+
+      const serverMatchesStage =
+        !lock.productionStage || ord.production_stage === lock.productionStage;
+      const serverSort = ord.delivery_address?.executionOrder?.sortOrder;
+      const serverMatchesSort =
+        lock.sortOrder === undefined || Number(serverSort) === Number(lock.sortOrder);
+
+      if (!lock.inFlight && (now > lock.lockedUntilMs || (serverMatchesStage && serverMatchesSort))) {
+        locks.delete(ord.$id);
+        return ord;
+      }
+
+      const nextStage = lock.productionStage || ord.production_stage;
+      const nextSort = lock.sortOrder;
+      return {
+        ...ord,
+        production_stage: nextStage,
+        delivery_address: {
+          ...(ord.delivery_address || {}),
+          executionOrder: {
+            ...(ord.delivery_address?.executionOrder || {}),
+            productionStage: nextStage,
+            ...(typeof nextSort === "number"
+              ? { sortOrder: nextSort, odooSequence: nextSort }
+              : {}),
+          },
+        },
+      };
+    });
+  };
 
   const [isRealtimeConnected, setIsRealtimeConnected] = useState(false);
   const [liveTerminalsCount, setLiveTerminalsCount] = useState<number>(1);
@@ -198,7 +282,14 @@ export default function ProductionPwaPage() {
           aud: o.delivery_address?.executionOrder?.auditLog?.[0]?.id,
           audLen: o.delivery_address?.executionOrder?.auditLog?.length,
           cuts: o.delivery_address?.executionOrder?.cutFiles?.length,
-          tags: o.delivery_address?.executionOrder?.odooTagNames?.length,
+          tags: JSON.stringify(o.delivery_address?.executionOrder?.odooTagNames || []),
+          oprio: o.delivery_address?.executionOrder?.odooPriority || "",
+          oddl:
+            o.delivery_address?.executionOrder?.odooDateDeadline ||
+            o.delivery_address?.executionOrder?.deadlineDate ||
+            "",
+          ohtml: (o.delivery_address?.executionOrder?.odooDescriptionHtml || "").length,
+          oatt: (o.delivery_address?.executionOrder?.odooAttachments || []).length,
           ctags: JSON.stringify(o.delivery_address?.executionOrder?.customTags || []),
           it: (o.items || []).map(
             (it) =>
@@ -241,17 +332,29 @@ export default function ProductionPwaPage() {
       const json = await res.json();
       if (!json.ok) return;
 
-      // Descarta resposta iniciada antes de uma alteração local para nunca sobrescrever nomes/posições recém-salvos
-      if (isSilent && reqEpoch !== mutationEpochRef.current) {
+      // Descarta resposta silenciosa iniciada antes de uma alteração local ou enquanto há mutação em voo sem trava aplicada
+      if (isSilent && !forceApply && reqEpoch !== mutationEpochRef.current) {
         return;
       }
 
       const rawList: SanitizedProductionOrder[] = json.orders || [];
-      const list = rawList.filter(
+      const filteredRawList = rawList.filter(
         (o) =>
           !isFactoryHiddenStage(o.production_stage) &&
           !isFactoryHiddenStage(o.delivery_address?.executionOrder?.productionStage)
       );
+      const list = applyPendingLocksToOrders(filteredRawList);
+      if (json.odooAutoSync) {
+        setOdooAutoSyncEnabled(Boolean(json.odooAutoSync.enabled));
+        if (json.odooAutoSync.lastSyncedAt) {
+          const dt = new Date(json.odooAutoSync.lastSyncedAt);
+          if (!Number.isNaN(dt.getTime())) {
+            setLastOdooAutoSyncStr(
+              dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+            );
+          }
+        }
+      }
       setCanOpenAdmin(Boolean(json.canOpenAdmin));
       if (json.userKey) setUserKey(String(json.userKey));
       if (json.username) setCurrentUsername(String(json.username));
@@ -305,7 +408,7 @@ export default function ProductionPwaPage() {
         nextTeam,
         nextLibrary
       );
-      if (!isSilent || forceApply || nextSig !== signatureRef.current) {
+      if ((!isSilent || forceApply || nextSig !== signatureRef.current) && nextSig !== signatureRef.current) {
         signatureRef.current = nextSig;
         setOrders(list);
         setLastSyncTimeStr(
@@ -513,6 +616,9 @@ export default function ProductionPwaPage() {
               if (realtimeToastTimerRef.current) clearTimeout(realtimeToastTimerRef.current);
               realtimeToastTimerRef.current = setTimeout(() => setRealtimeToast(null), 4500);
             }
+            if (!isFromOtherTerminal && inFlightMutationsRef.current > 0) {
+              return;
+            }
           } catch {}
           triggerRealtimeReload();
         });
@@ -543,17 +649,78 @@ export default function ProductionPwaPage() {
     document.addEventListener("visibilitychange", onVisibilityOrFocus);
 
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible" && navigator.onLine) {
+      if (
+        document.visibilityState === "visible" &&
+        navigator.onLine &&
+        inFlightMutationsRef.current === 0
+      ) {
         void loadProductionOrders({ silent: true });
       }
     }, 10000);
 
+    // Heartbeat de sincronismo automático com o Odoo a cada 10 minutos (coalescido no servidor)
+    const odooAutoTimer = setInterval(() => {
+      if (!navigator.onLine || inFlightMutationsRef.current > 0) return;
+      void fetch("/api/production/odoo/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          auto: true,
+          syncColumnsLayout: false,
+          createMissingFromOdoo: true,
+          moveMissingActiveToDispatched: true,
+        }),
+      })
+        .then((r) => r.json())
+        .then((json) => {
+          if (json?.ok && !json?.skipped) {
+            void loadProductionOrders({ silent: true });
+          }
+          if (json?.autoSync?.lastSyncedAt) {
+            const dt = new Date(json.autoSync.lastSyncedAt);
+            if (!Number.isNaN(dt.getTime())) {
+              setLastOdooAutoSyncStr(
+                dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+              );
+            }
+          }
+        })
+        .catch(() => {});
+    }, 10 * 60 * 1000);
+
+    const flushStoredPendingMoves = () => {
+      if (!navigator.onLine || inFlightMutationsRef.current > 0) return;
+      try {
+        const raw = localStorage.getItem(PENDING_STAGE_MOVES_STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object") return;
+        const entries = Object.entries(parsed) as Array<
+          [string, { targetStage: ProductionStageKey; sortOrder?: number; at: number }]
+        >;
+        const now = Date.now();
+        for (const [oid, item] of entries) {
+          if (!item?.targetStage || now - (item.at || 0) > 12 * 60 * 60 * 1000) {
+            removePendingMoveFromStorage(oid);
+            continue;
+          }
+          void handleMoveStage(oid, item.targetStage, item.sortOrder);
+        }
+      } catch {}
+    };
+
+    window.addEventListener("online", flushStoredPendingMoves);
+    const replayBootTimer = setTimeout(flushStoredPendingMoves, 1800);
+
     return () => {
       disposed = true;
       clearInterval(timer);
+      clearInterval(odooAutoTimer);
+      clearTimeout(replayBootTimer);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (refreshDebounce) clearTimeout(refreshDebounce);
       window.removeEventListener("focus", onVisibilityOrFocus);
+      window.removeEventListener("online", flushStoredPendingMoves);
       document.removeEventListener("visibilitychange", onVisibilityOrFocus);
       try {
         es?.close();
@@ -709,76 +876,176 @@ export default function ProductionPwaPage() {
     targetSortOrder?: number
   ) => {
     mutationEpochRef.current += 1;
-    const prevSnapshot = orders;
-    setOrders((curr) =>
-      curr.map((o) =>
-        o.$id === orderId
-          ? {
-              ...o,
-              production_stage: targetStage,
+    inFlightMutationsRef.current += 1;
+
+    // Trava inquebrável: garante que nenhum polling ou SSE puxe o card de volta para a lista antiga após soltar
+    pendingOrderLocksRef.current.set(orderId, {
+      productionStage: targetStage,
+      ...(typeof targetSortOrder === "number" ? { sortOrder: targetSortOrder } : {}),
+      inFlight: true,
+      lockedUntilMs: Date.now() + 30_000,
+    });
+    persistPendingMoveToStorage(orderId, targetStage, targetSortOrder);
+
+    let previousStageBeforeMove: ProductionStageKey | null = null;
+    setOrders((curr) => {
+      const nextList = curr.map((o) => {
+        if (o.$id !== orderId) return o;
+        previousStageBeforeMove = o.production_stage;
+        return {
+          ...o,
+          production_stage: targetStage,
+          delivery_address: {
+            ...(o.delivery_address || {}),
+            executionOrder: {
+              ...(o.delivery_address?.executionOrder || {}),
+              productionStage: targetStage,
+              localStageMovedAt: new Date().toISOString(),
               ...(typeof targetSortOrder === "number"
                 ? {
-                    delivery_address: {
-                      ...(o.delivery_address || {}),
-                      executionOrder: {
-                        ...(o.delivery_address?.executionOrder || {}),
-                        sortOrder: targetSortOrder,
-                        odooSequence: targetSortOrder,
-                        productionStage: targetStage,
-                      },
-                    },
+                    sortOrder: targetSortOrder,
+                    odooSequence: targetSortOrder,
                   }
                 : {}),
-            }
-          : o
-      )
-    );
+            },
+          },
+        };
+      });
+      signatureRef.current = computeSignature(
+        nextList,
+        deliveredCount,
+        includeDelivered,
+        columns,
+        boardTitle,
+        teamMembers,
+        cutFileLibrary
+      );
+      try {
+        localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(nextList));
+      } catch {}
+      return nextList;
+    });
+
+    const retryDelaysMs = [0, 900, 2200];
+    let lastBusinessError: { status: number; message: string } | null = null;
+    let succeededOrder: SanitizedProductionOrder | null = null;
 
     try {
-      const res = await fetch(`/api/production/orders/${orderId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          productionStage: targetStage,
-          operatorName,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.ok) {
-        setOrders(prevSnapshot);
+      for (let attempt = 0; attempt < retryDelaysMs.length; attempt++) {
+        if (retryDelaysMs[attempt] > 0) {
+          await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+        }
+        try {
+          const res = await fetch(`/api/production/orders/${orderId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              productionStage: targetStage,
+              ...(typeof targetSortOrder === "number" ? { sortOrder: targetSortOrder } : {}),
+              operatorName,
+            }),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (res.ok && json.ok) {
+            succeededOrder = json.order || null;
+            lastBusinessError = null;
+            break;
+          }
+          // Erro de regra de negócio (400/403/404/409, ex: orçamento não pago) não deve ficar em loop de retry
+          if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+            lastBusinessError = {
+              status: res.status,
+              message: json.error || "Não foi possível mover este card.",
+            };
+            break;
+          }
+        } catch {
+          // Tentará novamente no próximo ciclo de retry
+        }
+      }
+
+      if (lastBusinessError) {
+        pendingOrderLocksRef.current.delete(orderId);
+        removePendingMoveFromStorage(orderId);
+        if (previousStageBeforeMove) {
+          const rollbackStage = previousStageBeforeMove;
+          setOrders((curr) =>
+            curr.map((o) =>
+              o.$id === orderId ? { ...o, production_stage: rollbackStage } : o
+            )
+          );
+        }
         setFeedbackMsg({
           type: "error",
-          text: json.error || "Não foi possível mover este card.",
+          text: lastBusinessError.message,
         });
         setTimeout(() => setFeedbackMsg(null), 5000);
         return;
       }
-      if (json.order) {
-        setOrders((curr) =>
-          curr.map((o) => {
+
+      if (succeededOrder) {
+        removePendingMoveFromStorage(orderId);
+        // Mantém escudo pós-commit por 15s contra respostas GET antigas fora de ordem
+        pendingOrderLocksRef.current.set(orderId, {
+          productionStage: targetStage,
+          ...(typeof targetSortOrder === "number" ? { sortOrder: targetSortOrder } : {}),
+          inFlight: false,
+          lockedUntilMs: Date.now() + 15_000,
+        });
+
+        const confirmedOrder = succeededOrder;
+        setOrders((curr) => {
+          const nextList = curr.map((o) => {
             if (o.$id !== orderId) return o;
-            if (typeof targetSortOrder !== "number") return json.order;
             return {
-              ...json.order,
+              ...confirmedOrder,
+              production_stage: targetStage,
               delivery_address: {
-                ...(json.order.delivery_address || {}),
+                ...(confirmedOrder.delivery_address || {}),
                 executionOrder: {
-                  ...(json.order.delivery_address?.executionOrder || {}),
-                  sortOrder: targetSortOrder,
-                  odooSequence: targetSortOrder,
+                  ...(confirmedOrder.delivery_address?.executionOrder || {}),
+                  productionStage: targetStage,
+                  ...(typeof targetSortOrder === "number"
+                    ? {
+                        sortOrder: targetSortOrder,
+                        odooSequence: targetSortOrder,
+                      }
+                    : {}),
                 },
               },
             };
-          })
-        );
+          });
+          signatureRef.current = computeSignature(
+            nextList,
+            deliveredCount,
+            includeDelivered,
+            columns,
+            boardTitle,
+            teamMembers,
+            cutFileLibrary
+          );
+          try {
+            localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(nextList));
+          } catch {}
+          return nextList;
+        });
+        return;
       }
-    } catch {
-      setOrders(prevSnapshot);
+
+      // Se a rede oscilou nas 3 tentativas, NÃO desfaz o movimento do operador: mantém na nova lista e reenvia assim que estabilizar
+      pendingOrderLocksRef.current.set(orderId, {
+        productionStage: targetStage,
+        ...(typeof targetSortOrder === "number" ? { sortOrder: targetSortOrder } : {}),
+        inFlight: false,
+        lockedUntilMs: Date.now() + 120_000,
+      });
       setFeedbackMsg({
-        type: "error",
-        text: "Sem conexão com o servidor para mover o card.",
+        type: "ok",
+        text: "⚡ Card mantido na nova lista — sincronizando confirmação em segundo plano...",
       });
       setTimeout(() => setFeedbackMsg(null), 4000);
+    } finally {
+      inFlightMutationsRef.current = Math.max(0, inFlightMutationsRef.current - 1);
     }
   };
 
@@ -1350,9 +1617,20 @@ export default function ProductionPwaPage() {
     orderedOrderIds: string[]
   ) => {
     mutationEpochRef.current += 1;
+    inFlightMutationsRef.current += 1;
     const rankById = new Map(orderedOrderIds.map((id, idx) => [id, idx]));
-    setOrders((curr) =>
-      curr.map((o) => {
+    const lockUntil = Date.now() + 15_000;
+    orderedOrderIds.forEach((oid, idx) => {
+      pendingOrderLocksRef.current.set(oid, {
+        productionStage: stageKey,
+        sortOrder: idx,
+        inFlight: true,
+        lockedUntilMs: lockUntil,
+      });
+    });
+
+    setOrders((curr) => {
+      const nextList = curr.map((o) => {
         const nextRank = rankById.get(o.$id);
         if (nextRank === undefined) return o;
         return {
@@ -1368,24 +1646,55 @@ export default function ProductionPwaPage() {
             },
           },
         };
-      })
-    );
+      });
+      signatureRef.current = computeSignature(
+        nextList,
+        deliveredCount,
+        includeDelivered,
+        columns,
+        boardTitle,
+        teamMembers,
+        cutFileLibrary
+      );
+      return nextList;
+    });
 
     try {
-      const res = await fetch("/api/production/orders/reorder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stageKey, orderedOrderIds }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.ok) {
-        setFeedbackMsg({
-          type: "error",
-          text: json.error || "Falha ao salvar nova ordem na coluna.",
-        });
-        setTimeout(() => setFeedbackMsg(null), 4000);
+      for (const waitMs of [0, 900]) {
+        if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+        try {
+          const res = await fetch("/api/production/orders/reorder", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ stageKey, orderedOrderIds }),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (res.ok && json.ok) break;
+          if (res.status >= 400 && res.status < 500) {
+            setFeedbackMsg({
+              type: "error",
+              text: json.error || "Falha ao salvar nova ordem na coluna.",
+            });
+            setTimeout(() => setFeedbackMsg(null), 4000);
+            break;
+          }
+        } catch {}
       }
-    } catch {}
+    } finally {
+      const grace = Date.now() + 12_000;
+      orderedOrderIds.forEach((oid, idx) => {
+        const cur = pendingOrderLocksRef.current.get(oid);
+        if (cur) {
+          pendingOrderLocksRef.current.set(oid, {
+            ...cur,
+            sortOrder: idx,
+            inFlight: false,
+            lockedUntilMs: grace,
+          });
+        }
+      });
+      inFlightMutationsRef.current = Math.max(0, inFlightMutationsRef.current - 1);
+    }
   };
 
   const handleCreateCard = async (payload: ManualProductionCardPayload) => {
@@ -1735,9 +2044,15 @@ export default function ProductionPwaPage() {
                         {isRealtimeConnected
                           ? `⚡ Tempo Real (${liveTerminalsCount} tela${
                               liveTerminalsCount > 1 ? "s" : ""
-                            })${lastSyncTimeStr ? ` • Sync ${lastSyncTimeStr}` : ""}`
+                            })${lastSyncTimeStr ? ` • Sync ${lastSyncTimeStr}` : ""}${
+                              odooAutoSyncEnabled
+                                ? ` • Odoo Auto 10m${lastOdooAutoSyncStr ? ` (${lastOdooAutoSyncStr})` : ""}`
+                                : ""
+                            }`
                           : lastSyncTimeStr
-                          ? `Ao Vivo • Sync ${lastSyncTimeStr}`
+                          ? `Ao Vivo • Sync ${lastSyncTimeStr}${
+                              odooAutoSyncEnabled ? " • Odoo Auto 10m" : ""
+                            }`
                           : "Conectado"}
                       </span>
                     </span>

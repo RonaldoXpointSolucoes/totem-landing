@@ -801,6 +801,8 @@ export function ProductionKanbanBoard({
           ]),
           ...sum.customTags.map((t) => t.label),
           ...sum.odooTags,
+          sum.odooTaskId ? `#${sum.odooTaskId} ${sum.odooTaskId}` : "",
+          sum.odooDescriptionSnippet,
           sum.customerNotes,
         ]
           .filter(Boolean)
@@ -869,13 +871,12 @@ export function ProductionKanbanBoard({
       setTimeout(() => setCelebratingId(null), 1600);
     }
 
-    // Sempre que entra em qualquer lista, entra obrigatoriamente como o ÚLTIMO da lista (preservando o topo)
-    const { ids: existingTargetIds, nextBottomSortOrder } = getOrderedStageOrderIds(
+    // Sempre que entra em qualquer lista, entra obrigatoriamente como o ÚLTIMO da lista (preservando o topo) em chamada atômica única (~250ms)
+    const { nextBottomSortOrder } = getOrderedStageOrderIds(
       orders,
       targetStage,
       orderId
     );
-    const orderedBottomIds = [...existingTargetIds, orderId];
 
     setColumnSortBy((prev) => {
       const cur = prev[targetStage];
@@ -883,9 +884,6 @@ export function ProductionKanbanBoard({
       return { ...prev, [targetStage]: "today_first" };
     });
     await onMoveStage(orderId, targetStage, nextBottomSortOrder);
-    if (onReorderColumn) {
-      await onReorderColumn(targetStage, orderedBottomIds);
-    }
   };
 
   const activeModalOrder = useMemo(
@@ -2623,6 +2621,7 @@ export function ProductionKanbanBoard({
                   setDragTargetSynced(stageCol.key, colOrders.length);
                 }}
                 onDragLeave={(e) => {
+                  if (e.clientX === 0 && e.clientY === 0) return;
                   const rel = e.relatedTarget as Node | null;
                   if (rel && e.currentTarget.contains(rel)) return;
                   if (isPointInsideRect(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY)) return;
@@ -2712,6 +2711,7 @@ export function ProductionKanbanBoard({
                 }
               }}
               onDragLeave={(e) => {
+                if (e.clientX === 0 && e.clientY === 0) return;
                 const rel = e.relatedTarget as Node | null;
                 if (rel && e.currentTarget.contains(rel)) return;
                 if (isPointInsideRect(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY)) {

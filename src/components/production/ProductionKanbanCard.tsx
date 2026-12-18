@@ -1115,6 +1115,101 @@ export function ProductionKanbanCard({
     );
   };
 
+  const resolveOdooTagPillClass = (tag: string): string => {
+    const norm = tag
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .trim();
+    if (
+      /errad|diferente|urgente|aguard|falta|atras|inverter|cuidado|atencao|sem\s+espaco|apenas|!/.test(
+        norm
+      )
+    ) {
+      return "odoo-tag-pill odoo-tag-alert bg-amber-500/20 border-amber-400/60 text-amber-100";
+    }
+    if (
+      /sedex|\bpac\b|correio|jadlog|retira|motoboy|transport|coleta|azul\s+cargo|braspress/.test(
+        norm
+      )
+    ) {
+      return "odoo-tag-pill odoo-tag-ship bg-indigo-500/20 border-indigo-400/55 text-indigo-100";
+    }
+    if (/^\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\.?$/.test(norm)) {
+      return "odoo-tag-pill odoo-tag-date bg-cyan-950/70 border-cyan-500/45 text-cyan-200 font-mono";
+    }
+    return "odoo-tag-pill odoo-tag-default bg-slate-800/95 border-slate-600/85 text-slate-100";
+  };
+
+  const renderOdooCardRichPreview = (isCompact: boolean) => {
+    const hasSnippet = Boolean(summary.odooDescriptionSnippet);
+    const hasImages = summary.odooImageAttachments.length > 0;
+    const hasDocs = summary.odooDocAttachments.length > 0;
+    if (!hasSnippet && !hasImages && !hasDocs) return null;
+
+    return (
+      <div
+        onClick={() => onOpenModal(order)}
+        className="odoo-card-notes-box rounded-lg border border-violet-500/35 bg-violet-950/25 px-2 py-1.5 space-y-1.5 cursor-pointer transition-colors hover:border-violet-400/60"
+        title="Informações e anexos sincronizados do card no Odoo (clique para abrir completo)"
+      >
+        {hasSnippet && (
+          <p
+            className={`odoo-card-notes-text font-semibold text-slate-100 leading-snug break-words ${
+              isCompact ? "text-[10px] line-clamp-2" : "text-[11px] line-clamp-4"
+            }`}
+          >
+            📝 {summary.odooDescriptionSnippet}
+          </p>
+        )}
+
+        {(hasImages || hasDocs) && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {summary.odooImageAttachments.slice(0, 4).map((img) => (
+              <button
+                key={img.id || img.url}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onZoomPhoto(img.url, `Odoo: ${img.fileName}`);
+                }}
+                className="relative w-8 h-8 rounded-md border border-violet-400/50 bg-slate-950 overflow-hidden shrink-0 cursor-zoom-in hover:ring-2 hover:ring-cyan-400/60 transition-all"
+                title={`Ampliar foto do Odoo: ${img.fileName}`}
+              >
+                <img
+                  src={img.url}
+                  alt={img.fileName}
+                  draggable={false}
+                  loading="lazy"
+                  className="w-full h-full object-cover"
+                />
+              </button>
+            ))}
+            {summary.odooImageAttachments.length > 4 && (
+              <span className="px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-400/45 text-violet-200 text-[9px] font-extrabold">
+                +{summary.odooImageAttachments.length - 4} fotos
+              </span>
+            )}
+            {summary.odooDocAttachments.slice(0, 2).map((doc) => (
+              <a
+                key={doc.id || doc.downloadUrl}
+                href={doc.downloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/90 hover:bg-violet-500/25 border border-slate-600/80 text-slate-200 text-[9px] font-bold truncate max-w-[145px]"
+                title={`Baixar anexo do Odoo: ${doc.fileName}`}
+              >
+                <Download className="w-2.5 h-2.5 shrink-0 text-violet-300" />
+                <span className="truncate">{doc.fileName}</span>
+              </a>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   if (compactMode) {
     return (
       <div
@@ -1318,12 +1413,32 @@ export function ProductionKanbanCard({
                   {firstItem ? firstItem.cabinetName : "Gabinete CNC"}
                   {summary.itemsSummary.length > 1 ? ` (+${summary.itemsSummary.length - 1})` : ""}
                 </span>
-                <span
-                  className="text-[10px] font-mono font-bold text-slate-400 shrink-0"
-                  title={`Pedido de ${orderDateShort} • Na fila atual há ${queueTimeCompact}`}
-                >
-                  {orderDateShort}
-                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  {summary.odooPriorityStar && (
+                    <span
+                      className="odoo-priority-star-pill px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-400/60 text-amber-200 text-[9px] font-black leading-none"
+                      title="Card marcado com Estrela de Prioridade no Odoo"
+                    >
+                      ★ Prioridade
+                    </span>
+                  )}
+                  {summary.odooTaskId && (
+                    <span
+                      className="odoo-id-pill px-1 py-0.5 rounded bg-violet-500/15 border border-violet-400/40 text-violet-200 text-[9px] font-mono font-bold leading-none"
+                      title={`ID do card no Odoo: #${summary.odooTaskId}${
+                        summary.odooStageName ? ` (${summary.odooStageName})` : ""
+                      }`}
+                    >
+                      #{summary.odooTaskId}
+                    </span>
+                  )}
+                  <span
+                    className="text-[10px] font-mono font-bold text-slate-400 shrink-0"
+                    title={`Pedido de ${orderDateShort} • Na fila atual há ${queueTimeCompact}`}
+                  >
+                    {orderDateShort}
+                  </span>
+                </div>
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -1502,28 +1617,25 @@ export function ProductionKanbanCard({
               </div>
             )}
 
-            {/* Etiquetas adicionais do card no Odoo */}
+            {/* TODAS as etiquetas do card no Odoo (sem truncamento) */}
             {summary.odooTags.length > 0 && (
               <div className="flex items-center gap-1 flex-wrap pt-0.5">
-                {summary.odooTags.slice(0, 3).map((tag) => (
+                {summary.odooTags.map((tag) => (
                   <span
                     key={tag}
-                    className="px-1.5 py-0.5 rounded-md bg-slate-800/90 border border-slate-600/70 text-slate-200 text-[9.5px] font-bold leading-none truncate max-w-[140px]"
+                    className={`px-1.5 py-0.5 rounded-md border text-[9.5px] font-extrabold leading-tight break-words max-w-full ${resolveOdooTagPillClass(
+                      tag
+                    )}`}
                     title={`Etiqueta Odoo: ${tag}`}
                   >
                     {tag}
                   </span>
                 ))}
-                {summary.odooTags.length > 3 && (
-                  <span
-                    className="px-1.5 py-0.5 rounded-md bg-indigo-500/20 border border-indigo-400/45 text-indigo-200 text-[9.5px] font-extrabold leading-none"
-                    title={`Todas as etiquetas Odoo: ${summary.odooTags.join(" • ")}`}
-                  >
-                    +{summary.odooTags.length - 3}
-                  </span>
-                )}
               </div>
             )}
+
+            {/* Descrição / observações e miniaturas de fotos vindas direto do Odoo */}
+            {renderOdooCardRichPreview(true)}
 
             <div className="flex items-center gap-1.5 flex-wrap text-[10px] pt-0.5">
               {!trace.isCompleted && (
@@ -1652,6 +1764,15 @@ export function ProductionKanbanCard({
               {order.delivery_address?.city && (
                 <span className="text-slate-400 font-semibold truncate">
                   📍 {order.delivery_address.city}/{order.delivery_address.state || "SP"}
+                </span>
+              )}
+              {summary.odooDeadlineShort && (
+                <span
+                  className="odoo-id-pill inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-200 border border-violet-400/45 font-mono font-bold leading-none"
+                  title={`Prazo registrado no Odoo: ${summary.odooDeadlineShort}`}
+                >
+                  <Calendar className="w-2.5 h-2.5 shrink-0" />
+                  <span>Odoo {summary.odooDeadlineShort}</span>
                 </span>
               )}
               {summary.attachmentCount > 0 && (
@@ -1821,10 +1942,20 @@ export function ProductionKanbanCard({
           </div>
 
           <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
+            {summary.odooPriorityStar && (
+              <span
+                className="odoo-priority-star-pill px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 border border-amber-400/60 font-black text-[9px]"
+                title="Card marcado com Estrela de Prioridade no Odoo"
+              >
+                ★ Prioridade Odoo
+              </span>
+            )}
             {odooTaskId > 0 && (
               <span
-                className="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200 border border-violet-500/40 font-black text-[9px]"
-                title={`Card vinculado ao Odoo #${odooTaskId}`}
+                className="odoo-id-pill px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200 border border-violet-500/40 font-black text-[9px]"
+                title={`Card vinculado ao Odoo #${odooTaskId}${
+                  summary.odooStageName ? ` (${summary.odooStageName})` : ""
+                }`}
               >
                 Odoo #{odooTaskId}
               </span>
@@ -1952,6 +2083,15 @@ export function ProductionKanbanCard({
               {order.delivery_address?.city && (
                 <span className="text-slate-400 font-semibold truncate">
                   📍 {order.delivery_address.city}/{order.delivery_address.state || "SP"}
+                </span>
+              )}
+              {summary.odooDeadlineShort && (
+                <span
+                  className="odoo-id-pill inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-200 border border-violet-400/45 font-mono font-bold leading-none"
+                  title={`Prazo registrado no Odoo: ${summary.odooDeadlineShort}`}
+                >
+                  <Calendar className="w-2.5 h-2.5 shrink-0" />
+                  <span>Odoo {summary.odooDeadlineShort}</span>
                 </span>
               )}
               {summary.attachmentCount > 0 && (
@@ -2151,7 +2291,9 @@ export function ProductionKanbanCard({
               <span
                 key={tag}
                 onClick={() => onOpenModal(order)}
-                className="px-2 py-0.5 rounded-md bg-slate-800/95 border border-slate-600/75 text-slate-200 text-[10px] font-bold leading-tight cursor-pointer"
+                className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold leading-tight break-words max-w-full cursor-pointer ${resolveOdooTagPillClass(
+                  tag
+                )}`}
                 title={`Etiqueta Odoo: ${tag}`}
               >
                 {tag}
@@ -2173,6 +2315,9 @@ export function ProductionKanbanCard({
             )}
           </div>
         )}
+
+        {/* Descrição / observações e fotos do Odoo direto na visão detalhada do card */}
+        {!compactMode && renderOdooCardRichPreview(false)}
 
         {/* Itens extras caso o pedido tenha 2+ configurações distintas */}
         {summary.itemsSummary.length > 1 && !compactMode && (
