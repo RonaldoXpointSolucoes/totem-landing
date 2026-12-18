@@ -147,6 +147,10 @@ export async function saveOrderWithSnapshot(payload: SaveOrderPayload) {
     }
   );
 
+  const st = getGlobalOrdersCacheState();
+  st.cachedOrdersAll = null;
+  st.cachedOrdersTimestamp = 0;
+
   return {
     orderId: orderDoc.$id,
     orderNumber: payload.orderNumber,
@@ -157,44 +161,93 @@ export async function saveOrderWithSnapshot(payload: SaveOrderPayload) {
 
 /**
  * Consulta pedido completo com snapshot histórico.
+ * Nunca transforma erro transitório (5xx/timeout do Appwrite) em falso 404 (null).
  */
-export async function getOrderWithDetails(orderId: string) {
+export async function getOrderWithDetails(
+  orderId: string,
+  options?: { preferCache?: boolean }
+) {
+  const cacheState = getGlobalOrdersCacheState();
+  const findCachedMatch = () => {
+    const list = cacheState.cachedOrdersAll;
+    if (!Array.isArray(list) || list.length === 0) return null;
+    const hit = list.find((d: any) => d.$id === orderId || d.order_number === orderId);
+    if (!hit) return null;
+    const overlaid = applyOrderOverlayToDoc(hit);
+    return {
+      order: overlaid,
+      items: Array.isArray(overlaid.items) ? overlaid.items : [],
+      payment: overlaid.payment || null,
+    };
+  };
+
+  if (options?.preferCache) {
+    const cachedHit = findCachedMatch();
+    if (cachedHit) return cachedHit;
+  }
+
   const db = getServerDatabases();
   const dbId = APPWRITE_CONFIG.databaseId;
   const cols = APPWRITE_CONFIG.collections;
 
   try {
-    let orderDoc;
+    let orderDoc: any;
     if (orderId.startsWith("TOT-") || orderId.startsWith("CUST-")) {
-      const searchRes = await db.listDocuments(dbId, cols.orders, [
-        Query.equal("order_number", orderId),
-        Query.limit(1),
-      ]);
+      const searchRes = await withAppwriteRetry(() =>
+        db.listDocuments(dbId, cols.orders, [
+          Query.equal("order_number", orderId),
+          Query.limit(1),
+        ])
+      );
       if (searchRes.total === 0) return null;
       orderDoc = searchRes.documents[0];
     } else {
-      orderDoc = await db.getDocument(dbId, cols.orders, orderId);
+      orderDoc = await withAppwriteRetry(() => db.getDocument(dbId, cols.orders, orderId));
     }
 
-    const itemsRes = await db.listDocuments(dbId, cols.orderItems, [
-      Query.equal("order_id", orderDoc.$id),
-      Query.limit(100),
-    ]);
+    const cachedHit = findCachedMatch();
+    let itemsDocs: any[];
+    let paymentDoc: any;
 
-    const paymentsRes = await db.listDocuments(dbId, cols.payments, [
-      Query.equal("order_id", orderDoc.$id),
-      Query.orderDesc("$createdAt"),
-      Query.limit(1),
-    ]);
+    if (options?.preferCache && cachedHit && Array.isArray(cachedHit.items)) {
+      itemsDocs = cachedHit.items;
+      paymentDoc = cachedHit.payment;
+    } else {
+      const [itemsRes, paymentsRes] = await Promise.all([
+        withAppwriteRetry(() =>
+          db.listDocuments(dbId, cols.orderItems, [
+            Query.equal("order_id", orderDoc.$id),
+            Query.limit(100),
+          ])
+        ),
+        withAppwriteRetry(() =>
+          db.listDocuments(dbId, cols.payments, [
+            Query.equal("order_id", orderDoc.$id),
+            Query.orderDesc("$createdAt"),
+            Query.limit(1),
+          ])
+        ),
+      ]);
+      itemsDocs = itemsRes.documents;
+      paymentDoc = paymentsRes.documents[0] || null;
+    }
 
+    const overlaidOrder = applyOrderOverlayToDoc(orderDoc);
     return {
-      order: orderDoc,
-      items: itemsRes.documents,
-      payment: paymentsRes.documents[0] || null,
+      order: overlaidOrder,
+      items: itemsDocs,
+      payment: paymentDoc,
     };
-  } catch (err) {
-    console.error("Erro ao buscar pedido no Appwrite:", err);
-    return null;
+  } catch (err: any) {
+    if (err?.code === 404 || err?.status === 404 || err?.type === "document_not_found") {
+      return null;
+    }
+    const fallbackCached = findCachedMatch();
+    if (fallbackCached) {
+      return fallbackCached;
+    }
+    console.error("Erro transitório ao buscar pedido no Appwrite:", err?.message || err);
+    throw err;
   }
 }
 
@@ -473,108 +526,255 @@ export async function deleteCatalogItemAdmin(collection: string, docId: string) 
   return res;
 }
 
-let cachedOrdersAll: any[] | null = null;
-let cachedOrdersTimestamp = 0;
-const ORDERS_CACHE_TTL_MS = 2500;
+interface OrderWriteOverlayEntry {
+  docPatch: Record<string, any>;
+  itemsPatch?: any[];
+  updatedAtMs: number;
+}
+
+interface GlobalOrdersCacheState {
+  cachedOrdersAll: any[] | null;
+  cachedOrdersTimestamp: number;
+  inFlightListPromise: Promise<any[]> | null;
+  writeOverlayById: Map<string, OrderWriteOverlayEntry>;
+}
+
+const ORDERS_CACHE_TTL_MS = 8_000;
+const ORDER_WRITE_OVERLAY_TTL_MS = 5 * 60 * 1000; // 5 minutos de autoridade write-through em memória
+
+function getGlobalOrdersCacheState(): GlobalOrdersCacheState {
+  const g = globalThis as unknown as {
+    __totemAppwriteOrdersCacheSingleton?: GlobalOrdersCacheState;
+  };
+  if (!g.__totemAppwriteOrdersCacheSingleton) {
+    g.__totemAppwriteOrdersCacheSingleton = {
+      cachedOrdersAll: null,
+      cachedOrdersTimestamp: 0,
+      inFlightListPromise: null,
+      writeOverlayById: new Map(),
+    };
+  }
+  return g.__totemAppwriteOrdersCacheSingleton;
+}
+
+function isTransientAppwriteError(err: any): boolean {
+  const code = Number(err?.code || err?.status || 0);
+  if (code >= 500 || code === 408 || code === 429) return true;
+  const msg = String(err?.message || "").toLowerCase();
+  return (
+    msg.includes("server error") ||
+    msg.includes("timeout") ||
+    msg.includes("timed out") ||
+    msg.includes("fetch failed") ||
+    msg.includes("econnreset") ||
+    msg.includes("socket")
+  );
+}
+
+async function withAppwriteRetry<T>(
+  fn: () => Promise<T>,
+  retryDelaysMs: number[] = [0, 320, 850]
+): Promise<T> {
+  let lastErr: any;
+  for (let i = 0; i < retryDelaysMs.length; i++) {
+    if (retryDelaysMs[i] > 0) {
+      await new Promise((r) => setTimeout(r, retryDelaysMs[i]));
+    }
+    try {
+      return await fn();
+    } catch (err: any) {
+      lastErr = err;
+      if (!isTransientAppwriteError(err) || i === retryDelaysMs.length - 1) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
+}
+
+function applyOrderOverlayToDoc(orderDoc: any): any {
+  if (!orderDoc || !orderDoc.$id) return orderDoc;
+  const st = getGlobalOrdersCacheState();
+  const entry = st.writeOverlayById.get(String(orderDoc.$id));
+  if (!entry) return orderDoc;
+  if (Date.now() - entry.updatedAtMs > ORDER_WRITE_OVERLAY_TTL_MS) {
+    st.writeOverlayById.delete(String(orderDoc.$id));
+    return orderDoc;
+  }
+  return {
+    ...orderDoc,
+    ...entry.docPatch,
+    ...(entry.itemsPatch ? { items: entry.itemsPatch } : {}),
+  };
+}
+
+function recordOrderWriteThroughOverlay(
+  orderId: string,
+  docPatch: Record<string, any>,
+  itemsPatch?: any[]
+): void {
+  const cleanId = String(orderId || "").trim();
+  if (!cleanId) return;
+  const st = getGlobalOrdersCacheState();
+  const prev = st.writeOverlayById.get(cleanId);
+  const mergedDocPatch = { ...(prev?.docPatch || {}), ...docPatch };
+  st.writeOverlayById.set(cleanId, {
+    docPatch: mergedDocPatch,
+    ...(itemsPatch ? { itemsPatch } : prev?.itemsPatch ? { itemsPatch: prev.itemsPatch } : {}),
+    updatedAtMs: Date.now(),
+  });
+
+  if (Array.isArray(st.cachedOrdersAll)) {
+    st.cachedOrdersAll = st.cachedOrdersAll.map((ord: any) =>
+      ord?.$id === cleanId
+        ? {
+            ...ord,
+            ...mergedDocPatch,
+            ...(itemsPatch ? { items: itemsPatch } : {}),
+          }
+        : ord
+    );
+  }
+}
+
+export function getCachedOrdersAllSnapshot(): any[] | null {
+  const st = getGlobalOrdersCacheState();
+  if (!Array.isArray(st.cachedOrdersAll) || st.cachedOrdersAll.length === 0) return null;
+  return st.cachedOrdersAll.map(applyOrderOverlayToDoc);
+}
 
 export function invalidateOrdersAdminCache() {
-  cachedOrdersAll = null;
-  cachedOrdersTimestamp = 0;
+  const st = getGlobalOrdersCacheState();
+  st.cachedOrdersTimestamp = 0;
 }
 
 /**
  * Lista todos os pedidos para o painel administrativo com seus itens e pagamentos.
- * Otimizado com busca em lote (3 queries totais em vez de 1 + 2*N) para resposta instantânea.
+ * Otimizado com coalescência de requisições concorrentes e overlay write-through imediato.
  */
 export async function listAllOrdersAdmin(statusFilter?: string) {
+  const st = getGlobalOrdersCacheState();
   const isAllQuery = !statusFilter || statusFilter === "all";
   const now = Date.now();
-  if (isAllQuery && cachedOrdersAll && now - cachedOrdersTimestamp < ORDERS_CACHE_TTL_MS) {
-    return cachedOrdersAll;
+  if (
+    isAllQuery &&
+    st.cachedOrdersAll &&
+    now - st.cachedOrdersTimestamp < ORDERS_CACHE_TTL_MS
+  ) {
+    return st.cachedOrdersAll.map(applyOrderOverlayToDoc);
   }
 
-  const db = getServerDatabases();
-  const dbId = APPWRITE_CONFIG.databaseId;
-  const cols = APPWRITE_CONFIG.collections;
-
-  const queries = [Query.orderDesc("$createdAt"), Query.limit(100)];
-  if (statusFilter && statusFilter !== "all") {
-    queries.push(Query.equal("status", statusFilter));
+  if (isAllQuery && st.inFlightListPromise) {
+    const shared = await st.inFlightListPromise;
+    return shared.map(applyOrderOverlayToDoc);
   }
 
-  const ordersRes = await db.listDocuments(dbId, cols.orders, queries);
-  const orderDocs = ordersRes.documents || [];
-  if (orderDocs.length === 0) {
-    if (isAllQuery) {
-      cachedOrdersAll = [];
-      cachedOrdersTimestamp = now;
+  const runFetch = async (): Promise<any[]> => {
+    const db = getServerDatabases();
+    const dbId = APPWRITE_CONFIG.databaseId;
+    const cols = APPWRITE_CONFIG.collections;
+
+    const queries = [Query.orderDesc("$createdAt"), Query.limit(250)];
+    if (statusFilter && statusFilter !== "all") {
+      queries.push(Query.equal("status", statusFilter));
     }
-    return [];
-  }
 
-  const orderIds = orderDocs.map((d: any) => d.$id).filter(Boolean);
+    try {
+      const ordersRes = await withAppwriteRetry(() =>
+        db.listDocuments(dbId, cols.orders, queries)
+      );
+      const orderDocs = ordersRes.documents || [];
+      if (orderDocs.length === 0) {
+        if (isAllQuery) {
+          st.cachedOrdersAll = [];
+          st.cachedOrdersTimestamp = Date.now();
+        }
+        return [];
+      }
 
-  // Busca todos os itens e pagamentos vinculados em lotes de até 80 IDs
-  const idChunks: string[][] = [];
-  for (let i = 0; i < orderIds.length; i += 80) {
-    idChunks.push(orderIds.slice(i, i + 80));
-  }
+      const orderIds = orderDocs.map((d: any) => d.$id).filter(Boolean);
 
-  const [itemBatchResults, paymentBatchResults] = await Promise.all([
-    Promise.all(
-      idChunks.map((chunk) =>
-        db
-          .listDocuments(dbId, cols.orderItems, [
-            Query.equal("order_id", chunk),
-            Query.limit(300),
-          ])
-          .catch(() => ({ documents: [] as any[] }))
-      )
-    ),
-    Promise.all(
-      idChunks.map((chunk) =>
-        db
-          .listDocuments(dbId, cols.payments, [
-            Query.equal("order_id", chunk),
-            Query.orderDesc("$createdAt"),
-            Query.limit(200),
-          ])
-          .catch(() => ({ documents: [] as any[] }))
-      )
-    ),
-  ]);
+      // Busca todos os itens e pagamentos vinculados em lotes de até 80 IDs
+      const idChunks: string[][] = [];
+      for (let i = 0; i < orderIds.length; i += 80) {
+        idChunks.push(orderIds.slice(i, i + 80));
+      }
 
-  const allItemsRes = { documents: itemBatchResults.flatMap((r) => r.documents || []) };
-  const allPaymentsRes = { documents: paymentBatchResults.flatMap((r) => r.documents || []) };
+      const [itemBatchResults, paymentBatchResults] = await Promise.all([
+        Promise.all(
+          idChunks.map((chunk) =>
+            db
+              .listDocuments(dbId, cols.orderItems, [
+                Query.equal("order_id", chunk),
+                Query.limit(300),
+              ])
+              .catch(() => ({ documents: [] as any[] }))
+          )
+        ),
+        Promise.all(
+          idChunks.map((chunk) =>
+            db
+              .listDocuments(dbId, cols.payments, [
+                Query.equal("order_id", chunk),
+                Query.orderDesc("$createdAt"),
+                Query.limit(200),
+              ])
+              .catch(() => ({ documents: [] as any[] }))
+          )
+        ),
+      ]);
 
-  const itemsByOrderId = new Map<string, any[]>();
-  for (const itemDoc of allItemsRes.documents) {
-    const oid = itemDoc.order_id;
-    if (!oid) continue;
-    const list = itemsByOrderId.get(oid) || [];
-    list.push(itemDoc);
-    itemsByOrderId.set(oid, list);
-  }
+      const allItemsRes = { documents: itemBatchResults.flatMap((r) => r.documents || []) };
+      const allPaymentsRes = {
+        documents: paymentBatchResults.flatMap((r) => r.documents || []),
+      };
 
-  const latestPaymentByOrderId = new Map<string, any>();
-  for (const payDoc of allPaymentsRes.documents) {
-    const oid = payDoc.order_id;
-    if (!oid || latestPaymentByOrderId.has(oid)) continue;
-    latestPaymentByOrderId.set(oid, payDoc);
-  }
+      const itemsByOrderId = new Map<string, any[]>();
+      for (const itemDoc of allItemsRes.documents) {
+        const oid = itemDoc.order_id;
+        if (!oid) continue;
+        const list = itemsByOrderId.get(oid) || [];
+        list.push(itemDoc);
+        itemsByOrderId.set(oid, list);
+      }
 
-  const enrichedOrders = orderDocs.map((orderDoc: any) => ({
-    ...orderDoc,
-    items: itemsByOrderId.get(orderDoc.$id) || [],
-    payment: latestPaymentByOrderId.get(orderDoc.$id) || null,
-  }));
+      const latestPaymentByOrderId = new Map<string, any>();
+      for (const payDoc of allPaymentsRes.documents) {
+        const oid = payDoc.order_id;
+        if (!oid || latestPaymentByOrderId.has(oid)) continue;
+        latestPaymentByOrderId.set(oid, payDoc);
+      }
+
+      const enrichedOrders = orderDocs.map((orderDoc: any) =>
+        applyOrderOverlayToDoc({
+          ...orderDoc,
+          items: itemsByOrderId.get(orderDoc.$id) || [],
+          payment: latestPaymentByOrderId.get(orderDoc.$id) || null,
+        })
+      );
+
+      if (isAllQuery) {
+        st.cachedOrdersAll = enrichedOrders;
+        st.cachedOrdersTimestamp = Date.now();
+      }
+
+      return enrichedOrders;
+    } catch (err) {
+      if (isAllQuery && Array.isArray(st.cachedOrdersAll)) {
+        return st.cachedOrdersAll.map(applyOrderOverlayToDoc);
+      }
+      throw err;
+    }
+  };
 
   if (isAllQuery) {
-    cachedOrdersAll = enrichedOrders;
-    cachedOrdersTimestamp = Date.now();
+    st.inFlightListPromise = runFetch().finally(() => {
+      st.inFlightListPromise = null;
+    });
+    return st.inFlightListPromise;
   }
 
-  return enrichedOrders;
+  return runFetch();
 }
 
 /**
@@ -669,14 +869,41 @@ export async function updateOrderAdmin(orderId: string, payload: AdminOrderUpdat
         : payload.manufacturing_sheet_json;
   }
 
-  const updatedOrder = await db.updateDocument(dbId, cols.orders, orderId, docUpdates);
+  // Aplica imediatamente em memória (write-through) para que todas as telas vejam a mudança sem janela de leitura antiga
+  recordOrderWriteThroughOverlay(orderId, docUpdates, payload.items);
+
+  let updatedOrder: any;
+  try {
+    updatedOrder = await withAppwriteRetry(() =>
+      db.updateDocument(dbId, cols.orders, orderId, docUpdates)
+    );
+  } catch (err: any) {
+    if (isTransientAppwriteError(err)) {
+      // Mantém o estado write-through visível em tempo real e conclui a persistência em background assim que o worker liberar
+      void (async () => {
+        for (const delay of [2000, 5000, 12000]) {
+          await new Promise((r) => setTimeout(r, delay));
+          try {
+            await db.updateDocument(dbId, cols.orders, orderId, docUpdates);
+            return;
+          } catch {}
+        }
+      })();
+      updatedOrder = { $id: orderId, ...docUpdates };
+    } else {
+      getGlobalOrdersCacheState().writeOverlayById.delete(String(orderId));
+      throw err;
+    }
+  }
 
   // Atualiza itens vinculados se enviados
   if (Array.isArray(payload.items)) {
-    const existingItemsRes = await db.listDocuments(dbId, cols.orderItems, [
-      Query.equal("order_id", orderId),
-      Query.limit(100),
-    ]);
+    const existingItemsRes = await withAppwriteRetry(() =>
+      db.listDocuments(dbId, cols.orderItems, [
+        Query.equal("order_id", orderId),
+        Query.limit(100),
+      ])
+    );
     const existingIds = new Set(existingItemsRes.documents.map((d: any) => d.$id));
     const incomingIds = new Set(payload.items.map((i) => i.$id).filter(Boolean));
 
@@ -690,6 +917,7 @@ export async function updateOrderAdmin(orderId: string, payload: AdminOrderUpdat
     }
 
     // Atualiza ou cria itens
+    const persistedItems: any[] = [];
     for (const item of payload.items) {
       const itemData = {
         order_id: orderId,
@@ -703,35 +931,48 @@ export async function updateOrderAdmin(orderId: string, payload: AdminOrderUpdat
         subtotal_cents: Number(item.subtotal_cents) || 0,
       };
       if (item.$id && existingIds.has(item.$id)) {
-        await db.updateDocument(dbId, cols.orderItems, item.$id, itemData);
+        const savedIt = await withAppwriteRetry(() =>
+          db.updateDocument(dbId, cols.orderItems, item.$id!, itemData)
+        );
+        persistedItems.push(savedIt);
       } else {
-        await db.createDocument(dbId, cols.orderItems, ID.unique(), itemData);
+        const savedIt = await withAppwriteRetry(() =>
+          db.createDocument(dbId, cols.orderItems, ID.unique(), itemData)
+        );
+        persistedItems.push(savedIt);
       }
     }
+    recordOrderWriteThroughOverlay(orderId, docUpdates, persistedItems);
   }
 
-  // Sincroniza pagamento se status ou valor total mudou
-  try {
-    const paymentsRes = await db.listDocuments(dbId, cols.payments, [
-      Query.equal("order_id", orderId),
-      Query.limit(10),
-    ]);
-    if (paymentsRes.documents.length > 0) {
-      const paymentDoc = paymentsRes.documents[0];
-      const payUpdates: Record<string, any> = {};
-      if (payload.total_cents !== undefined) payUpdates.amount_cents = payload.total_cents;
-      if (payload.payment_method !== undefined) payUpdates.payment_method = payload.payment_method;
-      if (payload.status === "paid" && paymentDoc.status !== "paid") {
-        payUpdates.status = "paid";
-        payUpdates.paid_at = new Date().toISOString();
+  // Sincroniza pagamento APENAS se valor total, método ou transição explícita para 'paid' foi solicitada
+  if (
+    payload.total_cents !== undefined ||
+    payload.payment_method !== undefined ||
+    payload.status === "paid"
+  ) {
+    try {
+      const paymentsRes = await db.listDocuments(dbId, cols.payments, [
+        Query.equal("order_id", orderId),
+        Query.limit(10),
+      ]);
+      if (paymentsRes.documents.length > 0) {
+        const paymentDoc = paymentsRes.documents[0];
+        const payUpdates: Record<string, any> = {};
+        if (payload.total_cents !== undefined) payUpdates.amount_cents = payload.total_cents;
+        if (payload.payment_method !== undefined)
+          payUpdates.payment_method = payload.payment_method;
+        if (payload.status === "paid" && paymentDoc.status !== "paid") {
+          payUpdates.status = "paid";
+          payUpdates.paid_at = new Date().toISOString();
+        }
+        if (Object.keys(payUpdates).length > 0) {
+          await db.updateDocument(dbId, cols.payments, paymentDoc.$id, payUpdates);
+        }
       }
-      if (Object.keys(payUpdates).length > 0) {
-        await db.updateDocument(dbId, cols.payments, paymentDoc.$id, payUpdates);
-      }
-    }
-  } catch {}
+    } catch {}
+  }
 
-  invalidateOrdersAdminCache();
   return updatedOrder;
 }
 
@@ -771,6 +1012,11 @@ export async function deleteOrderAdmin(orderId: string) {
 
   // 3. Excluir o documento principal do pedido
   await db.deleteDocument(dbId, cols.orders, orderId);
+  const st = getGlobalOrdersCacheState();
+  st.writeOverlayById.delete(String(orderId));
+  if (Array.isArray(st.cachedOrdersAll)) {
+    st.cachedOrdersAll = st.cachedOrdersAll.filter((o: any) => o?.$id !== orderId);
+  }
   invalidateOrdersAdminCache();
   return { deleted: true, orderId };
 }

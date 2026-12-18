@@ -1293,14 +1293,25 @@ export async function reorderProductionColumnAndOdoo(params: {
       },
     });
 
+    const statusUpdateForReorder = stageReallyChanged
+      ? buildStatusUpdateForProductionStage(match, params.stageKey, activeCols)
+      : null;
     const budgeted = serializeDeliveryAddressWithBudget(mergedAddr);
     if (match.$id && !String(match.$id).startsWith("ord_")) {
       appwriteWrites.push(
-        updateOrderAdmin(match.$id, { delivery_address_json: budgeted.json }).catch(() => {})
+        updateOrderAdmin(match.$id, {
+          ...(statusUpdateForReorder && statusUpdateForReorder.nextStatus !== match.status
+            ? { status: statusUpdateForReorder.nextStatus }
+            : {}),
+          delivery_address_json: budgeted.json,
+        })
       );
     }
     if (match.order_number || match.orderNumber) {
       updateLocalOrderAdmin(String(match.order_number || match.orderNumber), {
+        ...(statusUpdateForReorder && statusUpdateForReorder.nextStatus !== match.status
+          ? { status: statusUpdateForReorder.nextStatus as any }
+          : {}),
         deliveryAddress: budgeted.object as any,
       });
     }

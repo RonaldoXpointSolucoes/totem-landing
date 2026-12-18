@@ -9,8 +9,9 @@ import { logEcosystemEvent, queryEcosystemLogs } from "@/lib/logging/ecosystemLo
 import { ProductionAuditEntry, ProductionAuditScope } from "./productionAudit";
 
 export const PRODUCTION_AUDIT_DOC_ID = "production_audit_logs_v1";
-const MAX_BOARD_AUDIT_LOGS = 400;
-const AUDIT_CACHE_TTL_MS = 10_000;
+const MAX_BOARD_AUDIT_LOGS = 160;
+const MAX_AUDIT_JSON_CHARS = 58_000; // Margem segura abaixo do limite 65.535 chars do Appwrite
+const AUDIT_CACHE_TTL_MS = 30_000;
 
 let cachedBoardAuditLogs: ProductionAuditEntry[] | null = null;
 let cachedBoardAuditAtMs = 0;
@@ -96,14 +97,29 @@ export async function appendProductionAuditLogs(entries: ProductionAuditEntry[])
     } catch {}
   }
 
-  // 2. Persiste na coleção `app_settings` do Appwrite (imune a redeploys do Coolify)
+  // 2. Persiste na coleção `app_settings` do Appwrite (imune a redeploys do Coolify e limitado a <= 58k chars)
   try {
-    const existing = await loadProductionBoardAuditLogs({ forceRefresh: true });
+    const existing = await loadProductionBoardAuditLogs({
+      forceRefresh: cachedBoardAuditLogs === null,
+    });
     const seen = new Set(existing.map((e) => e.id));
     const fresh = entries.filter((e) => !seen.has(e.id));
     if (fresh.length === 0) return;
 
     const merged = [...fresh, ...existing].slice(0, MAX_BOARD_AUDIT_LOGS);
+    const nowIso = new Date().toISOString();
+    let payloadStr = JSON.stringify({
+      updatedAt: nowIso,
+      entries: merged,
+    });
+    while (payloadStr.length > MAX_AUDIT_JSON_CHARS && merged.length > 15) {
+      merged.splice(Math.max(10, merged.length - 15), 15);
+      payloadStr = JSON.stringify({
+        updatedAt: nowIso,
+        entries: merged,
+      });
+    }
+
     cachedBoardAuditLogs = merged;
     cachedBoardAuditAtMs = Date.now();
 
@@ -112,15 +128,10 @@ export async function appendProductionAuditLogs(entries: ProductionAuditEntry[])
     if (!ready) return;
 
     const db = getServerDatabases();
-    const payloadStr = JSON.stringify({
-      updatedAt: new Date().toISOString(),
-      entries: merged,
-    });
-
     const auditPayload = {
       key: PRODUCTION_AUDIT_DOC_ID,
       value_json: payloadStr,
-      updated_at: new Date().toISOString(),
+      updated_at: nowIso,
     };
 
     try {

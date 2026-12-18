@@ -77,8 +77,8 @@ export async function GET(req: Request) {
 
     const [{ allConsolidated }, workshopConfig, userPreferences] = await Promise.all([
       loadConsolidatedOrders(),
-      loadProductionWorkshopConfig({ forceRefresh: true }).catch(() => null),
-      loadProductionUserPreferences(session.userKey, { forceRefresh: true }).catch(() => ({
+      loadProductionWorkshopConfig().catch(() => null),
+      loadProductionUserPreferences(session.userKey).catch(() => ({
         collapsedColumns: {},
         updatedAt: new Date(0).toISOString(),
       })),

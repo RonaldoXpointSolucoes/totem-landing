@@ -173,7 +173,11 @@ export interface ProductionKanbanBoardProps {
     nextBoardTitle?: string
   ) => Promise<void>;
   onDeleteColumn?: (key: string, moveToStageKey?: string) => Promise<void>;
-  onToggleColumnCollapsed?: (key: string, collapsed: boolean) => Promise<void>;
+  onToggleColumnCollapsed?: (
+    key: string,
+    collapsed: boolean,
+    fullCollapsedMap?: Record<string, boolean>
+  ) => Promise<void>;
   isSyncingOdoo?: boolean;
   onSyncOdoo?: () => Promise<void>;
   onReorderColumn?: (
@@ -442,6 +446,10 @@ export function ProductionKanbanBoard({
     }
     return initial;
   });
+  const collapsedColumnsRef = useRef<Record<string, boolean>>(collapsedColumns);
+  collapsedColumnsRef.current = collapsedColumns;
+  const lastLocalCollapseAtRef = useRef<number>(0);
+  const lastHydratedUserKeyRef = useRef<string>(userKey);
   const [mobileActiveStage, setMobileActiveStage] = useState<ProductionStageKey>("pre_production");
   const [columnSortBy, setColumnSortBy] = useState<
     Record<string, "odoo_order" | "today_first" | "fifo" | "newest" | "urgent_first">
@@ -581,8 +589,17 @@ export function ProductionKanbanBoard({
     } catch {}
   }, []);
 
-  // Sincroniza exclusivamente as dobras salvas para o login atual (`userKey`), sem misturar com outros usuários
+  // Sincroniza exclusivamente as dobras salvas para o login atual (`userKey`), sem nunca reverter clique local recente
   useEffect(() => {
+    const userSwitched = lastHydratedUserKeyRef.current !== userKey;
+    if (userSwitched) {
+      lastHydratedUserKeyRef.current = userKey;
+      lastLocalCollapseAtRef.current = 0;
+    } else if (Date.now() - lastLocalCollapseAtRef.current < 20_000) {
+      // Protege ação local recente contra qualquer atualização tardia de props
+      return;
+    }
+
     let resolved: Record<string, boolean> = {};
     if (userCollapsedColumns && Object.keys(userCollapsedColumns).length > 0) {
       resolved = { ...userCollapsedColumns };
@@ -595,6 +612,19 @@ export function ProductionKanbanBoard({
         }
       } catch {}
     }
+
+    const prevMap = collapsedColumnsRef.current;
+    const allKeys = new Set([...Object.keys(prevMap), ...Object.keys(resolved)]);
+    let changed = false;
+    for (const k of allKeys) {
+      if (Boolean(prevMap[k]) !== Boolean(resolved[k])) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed && !userSwitched) return;
+
+    collapsedColumnsRef.current = resolved;
     setCollapsedColumns(resolved);
     try {
       localStorage.setItem(userCollapsedStorageKey, JSON.stringify(resolved));
@@ -602,15 +632,15 @@ export function ProductionKanbanBoard({
   }, [userKey, userCollapsedColumns, userCollapsedStorageKey]);
 
   const setColumnCollapsedPersisted = (colKey: string, nextCollapsed: boolean) => {
-    setCollapsedColumns((prev) => {
-      const next = { ...prev, [colKey]: nextCollapsed };
-      try {
-        localStorage.setItem(userCollapsedStorageKey, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
+    lastLocalCollapseAtRef.current = Date.now();
+    const nextMap = { ...collapsedColumnsRef.current, [colKey]: nextCollapsed };
+    collapsedColumnsRef.current = nextMap;
+    setCollapsedColumns(nextMap);
+    try {
+      localStorage.setItem(userCollapsedStorageKey, JSON.stringify(nextMap));
+    } catch {}
     if (onToggleColumnCollapsed) {
-      void onToggleColumnCollapsed(colKey, nextCollapsed);
+      void onToggleColumnCollapsed(colKey, nextCollapsed, nextMap);
     }
   };
 
@@ -1047,10 +1077,30 @@ export function ProductionKanbanBoard({
     );
     const fullOrderedIds = [...withoutSource, ...hiddenSameStageIds];
 
+    // Se o usuário arrastou manualmente acima/abaixo de um card com faixa de status diferente, muda para ordem manual da fila ("odoo_order")
+    const movedOpRank = extractOrderCardOperationalStatus(sourceOrder).statusDef?.sortRank ?? 50;
+    const neighborBefore = targetIdx > 0 ? colOrders.find((o) => o.$id === withoutSource[targetIdx - 1]) : null;
+    const neighborAfter =
+      targetIdx < withoutSource.length - 1
+        ? colOrders.find((o) => o.$id === withoutSource[targetIdx + 1])
+        : null;
+    const beforeRank = neighborBefore
+      ? extractOrderCardOperationalStatus(neighborBefore).statusDef?.sortRank ?? 50
+      : null;
+    const afterRank = neighborAfter
+      ? extractOrderCardOperationalStatus(neighborAfter).statusDef?.sortRank ?? 50
+      : null;
+    const crossesStatusRank =
+      (beforeRank !== null && movedOpRank < beforeRank) ||
+      (afterRank !== null && movedOpRank > afterRank);
+
     setColumnSortBy((prev) => {
       const cur = prev[stageKey];
+      if (crossesStatusRank && (!cur || cur === "today_first")) {
+        return { ...prev, [stageKey]: "odoo_order" };
+      }
       if (!cur || cur === "today_first" || cur === "odoo_order") return prev;
-      return { ...prev, [stageKey]: "today_first" };
+      return { ...prev, [stageKey]: "odoo_order" };
     });
 
     if (onReorderColumn) {
@@ -1373,10 +1423,23 @@ export function ProductionKanbanBoard({
     const nextIds = [...ids];
     const [item] = nextIds.splice(idx, 1);
     nextIds.splice(nextIdx, 0, item);
+    const movedOrd = colOrders[idx];
+    const swappedNeighbor = colOrders[nextIdx];
+    const movedOpRank = movedOrd
+      ? extractOrderCardOperationalStatus(movedOrd).statusDef?.sortRank ?? 50
+      : 50;
+    const neighborOpRank = swappedNeighbor
+      ? extractOrderCardOperationalStatus(swappedNeighbor).statusDef?.sortRank ?? 50
+      : 50;
+    const crossesStatusRank = movedOpRank !== neighborOpRank;
+
     setColumnSortBy((prev) => {
       const cur = prev[stageKey];
+      if (crossesStatusRank && (!cur || cur === "today_first")) {
+        return { ...prev, [stageKey]: "odoo_order" };
+      }
       if (!cur || cur === "today_first" || cur === "odoo_order") return prev;
-      return { ...prev, [stageKey]: "today_first" };
+      return { ...prev, [stageKey]: "odoo_order" };
     });
     await onReorderColumn(stageKey, nextIds);
   };

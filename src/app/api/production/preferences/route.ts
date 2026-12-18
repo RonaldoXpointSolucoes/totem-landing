@@ -42,6 +42,9 @@ export async function PATCH(req: Request) {
 
     if (body?.collapsedColumns && typeof body.collapsedColumns === "object") {
       patch.collapsedColumns = body.collapsedColumns;
+      if (body?.replaceCollapsedColumns === true) {
+        patch.replaceCollapsedColumns = true;
+      }
     } else if (typeof body?.columnKey === "string" && typeof body?.collapsed === "boolean") {
       patch.collapsedColumns = { [body.columnKey]: body.collapsed };
     }

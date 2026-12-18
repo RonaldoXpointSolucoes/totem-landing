@@ -560,40 +560,30 @@ export function resolveOrderProductionStage(
     return findColumnByKeyOrLinkedStatus(activeCols, ["design"], "awaiting_custom_analysis");
   }
 
+  // Se o pedido pago já possui uma coluna explícita válida definida no Kanban, ela é 100% autoritativa
+  if (explicitCol) {
+    return explicitCol.key;
+  }
+
   if (status === "paid") {
-    if (explicitCol && (!explicitCol.linkedOrderStatus || explicitCol.linkedOrderStatus === "paid")) {
-      return explicitCol.key;
-    }
     return findColumnByKeyOrLinkedStatus(activeCols, ["pre_production", "design"], "paid");
   }
 
   if (status === "in_production") {
-    if (explicitCol && explicitCol.linkedOrderStatus === "in_production") {
-      return explicitCol.key;
-    }
     return findColumnByKeyOrLinkedStatus(activeCols, ["in_production"], "in_production");
   }
 
   if (status === "ready") {
-    if (explicitCol && explicitCol.linkedOrderStatus === "ready") {
-      return explicitCol.key;
-    }
-    if (explicitStage === "ready_pickup" || explicitStage === "ready_collection") {
-      return findColumnByKeyOrLinkedStatus(activeCols, [explicitStage], "ready");
-    }
     return isFactoryPickupShipping(order)
       ? findColumnByKeyOrLinkedStatus(activeCols, ["ready_pickup", "ready_collection"], "ready")
       : findColumnByKeyOrLinkedStatus(activeCols, ["ready_collection", "ready_pickup"], "ready");
   }
 
   if (status === "shipped" || status === "delivered") {
-    if (explicitCol && (explicitCol.linkedOrderStatus === "shipped" || explicitCol.linkedOrderStatus === "delivered")) {
-      return explicitCol.key;
-    }
     return findColumnByKeyOrLinkedStatus(activeCols, ["dispatched"], "shipped");
   }
 
-  return explicitCol?.key || findColumnByKeyOrLinkedStatus(activeCols, ["pre_production"], "paid");
+  return findColumnByKeyOrLinkedStatus(activeCols, ["pre_production"], "paid");
 }
 
 /**
@@ -614,7 +604,7 @@ export function validateProductionTransition(
   }
 
   const paid = isOrderPaymentConfirmed(order);
-  if (!paid && !isFactoryHiddenStage(targetStage)) {
+  if (!paid && targetStage !== "design" && !isFactoryHiddenStage(targetStage)) {
     return {
       ok: false,
       statusCode: 409,

@@ -74,6 +74,13 @@ export default function ProductionPwaPage() {
   const [currentUsername, setCurrentUsername] = useState<string>("bancada");
   const [workshopUsers, setWorkshopUsers] = useState<ProductionWorkshopUserPublic[]>([]);
   const [userCollapsedColumns, setUserCollapsedColumns] = useState<Record<string, boolean>>({});
+  const userCollapsedColumnsRef = useRef<Record<string, boolean>>({});
+  userCollapsedColumnsRef.current = userCollapsedColumns;
+  const hasHydratedPrefsOnceRef = useRef<boolean>(false);
+  const prefsMutationSeqRef = useRef<number>(0);
+  const prefsInFlightCountRef = useRef<number>(0);
+  const lastLocalPrefsMutatedAtMsRef = useRef<number>(0);
+  const lastFocusSyncAtMsRef = useRef<number>(0);
   const [showUsersModal, setShowUsersModal] = useState(false);
 
   const [boardTitle, setBoardTitle] = useState("Linha de Produção — Marcenaria CNC");
@@ -355,34 +362,74 @@ export default function ProductionPwaPage() {
           }
         }
       }
-      setCanOpenAdmin(Boolean(json.canOpenAdmin));
-      if (json.userKey) setUserKey(String(json.userKey));
-      if (json.username) setCurrentUsername(String(json.username));
-      if (json.operatorLabel) setOperatorName(String(json.operatorLabel));
-      if (Array.isArray(json.workshopUsers)) setWorkshopUsers(json.workshopUsers);
-      if (json.userPreferences?.collapsedColumns) {
-        setUserCollapsedColumns(json.userPreferences.collapsedColumns);
+      setCanOpenAdmin((prev) => (prev === Boolean(json.canOpenAdmin) ? prev : Boolean(json.canOpenAdmin)));
+      if (json.userKey && String(json.userKey) !== userKeyRef.current) {
+        setUserKey(String(json.userKey));
+      }
+      if (json.username) {
+        const nextUname = String(json.username);
+        setCurrentUsername((prev) => (prev === nextUname ? prev : nextUname));
+      }
+      if (json.operatorLabel) {
+        const nextOpLabel = String(json.operatorLabel);
+        setOperatorName((prev) => (prev === nextOpLabel ? prev : nextOpLabel));
+      }
+      if (Array.isArray(json.workshopUsers)) {
+        const incomingUsers: ProductionWorkshopUserPublic[] = json.workshopUsers;
+        setWorkshopUsers((prev) =>
+          JSON.stringify(prev) === JSON.stringify(incomingUsers) ? prev : incomingUsers
+        );
+      }
+      // Hidrata dobras do usuário APENAS no carregamento inicial (ou troca de login), NUNCA sobrescrevendo a tela em polls silenciosos
+      if (
+        json.userPreferences?.collapsedColumns &&
+        !hasHydratedPrefsOnceRef.current &&
+        prefsInFlightCountRef.current === 0 &&
+        Date.now() - lastLocalPrefsMutatedAtMsRef.current > 15_000
+      ) {
+        hasHydratedPrefsOnceRef.current = true;
+        const incomingCollapsed = json.userPreferences.collapsedColumns;
+        userCollapsedColumnsRef.current = incomingCollapsed;
+        setUserCollapsedColumns(incomingCollapsed);
       }
       const nextBoardTitle = json.boardTitle || boardTitle;
-      if (json.boardTitle) setBoardTitle(json.boardTitle);
+      if (json.boardTitle && json.boardTitle !== boardTitle) {
+        setBoardTitle(json.boardTitle);
+      }
       const nextCols =
         Array.isArray(json.columns) && json.columns.length > 0
           ? filterFactoryVisibleColumns(json.columns)
           : columns;
-      if (Array.isArray(json.columns) && json.columns.length > 0) {
-        setColumns(nextCols);
+      if (
+        Array.isArray(json.columns) &&
+        json.columns.length > 0 &&
+        inFlightMutationsRef.current === 0
+      ) {
+        setColumns((prev) =>
+          JSON.stringify(prev) === JSON.stringify(nextCols) ? prev : nextCols
+        );
       }
       const nextTeam = Array.isArray(json.teamMembers) ? json.teamMembers : teamMembers;
       if (Array.isArray(json.teamMembers)) {
-        setTeamMembers(json.teamMembers);
+        setTeamMembers((prev) =>
+          JSON.stringify(prev) === JSON.stringify(nextTeam) ? prev : nextTeam
+        );
       }
       const nextLibrary: CutFileLibraryItem[] = Array.isArray(json.cutFileLibrary)
         ? json.cutFileLibrary
         : cutFileLibrary;
       if (Array.isArray(json.cutFileLibrary)) {
-        setCutFileLibrary(json.cutFileLibrary);
+        setCutFileLibrary((prev) =>
+          prev.length === nextLibrary.length &&
+          (prev[0]?.updatedAt || "") === (nextLibrary[0]?.updatedAt || "")
+            ? prev
+            : nextLibrary
+        );
       }
-      if (typeof json.deliveredCount === "number") setDeliveredCount(json.deliveredCount);
+      if (typeof json.deliveredCount === "number") {
+        const nextDeliv = json.deliveredCount;
+        setDeliveredCount((prev) => (prev === nextDeliv ? prev : nextDeliv));
+      }
 
       if (knownIdsRef.current.size > 0 && list.length > 0 && soundEnabled) {
         const brandNew = list.filter((o) => o.$id && !knownIdsRef.current.has(o.$id));
@@ -529,6 +576,8 @@ export default function ProductionPwaPage() {
           if (data.username) setCurrentUsername(String(data.username));
           if (data.operatorLabel) setOperatorName(String(data.operatorLabel));
           if (data.userPreferences?.collapsedColumns) {
+            hasHydratedPrefsOnceRef.current = true;
+            userCollapsedColumnsRef.current = data.userPreferences.collapsedColumns;
             setUserCollapsedColumns(data.userPreferences.collapsedColumns);
           }
           if (data.boardTitle) setBoardTitle(data.boardTitle);
@@ -641,7 +690,15 @@ export default function ProductionPwaPage() {
     connectSse();
 
     const onVisibilityOrFocus = () => {
-      if (document.visibilityState === "visible" && navigator.onLine) {
+      const now = Date.now();
+      if (
+        document.visibilityState === "visible" &&
+        navigator.onLine &&
+        inFlightMutationsRef.current === 0 &&
+        prefsInFlightCountRef.current === 0 &&
+        now - lastFocusSyncAtMsRef.current > 12_000
+      ) {
+        lastFocusSyncAtMsRef.current = now;
         void loadProductionOrders({ silent: true });
       }
     };
@@ -652,11 +709,12 @@ export default function ProductionPwaPage() {
       if (
         document.visibilityState === "visible" &&
         navigator.onLine &&
-        inFlightMutationsRef.current === 0
+        inFlightMutationsRef.current === 0 &&
+        prefsInFlightCountRef.current === 0
       ) {
         void loadProductionOrders({ silent: true });
       }
-    }, 10000);
+    }, 20000);
 
     // Heartbeat de sincronismo automático com o Odoo a cada 10 minutos (coalescido no servidor)
     const odooAutoTimer = setInterval(() => {
@@ -741,7 +799,10 @@ export default function ProductionPwaPage() {
     if (json.username) setCurrentUsername(String(json.username));
     const displayOp = String(json.operatorLabel || operatorName || "Marcenaria CNC");
     setOperatorName(displayOp);
-    setUserCollapsedColumns(json.userPreferences?.collapsedColumns || {});
+    const nextPrefs = json.userPreferences?.collapsedColumns || {};
+    hasHydratedPrefsOnceRef.current = true;
+    userCollapsedColumnsRef.current = nextPrefs;
+    setUserCollapsedColumns(nextPrefs);
     if (Array.isArray(json.profiles)) setWorkshopUsers(json.profiles);
     try {
       localStorage.setItem(OPERATOR_STORAGE_KEY, displayOp);
@@ -926,7 +987,7 @@ export default function ProductionPwaPage() {
       return nextList;
     });
 
-    const retryDelaysMs = [0, 900, 2200];
+    const retryDelaysMs = [0, 700, 1800, 3500];
     let lastBusinessError: { status: number; message: string } | null = null;
     let succeededOrder: SanitizedProductionOrder | null = null;
 
@@ -951,8 +1012,8 @@ export default function ProductionPwaPage() {
             lastBusinessError = null;
             break;
           }
-          // Erro de regra de negócio (400/403/404/409, ex: orçamento não pago) não deve ficar em loop de retry
-          if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+          // APENAS bloqueio explícito de regra comercial (403/409: orçamento ainda não pago) reverte o movimento; 404/408/429/5xx retentam sem perder a ação
+          if (res.status === 403 || res.status === 409) {
             lastBusinessError = {
               status: res.status,
               message: json.error || "Não foi possível mover este card.",
@@ -969,11 +1030,21 @@ export default function ProductionPwaPage() {
         removePendingMoveFromStorage(orderId);
         if (previousStageBeforeMove) {
           const rollbackStage = previousStageBeforeMove;
-          setOrders((curr) =>
-            curr.map((o) =>
+          setOrders((curr) => {
+            const rolledBack = curr.map((o) =>
               o.$id === orderId ? { ...o, production_stage: rollbackStage } : o
-            )
-          );
+            );
+            signatureRef.current = computeSignature(
+              rolledBack,
+              deliveredCount,
+              includeDelivered,
+              columns,
+              boardTitle,
+              teamMembers,
+              cutFileLibrary
+            );
+            return rolledBack;
+          });
         }
         setFeedbackMsg({
           type: "error",
@@ -1414,61 +1485,101 @@ export default function ProductionPwaPage() {
     nextBoardTitle?: string
   ) => {
     mutationEpochRef.current += 1;
-    const res = await fetch("/api/production/columns", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        columns: nextColumns,
-        ...(typeof nextBoardTitle === "string" && nextBoardTitle.trim()
-          ? { boardTitle: nextBoardTitle.trim() }
-          : {}),
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok || !json.ok) {
-      const msg = json.error || "Não foi possível salvar a configuração das listas.";
-      setFeedbackMsg({ type: "error", text: msg });
-      setTimeout(() => setFeedbackMsg(null), 5000);
-      throw new Error(msg);
+    inFlightMutationsRef.current += 1;
+    const prevColumnsSnapshot = columns;
+    const prevTitleSnapshot = boardTitle;
+    setColumns(nextColumns);
+    if (typeof nextBoardTitle === "string" && nextBoardTitle.trim()) {
+      setBoardTitle(nextBoardTitle.trim());
     }
-    mutationEpochRef.current += 1;
-    const appliedCols =
-      Array.isArray(json.columns) && json.columns.length > 0 ? json.columns : nextColumns;
-    setColumns(appliedCols);
-    const appliedTitle = json.boardTitle || nextBoardTitle || boardTitle;
-    if (json.boardTitle) setBoardTitle(json.boardTitle);
-    signatureRef.current = computeSignature(
-      orders,
-      deliveredCount,
-      includeDelivered,
-      appliedCols,
-      appliedTitle,
-      teamMembers
-    );
-    setFeedbackMsg({
-      type: "ok",
-      text: `✅ Estrutura atualizada (${appliedCols.length} listas salvas).`,
-    });
-    setTimeout(() => setFeedbackMsg(null), 3500);
+    try {
+      const res = await fetch("/api/production/columns", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          columns: nextColumns,
+          ...(typeof nextBoardTitle === "string" && nextBoardTitle.trim()
+            ? { boardTitle: nextBoardTitle.trim() }
+            : {}),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setColumns(prevColumnsSnapshot);
+        setBoardTitle(prevTitleSnapshot);
+        const msg = json.error || "Não foi possível salvar a configuração das listas.";
+        setFeedbackMsg({ type: "error", text: msg });
+        setTimeout(() => setFeedbackMsg(null), 5000);
+        throw new Error(msg);
+      }
+      mutationEpochRef.current += 1;
+      const appliedCols =
+        Array.isArray(json.columns) && json.columns.length > 0
+          ? filterFactoryVisibleColumns(json.columns)
+          : nextColumns;
+      setColumns(appliedCols);
+      const appliedTitle = json.boardTitle || nextBoardTitle || boardTitle;
+      if (json.boardTitle) setBoardTitle(json.boardTitle);
+      signatureRef.current = computeSignature(
+        orders,
+        deliveredCount,
+        includeDelivered,
+        appliedCols,
+        appliedTitle,
+        teamMembers,
+        cutFileLibrary
+      );
+      setFeedbackMsg({
+        type: "ok",
+        text: `✅ Estrutura atualizada (${appliedCols.length} listas salvas).`,
+      });
+      setTimeout(() => setFeedbackMsg(null), 3500);
+    } finally {
+      inFlightMutationsRef.current = Math.max(0, inFlightMutationsRef.current - 1);
+    }
   };
 
   const handleToggleColumnCollapsed = async (
     colKey: string,
-    collapsed: boolean
+    collapsed: boolean,
+    fullCollapsedMap?: Record<string, boolean>
   ) => {
-    // Salva exclusivamente nas preferências do login atual (nunca altera a visualização dos outros usuários)
-    setUserCollapsedColumns((prev) => ({ ...prev, [colKey]: collapsed }));
+    // Salva exclusivamente nas preferências do login atual com mapa completo autoritativo (zero risco de reversão após 5-7s)
+    const nextMap: Record<string, boolean> = fullCollapsedMap
+      ? { ...fullCollapsedMap }
+      : { ...userCollapsedColumnsRef.current, [colKey]: collapsed };
+    userCollapsedColumnsRef.current = nextMap;
+    hasHydratedPrefsOnceRef.current = true;
+    lastLocalPrefsMutatedAtMsRef.current = Date.now();
+    setUserCollapsedColumns(nextMap);
+
+    const reqSeq = ++prefsMutationSeqRef.current;
+    prefsInFlightCountRef.current += 1;
     try {
-      const res = await fetch("/api/production/preferences", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ columnKey: colKey, collapsed }),
-      });
-      const json = await res.json();
-      if (res.ok && json.ok && json.preferences?.collapsedColumns) {
-        setUserCollapsedColumns(json.preferences.collapsedColumns);
+      for (const waitMs of [0, 700, 1800]) {
+        if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+        if (reqSeq !== prefsMutationSeqRef.current) return;
+        try {
+          const res = await fetch("/api/production/preferences", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              collapsedColumns: userCollapsedColumnsRef.current,
+              replaceCollapsedColumns: true,
+            }),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (res.ok && json.ok) {
+            return;
+          }
+          if (res.status === 401) return;
+        } catch {
+          // Retenta no próximo ciclo
+        }
       }
-    } catch {}
+    } finally {
+      prefsInFlightCountRef.current = Math.max(0, prefsInFlightCountRef.current - 1);
+    }
   };
 
   const handleDeleteColumn = async (key: string, moveToStageKey?: string) => {

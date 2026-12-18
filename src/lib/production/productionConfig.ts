@@ -36,15 +36,33 @@ export interface ProductionWorkshopConfig {
   updatedBy?: string;
 }
 
-const CACHE_TTL_MS = 15_000;
-let cachedWorkshopConfig: ProductionWorkshopConfig | null = null;
-let cachedWorkshopAtMs = 0;
+const CACHE_TTL_MS = 120_000;
 
-// Cache em memória por usuário para preferências individuais (dobras, visualização)
-const userPrefsMemoryCache = new Map<
-  string,
-  { prefs: ProductionUserPreferences; atMs: number }
->();
+interface CachedUserPrefsEntry {
+  prefs: ProductionUserPreferences;
+  atMs: number;
+  localAuthoritativeUntilMs: number;
+}
+
+interface GlobalProductionConfigState {
+  cachedWorkshopConfig: ProductionWorkshopConfig | null;
+  cachedWorkshopAtMs: number;
+  userPrefsMemoryCache: Map<string, CachedUserPrefsEntry>;
+}
+
+function getGlobalProdConfigState(): GlobalProductionConfigState {
+  const g = globalThis as unknown as {
+    __totemProductionConfigSingleton?: GlobalProductionConfigState;
+  };
+  if (!g.__totemProductionConfigSingleton) {
+    g.__totemProductionConfigSingleton = {
+      cachedWorkshopConfig: null,
+      cachedWorkshopAtMs: 0,
+      userPrefsMemoryCache: new Map(),
+    };
+  }
+  return g.__totemProductionConfigSingleton;
+}
 
 function getFallbackPin(): string {
   return (process.env.PRODUCTION_PIN || "cnc2026").trim() || "cnc2026";
@@ -94,18 +112,19 @@ export function verifyCandidatePinConstantTime(
 export async function loadProductionWorkshopConfig(options?: {
   forceRefresh?: boolean;
 }): Promise<ProductionWorkshopConfig> {
+  const state = getGlobalProdConfigState();
   if (
     !options?.forceRefresh &&
-    cachedWorkshopConfig &&
-    Date.now() - cachedWorkshopAtMs < CACHE_TTL_MS
+    state.cachedWorkshopConfig &&
+    Date.now() - state.cachedWorkshopAtMs < CACHE_TTL_MS
   ) {
-    return cachedWorkshopConfig;
+    return state.cachedWorkshopConfig;
   }
 
-  const fallback = cachedWorkshopConfig || getDefaultWorkshopConfig();
+  const fallback = state.cachedWorkshopConfig || getDefaultWorkshopConfig();
   if (!hasUsableAppwriteServerConfig()) {
-    cachedWorkshopConfig = fallback;
-    cachedWorkshopAtMs = Date.now();
+    state.cachedWorkshopConfig = fallback;
+    state.cachedWorkshopAtMs = Date.now();
     return fallback;
   }
 
@@ -135,8 +154,8 @@ export async function loadProductionWorkshopConfig(options?: {
         updatedAt: String(parsed.updatedAt || new Date().toISOString()),
         updatedBy: parsed.updatedBy ? String(parsed.updatedBy) : "Admin",
       };
-      cachedWorkshopConfig = normalized;
-      cachedWorkshopAtMs = Date.now();
+      state.cachedWorkshopConfig = normalized;
+      state.cachedWorkshopAtMs = Date.now();
       return normalized;
     }
   } catch (err: any) {
@@ -145,8 +164,8 @@ export async function loadProductionWorkshopConfig(options?: {
     }
   }
 
-  cachedWorkshopConfig = fallback;
-  cachedWorkshopAtMs = Date.now();
+  state.cachedWorkshopConfig = fallback;
+  state.cachedWorkshopAtMs = Date.now();
   return fallback;
 }
 
@@ -183,8 +202,9 @@ export async function saveProductionWorkshopConfig(
     updatedBy: actor,
   };
 
-  cachedWorkshopConfig = merged;
-  cachedWorkshopAtMs = Date.now();
+  const state = getGlobalProdConfigState();
+  state.cachedWorkshopConfig = merged;
+  state.cachedWorkshopAtMs = Date.now();
 
   if (!hasUsableAppwriteServerConfig()) {
     return merged;
@@ -387,13 +407,17 @@ export async function loadProductionUserPreferences(
   userKey: string,
   options?: { forceRefresh?: boolean }
 ): Promise<ProductionUserPreferences> {
+  const state = getGlobalProdConfigState();
   const cleanKey = String(userKey || "op:bancada").trim().toLowerCase();
-  const cached = userPrefsMemoryCache.get(cleanKey);
-  if (
-    !options?.forceRefresh &&
-    cached &&
-    Date.now() - cached.atMs < CACHE_TTL_MS
-  ) {
+  const cached = state.userPrefsMemoryCache.get(cleanKey);
+  const now = Date.now();
+
+  // Se houve gravação local recente neste servidor, nunca permite que uma leitura antiga sobrescreva o estado em memória
+  if (cached && cached.localAuthoritativeUntilMs > now) {
+    return cached.prefs;
+  }
+
+  if (!options?.forceRefresh && cached && now - cached.atMs < CACHE_TTL_MS) {
     return cached.prefs;
   }
 
@@ -421,12 +445,31 @@ export async function loadProductionUserPreferences(
       const parsed = JSON.parse(String(doc.value_json));
       const normMap = normalizeUserPreferencesRecord({ [cleanKey]: parsed });
       const resolved = normMap[cleanKey] || emptyPrefs;
-      userPrefsMemoryCache.set(cleanKey, { prefs: resolved, atMs: Date.now() });
+      const freshAfterRead = state.userPrefsMemoryCache.get(cleanKey);
+      if (freshAfterRead && freshAfterRead.localAuthoritativeUntilMs > Date.now()) {
+        return freshAfterRead.prefs;
+      }
+      state.userPrefsMemoryCache.set(cleanKey, {
+        prefs: resolved,
+        atMs: Date.now(),
+        localAuthoritativeUntilMs: 0,
+      });
       return resolved;
     }
   } catch (err: any) {
-    if (err?.code !== 404 && err?.type !== "document_not_found") {
-      console.warn("[PRODUCTION_PREFS] Erro ao carregar preferências do usuário:", err?.message || err);
+    if (err?.code === 404 || err?.type === "document_not_found") {
+      if (!cached) {
+        state.userPrefsMemoryCache.set(cleanKey, {
+          prefs: emptyPrefs,
+          atMs: Date.now(),
+          localAuthoritativeUntilMs: 0,
+        });
+      }
+    } else {
+      console.warn(
+        "[PRODUCTION_PREFS] Erro ao carregar preferências do usuário:",
+        err?.message || err
+      );
     }
   }
 
@@ -435,12 +478,18 @@ export async function loadProductionUserPreferences(
 
 export async function saveProductionUserPreferences(
   userKey: string,
-  patch: Partial<ProductionUserPreferences>
+  patch: Partial<ProductionUserPreferences> & { replaceCollapsedColumns?: boolean }
 ): Promise<ProductionUserPreferences> {
+  const state = getGlobalProdConfigState();
   const cleanKey = String(userKey || "op:bancada").trim().toLowerCase();
-  const current = await loadProductionUserPreferences(cleanKey, { forceRefresh: true });
+  const cachedEntry = state.userPrefsMemoryCache.get(cleanKey);
+  const current = cachedEntry
+    ? cachedEntry.prefs
+    : await loadProductionUserPreferences(cleanKey, { forceRefresh: false });
 
-  const nextCollapsed: Record<string, boolean> = { ...current.collapsedColumns };
+  const nextCollapsed: Record<string, boolean> = patch.replaceCollapsedColumns
+    ? {}
+    : { ...current.collapsedColumns };
   if (patch.collapsedColumns && typeof patch.collapsedColumns === "object") {
     for (const [colKey, val] of Object.entries(patch.collapsedColumns)) {
       if (typeof val === "boolean") {
@@ -464,40 +513,79 @@ export async function saveProductionUserPreferences(
     updatedAt: new Date().toISOString(),
   };
 
-  userPrefsMemoryCache.set(cleanKey, { prefs: merged, atMs: Date.now() });
+  // Grava write-through imediatamente em memória com escudo de autoridade de 60s
+  state.userPrefsMemoryCache.set(cleanKey, {
+    prefs: merged,
+    atMs: Date.now(),
+    localAuthoritativeUntilMs: Date.now() + 60_000,
+  });
 
   if (!hasUsableAppwriteServerConfig()) {
     return merged;
   }
 
-  const ready = await ensureAppSettingsCollection();
-  if (!ready) return merged;
+  const persistToAppwrite = async () => {
+    const ready = await ensureAppSettingsCollection();
+    if (!ready) return;
 
-  const db = getServerDatabases();
-  const docId = getUserPreferencesDocId(cleanKey);
-  const payload = {
-    key: docId,
-    value_json: JSON.stringify(merged),
-    updated_at: merged.updatedAt,
+    const db = getServerDatabases();
+    const docId = getUserPreferencesDocId(cleanKey);
+    const latestInMem = state.userPrefsMemoryCache.get(cleanKey)?.prefs || merged;
+    const payload = {
+      key: docId,
+      value_json: JSON.stringify(latestInMem),
+      updated_at: latestInMem.updatedAt,
+    };
+
+    try {
+      await db.updateDocument(
+        APPWRITE_CONFIG.databaseId,
+        APP_SETTINGS_COLLECTION_ID,
+        docId,
+        payload
+      );
+    } catch (err: any) {
+      if (err?.code === 404 || err?.type === "document_not_found") {
+        await db.createDocument(
+          APPWRITE_CONFIG.databaseId,
+          APP_SETTINGS_COLLECTION_ID,
+          docId,
+          payload
+        );
+      } else {
+        throw err;
+      }
+    }
   };
 
   try {
-    await db.updateDocument(
-      APPWRITE_CONFIG.databaseId,
-      APP_SETTINGS_COLLECTION_ID,
-      docId,
-      payload
-    );
-  } catch (err: any) {
-    if (err?.code !== 404 && err?.type !== "document_not_found") {
-      throw err;
+    let saved = false;
+    for (const delay of [0, 350, 900]) {
+      if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+      try {
+        await persistToAppwrite();
+        saved = true;
+        break;
+      } catch (err: any) {
+        const code = Number(err?.code || err?.status || 0);
+        if (code >= 400 && code < 500 && code !== 408 && code !== 429) {
+          throw err;
+        }
+      }
     }
-    await db.createDocument(
-      APPWRITE_CONFIG.databaseId,
-      APP_SETTINGS_COLLECTION_ID,
-      docId,
-      payload
-    );
+    if (!saved) {
+      void (async () => {
+        for (const bgDelay of [2500, 6000]) {
+          await new Promise((r) => setTimeout(r, bgDelay));
+          try {
+            await persistToAppwrite();
+            return;
+          } catch {}
+        }
+      })();
+    }
+  } catch (err: any) {
+    console.warn("[PRODUCTION_PREFS] Aviso ao persistir preferências:", err?.message || err);
   }
 
   return merged;

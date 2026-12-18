@@ -85,10 +85,16 @@ export async function PATCH(
       recordLocalOrderMutationLock([id]);
     }
 
-    // 1. Recupera pedido completo autoritativo do servidor (Appwrite ou Fallback Local)
-    const appwriteRes = await getOrderWithDetails(id).catch(() => null);
+    // 1. Recupera pedido autoritativo (usa cache write-through em 0ms para movimentações de fila; propaga 5xx real sem virar falso 404)
+    const needsFreshItems = Boolean(body?.itemsPatch || body?.itemSpecPatch);
     const localOrders = getAllLocalOrders();
     const localMatch = localOrders.find((lo) => lo.id === id || lo.orderNumber === id) || null;
+    const appwriteRes = await getOrderWithDetails(id, {
+      preferCache: !needsFreshItems,
+    }).catch((err) => {
+      if (localMatch) return null;
+      throw err;
+    });
 
     if (!appwriteRes && !localMatch) {
       return NextResponse.json(
