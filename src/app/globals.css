@@ -857,6 +857,22 @@ body {
 .admin-light .card-move-right-btn:hover {
   background-color: #cffafe !important;
 }
+.admin-light .card-add-tag-btn {
+  background-color: #f8fafc !important;
+  border-color: #94a3b8 !important;
+  color: #334155 !important;
+}
+.admin-light .card-add-tag-btn svg {
+  color: #334155 !important;
+}
+.admin-light .card-add-tag-btn:hover {
+  background-color: #ecfeff !important;
+  border-color: #06b6d4 !important;
+  color: #0e7490 !important;
+}
+.admin-light .card-add-tag-btn:hover svg {
+  color: #0e7490 !important;
+}
 
 /* Barra superior do App PWA em Tema Claro: limpa, translúcida e de alto contraste */
 .admin-light .admin-pwa-header {

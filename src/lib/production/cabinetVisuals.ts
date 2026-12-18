@@ -1,4 +1,8 @@
 import { resolveKitEquipmentSummary } from "@/modules/catalog/kitDefaults";
+import {
+  ProductionCardCustomTag,
+  normalizeProductionCustomTags,
+} from "./customTags";
 
 export interface ColorSwatchSpec {
   label: string;
@@ -79,6 +83,7 @@ export interface ProductionOrderVisualSummary {
   readerBadge: string;
   hasCamera: boolean;
   cameraBadge: string;
+  customTags: ProductionCardCustomTag[];
   odooTags: string[];
   rawOdooTags: string[];
   odooDescriptionHtml: string;
@@ -1029,8 +1034,14 @@ function isOdooTagRedundantWithCardSpecs(params: {
   return false;
 }
 
+  const customTags = normalizeProductionCustomTags(execOrder?.customTags);
+  const customTagNormSet = new Set(
+    customTags.map((t) => normalizeTagComparisonText(t.label))
+  );
+
   const odooTags = rawOdooTags.filter(
     (tag) =>
+      !customTagNormSet.has(normalizeTagComparisonText(tag)) &&
       !isOdooTagRedundantWithCardSpecs({
         rawTag: tag,
         itemsSummary,
@@ -1090,6 +1101,7 @@ function isOdooTagRedundantWithCardSpecs(params: {
     readerBadge,
     hasCamera: hasCameraSignal,
     cameraBadge,
+    customTags,
     odooTags,
     rawOdooTags,
     odooDescriptionHtml,

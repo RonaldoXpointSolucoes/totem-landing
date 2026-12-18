@@ -24,6 +24,7 @@ import {
   Pause,
   Pencil,
   Play,
+  Plus,
   Printer,
   QrCode,
   RefreshCw,
@@ -65,6 +66,8 @@ import {
   CardCutFileSmartSuggestion,
   CutFileLibraryItem,
 } from "@/lib/production/cutFileLibraryTypes";
+import { resolveCustomTagToneStyle } from "@/lib/production/customTags";
+import { ProductionCustomTagIcon } from "./ProductionCustomTagIcon";
 
 export interface ProductionKanbanCardProps {
   order: SanitizedProductionOrder;
@@ -88,6 +91,10 @@ export interface ProductionKanbanCardProps {
     tab: "cabinet_color" | "monitor" | "printer"
   ) => void;
   onQuickEditStatus?: (order: SanitizedProductionOrder) => void;
+  onQuickManageCustomTags?: (
+    order: SanitizedProductionOrder,
+    focusTagId?: string | null
+  ) => void;
   onEditForecastDate?: (order: SanitizedProductionOrder) => void;
   onUploadCutFiles?: (orderId: string, files: FileList | File[]) => Promise<void>;
   onRemoveCutFile?: (orderId: string, cutFileId: string) => Promise<void>;
@@ -219,6 +226,8 @@ function extractCardRecentUpdates(
       actionShort = `${firstChange.to}`;
     } else if (firstChange?.field === "cardStatusNote" && firstChange?.to) {
       actionShort = `💬 ${firstChange.to}`;
+    } else if (firstChange?.field === "customTags" && firstChange?.to) {
+      actionShort = `🏷️ ${firstChange.to}`;
     } else if (firstChange?.field === "manualPredictedLocal" && firstChange?.to) {
       actionShort = `Prev: ${firstChange.to}`;
     } else if (firstChange?.field?.startsWith("monitor") && firstChange?.to) {
@@ -366,6 +375,7 @@ export function ProductionKanbanCard({
   onZoomPhoto,
   onQuickEditSpec,
   onQuickEditStatus,
+  onQuickManageCustomTags,
   onEditForecastDate,
   onUploadCutFiles,
   onRemoveCutFile,
@@ -1456,6 +1466,39 @@ export function ProductionKanbanCard({
                     <span className="truncate max-w-[145px]">{summary.cameraBadge}</span>
                   </span>
                 )}
+                {summary.customTags.map((ctag) => {
+                  const toneStyle = resolveCustomTagToneStyle(ctag.tone);
+                  return (
+                    <button
+                      key={ctag.id}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (onQuickManageCustomTags) onQuickManageCustomTags(order, ctag.id);
+                        else onOpenModal(order);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-black shadow-xs cursor-pointer transition-all ${toneStyle.pillClass}`}
+                      title={`Etiqueta manual: ${ctag.label} (Clique para editar ou remover)`}
+                    >
+                      <ProductionCustomTagIcon iconKey={ctag.iconKey} className="w-3 h-3 shrink-0" />
+                      <span className="truncate max-w-[140px]">{ctag.label}</span>
+                    </button>
+                  );
+                })}
+                {onQuickManageCustomTags && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onQuickManageCustomTags(order, null);
+                    }}
+                    className="card-add-tag-btn inline-flex items-center justify-center w-5 h-5 rounded-md border border-dashed border-slate-600/80 bg-slate-800/60 hover:bg-cyan-500/20 hover:border-cyan-400/70 text-slate-400 hover:text-cyan-200 cursor-pointer active:scale-95 transition-all shrink-0"
+                    title="Adicionar nova etiqueta / detalhe neste card"
+                    aria-label="Adicionar nova etiqueta"
+                  >
+                    <Plus className="w-2.5 h-2.5 stroke-[2.5]" />
+                  </button>
+                )}
               </div>
             )}
 
@@ -2082,21 +2125,52 @@ export function ProductionKanbanCard({
           </div>
         )}
 
-        {/* Etiquetas completas vindas do Odoo */}
-        {summary.odooTags.length > 0 && !compactMode && (
-          <div
-            onClick={() => onOpenModal(order)}
-            className="flex items-center gap-1 flex-wrap px-0.5 cursor-pointer"
-          >
+        {/* Etiquetas manuais com ícones + etiquetas do Odoo (Visão detalhada) */}
+        {(summary.customTags.length > 0 || summary.odooTags.length > 0 || Boolean(onQuickManageCustomTags)) && !compactMode && (
+          <div className="flex items-center gap-1 flex-wrap px-0.5">
+            {summary.customTags.map((ctag) => {
+              const toneStyle = resolveCustomTagToneStyle(ctag.tone);
+              return (
+                <button
+                  key={ctag.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onQuickManageCustomTags) onQuickManageCustomTags(order, ctag.id);
+                    else onOpenModal(order);
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-black shadow-xs cursor-pointer transition-all ${toneStyle.pillClass}`}
+                  title={`Etiqueta manual: ${ctag.label} (Clique para editar ou remover)`}
+                >
+                  <ProductionCustomTagIcon iconKey={ctag.iconKey} className="w-3 h-3 shrink-0" />
+                  <span className="truncate max-w-[155px]">{ctag.label}</span>
+                </button>
+              );
+            })}
             {summary.odooTags.map((tag) => (
               <span
                 key={tag}
-                className="px-2 py-0.5 rounded-md bg-slate-800/95 border border-slate-600/75 text-slate-200 text-[10px] font-bold leading-tight"
+                onClick={() => onOpenModal(order)}
+                className="px-2 py-0.5 rounded-md bg-slate-800/95 border border-slate-600/75 text-slate-200 text-[10px] font-bold leading-tight cursor-pointer"
                 title={`Etiqueta Odoo: ${tag}`}
               >
                 {tag}
               </span>
             ))}
+            {onQuickManageCustomTags && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onQuickManageCustomTags(order, null);
+                }}
+                className="card-add-tag-btn inline-flex items-center justify-center w-5 h-5 rounded-md border border-dashed border-slate-600/80 bg-slate-800/60 hover:bg-cyan-500/20 hover:border-cyan-400/70 text-slate-400 hover:text-cyan-200 cursor-pointer active:scale-95 transition-all shrink-0"
+                title="Adicionar nova etiqueta / detalhe neste card"
+                aria-label="Adicionar nova etiqueta"
+              >
+                <Plus className="w-2.5 h-2.5 stroke-[2.5]" />
+              </button>
+            )}
           </div>
         )}
 

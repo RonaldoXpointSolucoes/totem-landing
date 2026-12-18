@@ -455,6 +455,58 @@ export function buildOrderMutationAuditEntries(params: {
     );
   }
 
+  // Etiquetas manuais adicionadas/removidas no card
+  const prevCustomTags: any[] = Array.isArray(prevE.customTags) ? prevE.customTags : [];
+  const nextCustomTags: any[] = Array.isArray(nextE.customTags) ? nextE.customTags : [];
+  const prevTagLabels = prevCustomTags
+    .map((t: any) => String(t?.label || "").trim())
+    .filter(Boolean);
+  const nextTagLabels = nextCustomTags
+    .map((t: any) => String(t?.label || "").trim())
+    .filter(Boolean);
+  if (
+    nextE.customTags !== undefined &&
+    JSON.stringify(prevTagLabels) !== JSON.stringify(nextTagLabels)
+  ) {
+    const prevSet = new Set(prevTagLabels.map((l) => l.toLowerCase()));
+    const nextSet = new Set(nextTagLabels.map((l) => l.toLowerCase()));
+    const addedLabels = nextTagLabels.filter((l) => !prevSet.has(l.toLowerCase()));
+    const removedLabels = prevTagLabels.filter((l) => !nextSet.has(l.toLowerCase()));
+    const shortTo =
+      addedLabels.length > 0
+        ? addedLabels.join(", ")
+        : removedLabels.length > 0
+        ? `Removida: ${removedLabels[0]}`
+        : `${nextTagLabels.length} etiqueta(s)`;
+    entries.push(
+      createProductionAuditEntry({
+        ...baseMeta,
+        scope: "card",
+        action:
+          addedLabels.length > 0
+            ? `Etiqueta(s) no Card: + ${addedLabels.join(", ")}`
+            : removedLabels.length > 0
+            ? `Etiqueta Removida: ${removedLabels.join(", ")}`
+            : "Etiquetas do Card Atualizadas",
+        details: [
+          addedLabels.length > 0 ? `Adicionadas: ${addedLabels.join(", ")}` : "",
+          removedLabels.length > 0 ? `Removidas: ${removedLabels.join(", ")}` : "",
+          `Total atual: ${nextTagLabels.length > 0 ? nextTagLabels.join(" • ") : "Nenhuma"}`,
+        ]
+          .filter(Boolean)
+          .join(" • "),
+        changes: [
+          {
+            field: "customTags",
+            label: "Etiquetas no Card",
+            from: prevTagLabels.length > 0 ? prevTagLabels.join(" • ") : "Nenhuma",
+            to: shortTo,
+          },
+        ],
+      })
+    );
+  }
+
   // Previsão de Entrega / Coleta com Data e Hora manual (Prev)
   const prevManualPred = String(prevE.manualPredictedLocal || prevE.manualPredictedAt || "").trim();
   const nextManualPred = String(nextE.manualPredictedLocal || nextE.manualPredictedAt || "").trim();

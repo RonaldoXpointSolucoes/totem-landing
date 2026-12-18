@@ -79,6 +79,8 @@ import {
   handleCabinetImageError,
   resolveCabinetImageUrl,
 } from "@/lib/production/cabinetVisuals";
+import { resolveCustomTagToneStyle } from "@/lib/production/customTags";
+import { ProductionCustomTagIcon } from "./ProductionCustomTagIcon";
 import {
   ProductionAuditEntry,
   formatFileBytesShort,
@@ -2918,6 +2920,7 @@ export function ProductionOrderModal({
           {(summary.odooDescriptionHtml ||
             summary.odooAttachments.length > 0 ||
             summary.rawOdooTags.length > 0 ||
+            summary.customTags.length > 0 ||
             Number(exec?.odooTaskId) > 0) && (
             <div className="p-4 rounded-2xl bg-slate-950 border border-indigo-500/40 space-y-3.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -2933,8 +2936,8 @@ export function ProductionOrderModal({
                 </span>
               </div>
 
-              {/* Etiquetas completas do card no Odoo */}
-              {(summary.rawOdooTags.length > 0 || summary.hasReader || summary.hasCamera) && (
+              {/* Etiquetas completas do card (manuais + Odoo) */}
+              {(summary.customTags.length > 0 || summary.rawOdooTags.length > 0 || summary.hasReader || summary.hasCamera) && (
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {summary.hasReader && (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-purple-500/20 border border-purple-400/60 text-purple-200 text-[11px] font-black">
@@ -2948,6 +2951,18 @@ export function ProductionOrderModal({
                       <span>{summary.cameraBadge}</span>
                     </span>
                   )}
+                  {summary.customTags.map((ctag) => {
+                    const st = resolveCustomTagToneStyle(ctag.tone);
+                    return (
+                      <span
+                        key={ctag.id}
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg border text-[11px] font-black ${st.pillClass}`}
+                      >
+                        <ProductionCustomTagIcon iconKey={ctag.iconKey} className="w-3 h-3 shrink-0" />
+                        <span>{ctag.label}</span>
+                      </span>
+                    );
+                  })}
                   {summary.rawOdooTags.map((tag) => (
                     <span
                       key={tag}

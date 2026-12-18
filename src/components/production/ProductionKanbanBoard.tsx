@@ -77,6 +77,7 @@ import {
 import { ProductionCardStatusModal } from "./ProductionCardStatusModal";
 import { ProductionForecastEditModal } from "./ProductionForecastEditModal";
 import { ProductionCutFileLibraryModal } from "./ProductionCutFileLibraryModal";
+import { ProductionCustomTagsModal } from "./ProductionCustomTagsModal";
 import {
   CardCutFileSmartSuggestion,
   CutFileLibraryItem,
@@ -506,6 +507,10 @@ export function ProductionKanbanBoard({
   const [createCardInitialStage, setCreateCardInitialStage] =
     useState<ProductionStageKey | null>(null);
   const [forecastEditOrderId, setForecastEditOrderId] = useState<string | null>(null);
+  const [customTagsModalState, setCustomTagsModalState] = useState<{
+    orderId: string;
+    focusTagId?: string | null;
+  } | null>(null);
   const [cutLibraryModalState, setCutLibraryModalState] = useState<{
     open: boolean;
     targetOrderId: string | null;
@@ -696,6 +701,7 @@ export function ProductionKanbanBoard({
           quickEditState ||
           statusModalOrderId ||
           forecastEditOrderId ||
+          customTagsModalState ||
           cutLibraryModalState.open
         ) {
           return;
@@ -793,6 +799,8 @@ export function ProductionKanbanBoard({
             it.printerLabel,
             it.itemNote,
           ]),
+          ...sum.customTags.map((t) => t.label),
+          ...sum.odooTags,
           sum.customerNotes,
         ]
           .filter(Boolean)
@@ -3100,6 +3108,9 @@ export function ProductionKanbanBoard({
                                 : undefined
                             }
                             onQuickEditStatus={(o) => setStatusModalOrderId(o.$id)}
+                            onQuickManageCustomTags={(o, focusTagId) =>
+                              setCustomTagsModalState({ orderId: o.$id, focusTagId: focusTagId || null })
+                            }
                             onEditForecastDate={(o) => setForecastEditOrderId(o.$id)}
                             onUploadCutFiles={onUploadCutFiles}
                             onRemoveCutFile={onRemoveCutFile}
@@ -3302,6 +3313,27 @@ export function ProductionKanbanBoard({
                     manualPredictedBy: operatorDefaultName || "Marcenaria CNC",
                     manualPredictedUpdatedAt: new Date().toISOString(),
                     ...(payload.deadlineDate ? { deadlineDate: payload.deadlineDate } : {}),
+                  },
+                });
+              }}
+            />
+          );
+        })()}
+
+      {/* Modal Rápido de Etiquetas Manuais do Card */}
+      {customTagsModalState &&
+        (() => {
+          const targetOrd = orders.find((o) => o.$id === customTagsModalState.orderId);
+          if (!targetOrd) return null;
+          return (
+            <ProductionCustomTagsModal
+              order={targetOrd}
+              focusTagId={customTagsModalState.focusTagId || null}
+              onClose={() => setCustomTagsModalState(null)}
+              onSaveCustomTags={async (oid, customTags) => {
+                await onSaveMetadata(oid, {
+                  executionOrderPatch: {
+                    customTags,
                   },
                 });
               }}

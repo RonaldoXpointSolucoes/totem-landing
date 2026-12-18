@@ -199,6 +199,7 @@ export default function ProductionPwaPage() {
           audLen: o.delivery_address?.executionOrder?.auditLog?.length,
           cuts: o.delivery_address?.executionOrder?.cutFiles?.length,
           tags: o.delivery_address?.executionOrder?.odooTagNames?.length,
+          ctags: JSON.stringify(o.delivery_address?.executionOrder?.customTags || []),
           it: (o.items || []).map(
             (it) =>
               `${it.quantity}:${it.cabinet_name}:${it.color_name}:${it.monitor_name || ""}:${it.printer_name || ""}:${it.reader_name || ""}`

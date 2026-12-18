@@ -272,6 +272,8 @@ function scrubStringsDeep(input: unknown): any {
       k === "productionUpdatedAt" ||
       k === "stageKey" ||
       k === "statusId" ||
+      k === "iconKey" ||
+      k === "tone" ||
       k === "phase" ||
       k === "productionStage"
     ) {
