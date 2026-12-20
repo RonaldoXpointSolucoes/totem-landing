@@ -421,8 +421,8 @@ export function ProductionKanbanBoard({
   const [compactMode, setCompactMode] = useState(true);
   const [columnCompactOverrides, setColumnCompactOverrides] = useState<Record<string, boolean>>({});
   const [cardCompactOverrides, setCardCompactOverrides] = useState<Record<string, boolean>>({});
-  const [tvMode, setTvMode] = useState(false);
-  const [tvHideEmpty, setTvHideEmpty] = useState(true);
+  const [tvMode, setTvMode] = useState(true);
+  const [tvHideEmpty, setTvHideEmpty] = useState(false);
   const [tvMacro, setTvMacro] = useState(true);
   const [tvMenuOpen, setTvMenuOpen] = useState(false);
   const [tvExpandedOverrides, setTvExpandedOverrides] = useState<Record<string, boolean>>({});
@@ -1577,7 +1577,7 @@ export function ProductionKanbanBoard({
   };
 
   const renderMobileStageTabs = () => (
-    <div className="flex md:hidden items-center gap-1.5 overflow-x-auto no-scrollbar scroll-px-2 pr-2 pt-1.5 border-t border-slate-800/70">
+    <div className="flex md:hidden items-center gap-1.5 overflow-x-auto no-scrollbar scroll-px-2 pr-2 pt-1.5 mt-1 border-t border-slate-800/70">
       {columnsWithData.map(({ stageCol, colOrders }) => {
         const active = effectiveMobileStage === stageCol.key;
         return (
@@ -1605,15 +1605,15 @@ export function ProductionKanbanBoard({
   );
 
   const rootContainerClass = tvMode
-    ? `fixed inset-0 z-50 h-[100dvh] w-screen overflow-hidden flex flex-col ${
-        theme === "light" ? "bg-slate-100 text-slate-900" : "bg-[#060a12] text-slate-100"
+    ? `kanban-tv-root fixed inset-0 z-50 h-[100dvh] w-screen overflow-hidden flex flex-col ${
+        theme === "light" ? "admin-light bg-slate-100 text-slate-900" : "bg-[#060a12] text-slate-100"
       }`
     : "flex-1 flex flex-col min-h-0 space-y-2";
 
   const snapBehaviorClass = touchDragOrder ? "snap-none" : "snap-x snap-mandatory md:snap-none";
 
   const boardColumnsViewportClass = tvMode
-    ? `flex-1 min-h-0 flex items-stretch gap-2.5 px-2.5 sm:px-3.5 pb-1.5 pt-2 overflow-x-auto overflow-y-hidden ${snapBehaviorClass} kanban-x-scrollbar select-none`
+    ? `flex-1 min-h-0 flex items-stretch gap-2 px-2 sm:px-3 pb-1 pt-1.5 overflow-x-auto overflow-y-hidden ${snapBehaviorClass} kanban-x-scrollbar select-none`
     : `flex-1 min-h-0 flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overflow-y-hidden ${snapBehaviorClass} scroll-px-2 kanban-x-scrollbar pb-1.5 select-none`;
 
   return (
@@ -1621,7 +1621,7 @@ export function ProductionKanbanBoard({
       {/* BARRA SUPERIOR: MODO TV | MODO SEM TOPO | MODO NORMAL */}
       {tvMode ? (
         <div
-          className={`admin-pwa-header shrink-0 px-2.5 sm:px-3.5 py-1.5 space-y-1 transition-colors relative z-40 ${
+          className={`admin-pwa-header shrink-0 px-2.5 sm:px-3.5 py-1 transition-colors relative z-40 ${
             theme === "light"
               ? "bg-white/95 border-b border-slate-200 shadow-sm"
               : "bg-gradient-to-r from-[#090d16] via-[#0d1e2b] to-[#090d16] border-b border-cyan-500/35 shadow-lg"
@@ -2655,18 +2655,25 @@ export function ProductionKanbanBoard({
               : expandedColumnsCount === 4
               ? "md:flex-1 md:shrink md:w-auto md:min-w-[305px] md:max-w-none"
               : tvMode
-              ? "md:flex-1 md:shrink md:w-auto md:min-w-[260px] md:max-w-none"
+              ? "md:flex-1 md:shrink md:w-auto md:min-w-[272px] md:max-w-none"
               : "md:flex-1 md:shrink md:w-auto md:min-w-[310px] xl:min-w-[328px] md:max-w-none";
 
           const visibilityClass = `flex w-[84vw] max-w-[336px] sm:w-[316px] sm:max-w-[336px] ${desktopColumnWidthClass}`;
+
+          const isColumnCompact =
+            columnCompactOverrides[stageCol.key] !== undefined
+              ? columnCompactOverrides[stageCol.key]
+              : compactMode;
 
           // No Modo TV com 1 ou 2 colunas ativas, exibe múltiplos cards lado a lado em grid!
           // Nota: auto-rows-max + items-start evita esmagamento vertical de cards overflow-hidden em CSS Grid
           const tvCardsGridClass =
             tvMode && colOrders.length > 1 && expandedColumnsCount === 1
-              ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 auto-rows-max items-start gap-3"
+              ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 auto-rows-max items-start gap-2"
               : tvMode && colOrders.length > 1 && expandedColumnsCount === 2
-              ? "grid grid-cols-1 xl:grid-cols-2 auto-rows-max items-start gap-2.5"
+              ? "grid grid-cols-1 xl:grid-cols-2 auto-rows-max items-start gap-2"
+              : isColumnCompact
+              ? "space-y-1.5"
               : "space-y-2.5";
 
           if (isSlimRail) {
@@ -2737,11 +2744,6 @@ export function ProductionKanbanBoard({
               </div>
             );
           }
-
-          const isColumnCompact =
-            columnCompactOverrides[stageCol.key] !== undefined
-              ? columnCompactOverrides[stageCol.key]
-              : compactMode;
 
           return (
             <div
@@ -2829,7 +2831,9 @@ export function ProductionKanbanBoard({
                 }}
                 onDragEnd={clearAllDragStates}
                 title={!tvMode && onColumnsChange ? "Arraste o topo da lista para reordenar" : undefined}
-                className={`p-2.5 sm:px-3 sm:py-2.5 rounded-t-xl bg-gradient-to-b ${stageCol.headerGradientClass} border-b border-slate-800 space-y-1.5 shrink-0 ${
+                className={`${
+                  tvMode ? "py-1.5 px-2.5 space-y-1" : "p-2 sm:px-2.5 sm:py-2 space-y-1"
+                } rounded-t-xl bg-gradient-to-b ${stageCol.headerGradientClass} border-b border-slate-800 shrink-0 ${
                   !tvMode && onColumnsChange ? "cursor-grab active:cursor-grabbing" : ""
                 }`}
               >
@@ -2837,7 +2841,7 @@ export function ProductionKanbanBoard({
                   <div className="flex items-start gap-1.5 min-w-0 flex-1">
                     <h3
                       className={`font-black text-white tracking-tight leading-tight line-clamp-2 break-words ${
-                        tvMode && tvMacro ? "text-sm sm:text-base" : "text-xs sm:text-sm"
+                        tvMode && tvMacro && !isColumnCompact ? "text-sm sm:text-base" : "text-xs sm:text-[13px]"
                       }`}
                       title={stageCol.title}
                     >
@@ -3057,7 +3061,9 @@ export function ProductionKanbanBoard({
                       );
                   await handleDropAtSlot(e, stageCol.key, colOrders, targetInsert);
                 }}
-                className="px-2.5 pt-4 pb-8 overflow-y-auto overscroll-y-contain flex-1 min-h-0"
+                className={`${
+                  isColumnCompact ? "px-2 pt-2 pb-4" : "px-2.5 pt-3 pb-6"
+                } overflow-y-auto overscroll-y-contain flex-1 min-h-0`}
               >
                 {colOrders.length === 0 ? (
                   <div

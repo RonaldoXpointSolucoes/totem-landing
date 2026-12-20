@@ -712,8 +712,8 @@ body {
   background-color: rgba(15, 23, 42, 0.45) !important;
 }
 
-.admin-light .fixed .bg-slate-900,
-.admin-light .fixed .bg-slate-950 {
+.admin-light .fixed:not(.kanban-tv-root) .bg-slate-900,
+.admin-light .fixed:not(.kanban-tv-root) .bg-slate-950 {
   background-color: #ffffff !important;
   border-color: #e2e8f0 !important;
   box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.15) !important;
@@ -831,19 +831,76 @@ body {
 .admin-light .card-cutfile-download-link .text-emerald-200\/85 {
   color: #065f46 !important;
 }
+.admin-light .kanban-compact-card {
+  background-color: #ffffff !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+}
+.admin-light .card-qty-pill {
+  background-color: #059669 !important;
+  color: #ffffff !important;
+  border-color: #047857 !important;
+}
+.admin-light .card-cutfile-dl-btn,
+.admin-light .card-cutfile-dl-btn svg {
+  background-color: #059669 !important;
+  color: #ffffff !important;
+}
 .admin-light .card-cutfile-upload-btn {
   background-color: #f8fafc !important;
   border-color: #cbd5e1 !important;
   color: #334155 !important;
+}
+.admin-light .card-cutfile-upload-btn svg {
+  color: #334155 !important;
+}
+.admin-light .card-cutfile-upload-btn-active {
+  background-color: #ecfdf5 !important;
+  border-color: #34d399 !important;
+  color: #047857 !important;
+}
+.admin-light .card-cutfile-upload-btn-active svg {
+  color: #047857 !important;
 }
 .admin-light .card-cutfile-upload-btn:hover {
   background-color: #ecfdf5 !important;
   border-color: #34d399 !important;
   color: #047857 !important;
 }
+.admin-light .card-cutfile-upload-btn:hover svg {
+  color: #047857 !important;
+}
+.admin-light .card-cutfile-library-btn {
+  background-color: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+  color: #334155 !important;
+}
+.admin-light .card-cutfile-library-btn svg {
+  color: #334155 !important;
+}
+.admin-light .card-cutfile-library-repeat {
+  background-color: #fef3c7 !important;
+  border-color: #f59e0b !important;
+  color: #b45309 !important;
+}
+.admin-light .card-cutfile-library-repeat svg,
+.admin-light .card-cutfile-library-repeat span {
+  color: #b45309 !important;
+}
+.admin-light .card-cutfile-library-compat {
+  background-color: #ecfeff !important;
+  border-color: #22d3ee !important;
+  color: #0e7490 !important;
+}
+.admin-light .card-cutfile-library-compat svg,
+.admin-light .card-cutfile-library-compat span {
+  color: #0e7490 !important;
+}
 .admin-light .card-move-left-btn {
   background-color: #f1f5f9 !important;
   border-color: #cbd5e1 !important;
+  color: #1e293b !important;
+}
+.admin-light .card-move-left-btn svg {
   color: #1e293b !important;
 }
 .admin-light .card-move-left-btn:hover {
@@ -852,6 +909,9 @@ body {
 .admin-light .card-move-right-btn {
   background-color: #ecfeff !important;
   border-color: #67e8f9 !important;
+  color: #0e7490 !important;
+}
+.admin-light .card-move-right-btn svg {
   color: #0e7490 !important;
 }
 .admin-light .card-move-right-btn:hover {
