@@ -1613,7 +1613,7 @@ export function ProductionKanbanBoard({
   const snapBehaviorClass = touchDragOrder ? "snap-none" : "snap-x snap-mandatory md:snap-none";
 
   const boardColumnsViewportClass = tvMode
-    ? `flex-1 min-h-0 flex items-stretch gap-2 px-2 sm:px-3 pb-1 pt-1.5 overflow-x-auto overflow-y-hidden ${snapBehaviorClass} kanban-x-scrollbar select-none`
+    ? `flex-1 min-h-0 flex items-stretch gap-2 px-2 sm:px-2.5 pb-0.5 pt-1 overflow-x-auto overflow-y-hidden ${snapBehaviorClass} kanban-x-scrollbar select-none`
     : `flex-1 min-h-0 flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto overflow-y-hidden ${snapBehaviorClass} scroll-px-2 kanban-x-scrollbar pb-1.5 select-none`;
 
   return (
@@ -1621,7 +1621,7 @@ export function ProductionKanbanBoard({
       {/* BARRA SUPERIOR: MODO TV | MODO SEM TOPO | MODO NORMAL */}
       {tvMode ? (
         <div
-          className={`admin-pwa-header shrink-0 px-2.5 sm:px-3.5 py-1 transition-colors relative z-40 ${
+          className={`admin-pwa-header shrink-0 px-2.5 sm:px-3 py-0.5 transition-colors relative z-40 ${
             theme === "light"
               ? "bg-white/95 border-b border-slate-200 shadow-sm"
               : "bg-gradient-to-r from-[#090d16] via-[#0d1e2b] to-[#090d16] border-b border-cyan-500/35 shadow-lg"
@@ -2673,7 +2673,9 @@ export function ProductionKanbanBoard({
               : tvMode && colOrders.length > 1 && expandedColumnsCount === 2
               ? "grid grid-cols-1 xl:grid-cols-2 auto-rows-max items-start gap-2"
               : isColumnCompact
-              ? "space-y-1.5"
+              ? tvMode
+                ? "space-y-1"
+                : "space-y-1.5"
               : "space-y-2.5";
 
           if (isSlimRail) {
@@ -2832,23 +2834,27 @@ export function ProductionKanbanBoard({
                 onDragEnd={clearAllDragStates}
                 title={!tvMode && onColumnsChange ? "Arraste o topo da lista para reordenar" : undefined}
                 className={`${
-                  tvMode ? "py-1.5 px-2.5 space-y-1" : "p-2 sm:px-2.5 sm:py-2 space-y-1"
+                  tvMode ? "py-1 px-2 space-y-0.5" : "p-2 sm:px-2.5 sm:py-2 space-y-1"
                 } rounded-t-xl bg-gradient-to-b ${stageCol.headerGradientClass} border-b border-slate-800 shrink-0 ${
                   !tvMode && onColumnsChange ? "cursor-grab active:cursor-grabbing" : ""
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-1.5 min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
                     <h3
-                      className={`font-black text-white tracking-tight leading-tight line-clamp-2 break-words ${
-                        tvMode && tvMacro && !isColumnCompact ? "text-sm sm:text-base" : "text-xs sm:text-[13px]"
+                      className={`font-black text-white tracking-tight leading-tight ${
+                        tvMode && isColumnCompact
+                          ? "text-xs truncate"
+                          : tvMode && tvMacro && !isColumnCompact
+                          ? "text-sm sm:text-base line-clamp-2 break-words"
+                          : "text-xs sm:text-[13px] line-clamp-2 break-words"
                       }`}
                       title={stageCol.title}
                     >
                       {stageCol.title}
                     </h3>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-black border shrink-0 ${
+                      className={`px-1.5 py-0 rounded-full text-[10.5px] font-black border shrink-0 leading-[16px] ${
                         stageCol.wipLimit && colOrders.length > stageCol.wipLimit
                           ? "bg-rose-500/25 text-rose-300 border-rose-400"
                           : stageCol.badgeClass
@@ -2925,16 +2931,16 @@ export function ProductionKanbanBoard({
                           setColumnCollapsedPersisted(stageCol.key, true);
                         }
                       }}
-                      className="hidden md:inline-flex p-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                      className="hidden md:inline-flex p-0.5 rounded-md bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
                       title="Dobrar / minimizar esta lista (mantém salva ao recarregar)"
                     >
-                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <ChevronLeft className="w-3 h-3" />
                     </button>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] text-slate-400 truncate min-w-0">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[9.5px] text-slate-400 truncate min-w-0 leading-tight">
                     {stageCol.subtitle}
                   </span>
 
@@ -2955,7 +2961,7 @@ export function ProductionKanbanBoard({
                           return updated;
                         });
                       }}
-                      className={`px-2 py-0.5 rounded-lg border text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-all ${
+                      className={`px-1.5 py-0 min-h-[18px] rounded-md border text-[9.5px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-all ${
                         !isColumnCompact
                           ? "bg-indigo-600 text-white border-indigo-400"
                           : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700"
@@ -2968,19 +2974,19 @@ export function ProductionKanbanBoard({
                     >
                       {isColumnCompact ? (
                         <>
-                          <LayoutGrid className="w-3 h-3 shrink-0" />
+                          <LayoutGrid className="w-2.5 h-2.5 shrink-0" />
                           <span>Detalhado</span>
                         </>
                       ) : (
                         <>
-                          <LayoutList className="w-3 h-3 shrink-0" />
+                          <LayoutList className="w-2.5 h-2.5 shrink-0" />
                           <span>Resumido</span>
                         </>
                       )}
                     </button>
 
                     <div className="relative flex items-center">
-                      <ArrowUpDown className="w-3 h-3 text-slate-400 pointer-events-none absolute left-1.5" />
+                      <ArrowUpDown className="w-2.5 h-2.5 text-slate-400 pointer-events-none absolute left-1.5" />
                       <select
                         value={sortMode}
                         onChange={(e) =>
@@ -2989,7 +2995,7 @@ export function ProductionKanbanBoard({
                             [stageCol.key]: e.target.value as any,
                           }))
                         }
-                        className="pl-5 pr-1 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-[10px] font-bold text-slate-300 focus:outline-none cursor-pointer"
+                        className="pl-4 pr-1 py-0 min-h-[18px] rounded-md bg-slate-900 border border-slate-700 text-[9.5px] font-bold text-slate-300 focus:outline-none cursor-pointer"
                       >
                         <option value="today_first">🔥 Em Produção Hoje 1º</option>
                         <option value="odoo_order">Posição Odoo</option>
@@ -3062,7 +3068,11 @@ export function ProductionKanbanBoard({
                   await handleDropAtSlot(e, stageCol.key, colOrders, targetInsert);
                 }}
                 className={`${
-                  isColumnCompact ? "px-2 pt-2 pb-4" : "px-2.5 pt-3 pb-6"
+                  isColumnCompact
+                    ? tvMode
+                      ? "px-1.5 pt-1 pb-2"
+                      : "px-2 pt-1.5 pb-3"
+                    : "px-2.5 pt-3 pb-6"
                 } overflow-y-auto overscroll-y-contain flex-1 min-h-0`}
               >
                 {colOrders.length === 0 ? (

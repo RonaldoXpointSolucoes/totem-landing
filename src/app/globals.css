@@ -768,7 +768,7 @@ body {
     scrollbar-color: #06b6d4 rgba(15, 23, 42, 0.92);
   }
   .kanban-x-scrollbar::-webkit-scrollbar {
-    height: 14px;
+    height: 10px;
     display: block;
   }
   .kanban-x-scrollbar::-webkit-scrollbar-track {
