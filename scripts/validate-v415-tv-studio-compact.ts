@@ -185,9 +185,14 @@ async function main() {
     cardSource.includes("kanban-compact-card"),
     "ProductionKanbanCard deve marcar o card compacto com .kanban-compact-card"
   );
+  assert.match(
+    cardSource,
+    /kanban-compact-card[^\n]*overflow-hidden/,
+    "ProductionKanbanCard deve usar overflow-hidden em .kanban-compact-card para impedir overflow lateral de badges"
+  );
   assert.ok(
-    cardSource.includes("w-11 h-11"),
-    "ProductionKanbanCard deve renderizar miniatura de estúdio 44x44 (w-11 h-11) no modo Resumido"
+    cardSource.includes("w-9 h-9"),
+    "ProductionKanbanCard deve renderizar miniatura de estúdio 36x36 (w-9 h-9) no modo Resumido de alta densidade"
   );
   assert.ok(
     cardSource.includes("summary.odooTags.map"),
