@@ -205,45 +205,115 @@ function resolveShortCabinetType(cabinetName?: string | null): string {
   return "Piso (Pedestal)";
 }
 
+export const STUDIO_CABINET_IMAGES = {
+  wallWhite: "/images/totems/studio/wall-white.webp",
+  wallBlack: "/images/totems/studio/wall-black.webp",
+  wallBlackWhite: "/images/totems/studio/wall-black-white.webp",
+  countertopWhite: "/images/totems/studio/countertop-white.webp",
+  countertopBlack: "/images/totems/studio/countertop-black.webp",
+  countertopBlackWhite: "/images/totems/studio/countertop-black-white.webp",
+  floorWhite: "/images/totems/studio/floor-white.webp",
+  floorBlack: "/images/totems/studio/floor-black.webp",
+  floorBlackWhite: "/images/totems/studio/floor-black-white.webp",
+  floorLed: "/images/totems/studio/floor-led.webp",
+  cabinetWood: "/images/totems/studio/cabinet-wood.webp",
+} as const;
+
+function normalizeStudioLookupText(value?: string | null): string {
+  return cleanDisplayLabel(value)
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+}
+
 /**
- * Retorna a imagem WebP local homologada conforme os 9 pares reais:
- * Modelo (Parede, Balcão, Piso) × Cor (Branco, Preto, Black & White).
+ * Retorna o render profissional de estúdio WebP local homologado conforme Modelo × Cor:
+ * Modelos (Parede, Balcão/Mesa, Piso/Pedestal, LED) × Cores (Branco, Preto, Black & White, Madeira/Amadeirado).
  */
 export function resolveLocalCabinetFallbackImageUrl(
   cabinetName?: string | null,
   colorName?: string | null
 ): string {
-  const nameLower = String(cabinetName || "").toLowerCase();
+  const nameNorm = normalizeStudioLookupText(cabinetName);
+  const colorNorm = normalizeStudioLookupText(colorName);
+  const combined = `${nameNorm} ${colorNorm}`.trim();
   const swatch = extractColorSwatch(colorName);
-  const isBlack = swatch.primaryHex === "#18181b" && !swatch.isDual;
 
-  if (nameLower.includes("balc") || nameLower.includes("mesa")) {
-    if (swatch.isDual) return "/images/totems/countertop/balcao-black-white-1.webp";
-    return isBlack
-      ? "/images/totems/countertop/balcao-preto-10.webp"
-      : "/images/totems/countertop/balcao-branco-4.webp";
+  const isWood =
+    swatch.primaryHex === "#b45309" ||
+    /\b(madeira|amadeir\w*|freijo|carvalho|nogueira|imbuia|cedro|wood)\b/.test(combined);
+  if (isWood) {
+    return STUDIO_CABINET_IMAGES.cabinetWood;
   }
 
-  if (nameLower.includes("parede")) {
-    if (swatch.isDual) return "/images/totems/wall/wall-black-white-42.webp";
-    return isBlack
-      ? "/images/totems/wall/parede-preto-1.webp"
-      : "/images/totems/wall/wall-white-1.webp";
+  const isLed = /\bled\b/.test(combined);
+  if (isLed) {
+    return STUDIO_CABINET_IMAGES.floorLed;
   }
 
-  if (swatch.isDual) return "/images/totems/led/led-black-white-8.webp";
+  const isDual =
+    swatch.isDual ||
+    colorNorm.includes("bicolor") ||
+    colorNorm.includes("black & white") ||
+    colorNorm.includes("black and white") ||
+    colorNorm.includes("black white") ||
+    colorNorm.includes("black-white") ||
+    colorNorm.includes("blockwhite") ||
+    colorNorm.includes("block white") ||
+    colorNorm.includes("p&b") ||
+    (colorNorm.includes("preto") && colorNorm.includes("branco")) ||
+    (colorNorm.includes("black") && colorNorm.includes("white"));
+
+  const isBlack =
+    !isDual &&
+    (swatch.primaryHex === "#18181b" ||
+      colorNorm.includes("preto") ||
+      colorNorm.includes("black") ||
+      colorNorm.includes("grafite") ||
+      colorNorm.includes("chumbo"));
+
+  if (
+    nameNorm.includes("balc") ||
+    nameNorm.includes("mesa") ||
+    nameNorm.includes("countertop") ||
+    nameNorm.includes("bancada")
+  ) {
+    if (isDual) return STUDIO_CABINET_IMAGES.countertopBlackWhite;
+    return isBlack
+      ? STUDIO_CABINET_IMAGES.countertopBlack
+      : STUDIO_CABINET_IMAGES.countertopWhite;
+  }
+
+  if (
+    nameNorm.includes("parede") ||
+    nameNorm.includes("wall") ||
+    nameNorm.includes("suspenso") ||
+    nameNorm.includes("mural")
+  ) {
+    if (isDual) return STUDIO_CABINET_IMAGES.wallBlackWhite;
+    return isBlack
+      ? STUDIO_CABINET_IMAGES.wallBlack
+      : STUDIO_CABINET_IMAGES.wallWhite;
+  }
+
+  if (isDual) return STUDIO_CABINET_IMAGES.floorBlackWhite;
   return isBlack
-    ? "/images/totems/floor/floor-black-31.webp"
-    : "/images/totems/floor/base-branco-20.webp";
+    ? STUDIO_CABINET_IMAGES.floorBlack
+    : STUDIO_CABINET_IMAGES.floorWhite;
 }
 
 function urlMatchesTargetColor(url: unknown, swatch: ColorSwatchSpec): boolean {
   if (typeof url !== "string") return false;
   const trimmed = url.trim();
-  // Prefere ativos locais homologados (/images/totems/...) evitando URLs externas legadas
-  if (!trimmed.startsWith("/")) return false;
+  // Aceita exclusivamente renders homologados de estúdio (/images/totems/studio/...), ignorando fotos antigas de restaurante
+  if (!trimmed.startsWith("/images/totems/studio/")) return false;
   const low = trimmed.toLowerCase();
   if (low.endsWith(".svg")) return false;
+
+  if (swatch.primaryHex === "#b45309") {
+    return low.includes("wood") || low.includes("madeira");
+  }
 
   const hasDualToken =
     low.includes("black-white") ||
@@ -262,13 +332,16 @@ function urlMatchesTargetColor(url: unknown, swatch: ColorSwatchSpec): boolean {
 
 function urlMatchesTargetCabinet(url: string, cabinetNameLower: string): boolean {
   const low = url.toLowerCase();
-  if (cabinetNameLower.includes("balc") || cabinetNameLower.includes("mesa")) {
+  if (/\bled\b/.test(cabinetNameLower)) {
+    return low.includes("floor-led") || low.includes("/led");
+  }
+  if (cabinetNameLower.includes("balc") || cabinetNameLower.includes("mesa") || cabinetNameLower.includes("countertop")) {
     return low.includes("balc") || low.includes("countertop");
   }
-  if (cabinetNameLower.includes("parede")) {
+  if (cabinetNameLower.includes("parede") || cabinetNameLower.includes("wall")) {
     return low.includes("parede") || low.includes("wall");
   }
-  return low.includes("piso") || low.includes("base") || low.includes("floor") || low.includes("led");
+  return low.includes("piso") || low.includes("base") || low.includes("floor");
 }
 
 /**
@@ -286,16 +359,30 @@ export function handleCabinetImageError(
 }
 
 /**
- * Resolve a foto real do gabinete respeitando obrigatoriamente o par Modelo × Cor
- * (Parede, Balcão, Piso × Branco, Preto, Black & White).
+ * Resolve o render profissional de estúdio do gabinete respeitando obrigatoriamente o par Modelo × Cor
+ * (Parede, Balcão/Mesa, Piso/Pedestal, LED × Branco, Preto, Black & White, Madeira/Amadeirado).
  */
 export function resolveCabinetImageUrl(
   item: any,
   sheet?: any,
   catalogModels?: any[]
 ): string {
-  const nameLower = String(item?.cabinet_name || "").toLowerCase();
-  const swatch = extractColorSwatch(item?.color_name);
+  const effectiveCabinetName = String(
+    item?.cabinet_name || sheet?.cabinetModelName || ""
+  );
+  const effectiveColorName = String(
+    item?.color_name || sheet?.colorName || ""
+  );
+  const nameLower = normalizeStudioLookupText(effectiveCabinetName);
+  const swatch = extractColorSwatch(effectiveColorName);
+
+  // Casos especiais (Madeira/Amadeirado ou LED) vão direto ao render dedicado de estúdio
+  if (
+    swatch.primaryHex === "#b45309" ||
+    /\bled\b/.test(`${nameLower} ${normalizeStudioLookupText(effectiveColorName)}`)
+  ) {
+    return resolveLocalCabinetFallbackImageUrl(effectiveCabinetName, effectiveColorName);
+  }
 
   const sheetImages = sheet?.dimensionsMm?.images;
   if (Array.isArray(sheetImages) && sheetImages.length > 0) {
@@ -308,7 +395,7 @@ export function resolveCabinetImageUrl(
 
   if (Array.isArray(catalogModels) && catalogModels.length > 0) {
     const matched = catalogModels.find((m: any) => {
-      const mName = String(m?.name || "").toLowerCase();
+      const mName = normalizeStudioLookupText(m?.name || "");
       return (
         mName === nameLower ||
         (nameLower.includes("balc") && (mName.includes("balc") || mName.includes("mesa"))) ||
@@ -331,7 +418,7 @@ export function resolveCabinetImageUrl(
           if (colorHit) return String(colorHit);
         }
       } catch {
-        // Segue para fallback estático homologado por cor e modelo
+        // Segue para fallback estático de estúdio homologado por cor e modelo
       }
       if (
         matched.main_image &&
@@ -350,7 +437,7 @@ export function resolveCabinetImageUrl(
     }
   }
 
-  return resolveLocalCabinetFallbackImageUrl(item?.cabinet_name, item?.color_name);
+  return resolveLocalCabinetFallbackImageUrl(effectiveCabinetName, effectiveColorName);
 }
 
 function compactMonitorShort(monitorLabel: string, rawMonitor?: string | null): string {

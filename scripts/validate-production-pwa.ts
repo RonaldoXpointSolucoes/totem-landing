@@ -176,14 +176,14 @@ function runTask1Tests() {
   assert.equal(summary.deliveryType, "pickup");
   assert.equal(summary.hasAnyAlert, true);
   assert.equal(summary.attachmentCount, 1);
-  assert.ok(summary.primaryImageUrl.startsWith("/images/totems/wall/wall-black-white"));
+  assert.equal(summary.primaryImageUrl, "/images/totems/studio/wall-black-white.webp");
   assert.equal(summary.itemsSummary[0].color.label, "Black & White");
   assert.equal(summary.itemsSummary[0].monitorRemoved, true);
   assert.equal(summary.itemsSummary[0].printerRemoved, false);
   assert.ok(summary.itemsSummary[0].printerLabel.includes("VT-8360"));
   assert.equal(
     resolveCabinetImageUrl({ cabinet_name: "Gabinete de Piso", color_name: "Preto TX" }, null),
-    "/images/totems/floor/floor-black-31.webp"
+    "/images/totems/studio/floor-black.webp"
   );
 
   console.log("✅ [Task 1] Todos os testes de estágio e resumo visual passaram!");
@@ -429,11 +429,19 @@ function runTask7Tests() {
 
   assert.equal(
     resolveLocalCabinetFallbackImageUrl("Gabinete de Parede", "Black White Bicolor"),
-    "/images/totems/wall/wall-black-white-39.webp"
+    "/images/totems/studio/wall-black-white.webp"
   );
   assert.equal(
     resolveLocalCabinetFallbackImageUrl("Gabinete Balcão Compacto", "Preto TX"),
-    "/images/totems/countertop/countertop-black-13.webp"
+    "/images/totems/studio/countertop-black.webp"
+  );
+  assert.equal(
+    resolveLocalCabinetFallbackImageUrl("Totem de Piso com LED", "Black & White"),
+    "/images/totems/studio/floor-led.webp"
+  );
+  assert.equal(
+    resolveLocalCabinetFallbackImageUrl("Totem de Piso", "MDF Amadeirado Freijó"),
+    "/images/totems/studio/cabinet-wood.webp"
   );
 
   const fakeImg = {
@@ -441,7 +449,7 @@ function runTask7Tests() {
     dataset: {} as Record<string, string>,
   } as unknown as HTMLImageElement;
   handleCabinetImageError({ currentTarget: fakeImg }, "Gabinete de Parede", "Branco TX");
-  assert.equal(fakeImg.src, "/images/totems/wall/wall-white-1.webp");
+  assert.equal(fakeImg.src, "/images/totems/studio/wall-white.webp");
   assert.equal(fakeImg.dataset.fallbackApplied, "1");
 
   // Chamada subsequente não sobrescreve nem entra em loop
