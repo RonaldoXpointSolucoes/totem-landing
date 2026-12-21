@@ -418,6 +418,7 @@ body {
 
 .admin-light .bg-violet-500\/15,
 .admin-light .bg-violet-500\/20,
+.admin-light .bg-violet-500\/25,
 .admin-light .bg-violet-600\/20,
 .admin-light .bg-violet-600\/25 {
   background-color: #f5f3ff !important;
@@ -841,7 +842,8 @@ body {
   border-color: #047857 !important;
 }
 .admin-light .card-cutfile-dl-btn,
-.admin-light .card-cutfile-dl-btn svg {
+.admin-light .card-cutfile-dl-btn svg,
+.admin-light .card-cutfile-dl-btn span {
   background-color: #059669 !important;
   color: #ffffff !important;
 }
@@ -1006,4 +1008,10 @@ body {
 }
 .admin-light .odoo-card-notes-text {
   color: #1e1b4b !important;
+}
+
+@media (display-mode: window-controls-overlay) {
+  .kanban-tv-root > .admin-pwa-header {
+    padding-right: calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%) + 0.75rem);
+  }
 }

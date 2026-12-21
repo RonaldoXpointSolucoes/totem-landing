@@ -1246,7 +1246,7 @@ export function ProductionKanbanCard({
         onTouchEnd={clearLongPressTimer}
         onTouchCancel={clearLongPressTimer}
         onClickCapture={handleCardClickCapture}
-        className={`kanban-compact-card relative group rounded-lg bg-slate-900/95 border border-l-[3px] transition-[opacity,border-color,box-shadow] duration-150 overflow-hidden cursor-grab active:cursor-grabbing ${
+        className={`kanban-compact-card relative group rounded-xl bg-slate-900/95 border border-l-[3px] transition-[opacity,border-color,box-shadow] duration-150 overflow-hidden cursor-grab active:cursor-grabbing ${
           isDragging ? "touch-none" : "touch-pan-x touch-pan-y"
         } ${
           isFileDropHover
@@ -1271,12 +1271,12 @@ export function ProductionKanbanCard({
         }`}
       >
         {(isFileDropHover || isUploadingCutFile) && (
-          <div className="pointer-events-none absolute inset-0 z-20 rounded-lg bg-emerald-600/25 backdrop-blur-[2px] border-2 border-dashed border-emerald-400 flex items-center justify-center p-1.5">
-            <span className="px-2 py-0.5 rounded-md bg-slate-950/95 border border-emerald-400 text-emerald-200 text-[10px] font-black shadow-xl inline-flex items-center gap-1">
+          <div className="pointer-events-none absolute inset-0 z-20 rounded-xl bg-emerald-600/25 backdrop-blur-[2px] border-2 border-dashed border-emerald-400 flex items-center justify-center p-2">
+            <span className="px-2.5 py-1 rounded-lg bg-slate-950/95 border border-emerald-400 text-emerald-200 text-xs font-black shadow-xl inline-flex items-center gap-1.5">
               {isUploadingCutFile ? (
-                <RefreshCw className="w-3 h-3 animate-spin text-emerald-400" />
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
               ) : (
-                <Upload className="w-3 h-3 text-emerald-400" />
+                <Upload className="w-3.5 h-3.5 text-emerald-400" />
               )}
               <span>
                 {isUploadingCutFile ? "Salvando corte..." : "Solte o corte aqui"}
@@ -1285,22 +1285,22 @@ export function ProductionKanbanCard({
           </div>
         )}
         {!order.is_payment_confirmed && (
-          <div className="px-1.5 py-[1px] bg-gradient-to-r from-orange-600 to-amber-500 text-slate-950 font-black text-[8px] uppercase tracking-wider leading-tight flex items-center justify-between gap-1">
+          <div className="px-2.5 py-0.5 bg-gradient-to-r from-orange-600 to-amber-500 text-slate-950 font-black text-[9.5px] uppercase tracking-wider leading-tight flex items-center justify-between gap-1">
             <span className="truncate">📐 ORÇAMENTO — AGUARD. PAGTO</span>
           </div>
         )}
 
-        <div className="px-1.5 py-1 space-y-0.5">
+        <div className="px-2.5 py-2 space-y-1.5">
           {renderHiddenCutFileInput()}
 
-          {/* LINHA A — CABEÇALHO UNIFICADO SLIM (22px): [1x] Cliente | Upload + Coleção CNC + ‹ › + ▾ */}
-          <div className="flex items-center justify-between gap-1 pb-0.5 border-b border-slate-800/70">
+          {/* LINHA A — CABEÇALHO LEGÍVEL: [1x] Cliente (13.5px) | Upload + Coleção CNC + ‹ › + ▾ */}
+          <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-slate-800/70">
             <div
               onClick={() => onOpenModal(order)}
-              className="flex items-center gap-1 min-w-0 flex-1 cursor-pointer"
+              className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
             >
               <span
-                className={`card-qty-pill shrink-0 inline-flex items-center justify-center px-1 py-[1px] rounded text-[9.5px] text-white font-black leading-none border ${
+                className={`card-qty-pill shrink-0 inline-flex items-center justify-center px-1.5 py-0.5 rounded-md text-xs text-white font-black leading-none border ${
                   summary.totalUnits > 1
                     ? "bg-emerald-500 border-emerald-200 ring-1 ring-emerald-300/70"
                     : "bg-emerald-600 border-emerald-300/70"
@@ -1311,7 +1311,7 @@ export function ProductionKanbanCard({
               </span>
 
               <h4
-                className="text-[11.5px] font-black text-white leading-tight truncate flex-1 min-w-0 group-hover:text-cyan-200 transition-colors"
+                className="text-[13.5px] font-black text-white leading-snug truncate flex-1 min-w-0 group-hover:text-cyan-200 transition-colors"
                 title={formattedCustomerTitle}
               >
                 {formattedCustomerTitle}
@@ -1320,7 +1320,7 @@ export function ProductionKanbanCard({
 
             <div
               onClick={(e) => e.stopPropagation()}
-              className="shrink-0 flex items-center gap-0.5"
+              className="shrink-0 flex items-center gap-1"
             >
               {onUploadCutFiles && (
                 <button
@@ -1329,7 +1329,7 @@ export function ProductionKanbanCard({
                   onClick={triggerCutFilePicker}
                   className={`card-cutfile-upload-btn ${
                     cutFiles.length > 0 ? "card-cutfile-upload-btn-active" : ""
-                  } w-5 h-5 rounded border flex items-center justify-center cursor-pointer active:scale-95 transition-all disabled:opacity-50 ${
+                  } w-6 h-6 rounded-md border flex items-center justify-center cursor-pointer active:scale-95 transition-all disabled:opacity-50 ${
                     cutFiles.length > 0
                       ? "bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/60 text-emerald-300"
                       : "bg-slate-800/85 hover:bg-emerald-500/20 border-slate-700 hover:border-emerald-400/60 text-slate-300 hover:text-emerald-200"
@@ -1338,9 +1338,9 @@ export function ProductionKanbanCard({
                   aria-label="Subir arquivo de corte CNC"
                 >
                   {isUploadingCutFile ? (
-                    <RefreshCw className="w-2.5 h-2.5 animate-spin text-emerald-400" />
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
                   ) : (
-                    <Upload className="w-2.5 h-2.5" />
+                    <Upload className="w-3.5 h-3.5" />
                   )}
                 </button>
               )}
@@ -1355,9 +1355,9 @@ export function ProductionKanbanCard({
                       cutFiles[0]?.libraryItemId || topRepeatFile?.id || null
                     );
                   }}
-                  className={`card-cutfile-library-btn h-5 ${
-                    hasRepeatCustomerFlag || compatFiles.length > 0 ? "px-1" : "w-5"
-                  } rounded border text-[8.5px] font-black inline-flex items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-all ${
+                  className={`card-cutfile-library-btn h-6 ${
+                    hasRepeatCustomerFlag || compatFiles.length > 0 ? "px-1.5" : "w-6"
+                  } rounded-md border text-[10.5px] font-black inline-flex items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-all ${
                     hasRepeatCustomerFlag
                       ? "card-cutfile-library-repeat bg-amber-500/20 hover:bg-amber-500/35 border-amber-400/70 text-amber-200"
                       : compatFiles.length > 0
@@ -1375,7 +1375,7 @@ export function ProductionKanbanCard({
                   }
                   aria-label="Abrir Coleção CNC"
                 >
-                  <FolderKanban className="w-2.5 h-2.5 shrink-0" />
+                  <FolderKanban className="w-3.5 h-3.5 shrink-0" />
                   {hasRepeatCustomerFlag ? (
                     <span>★</span>
                   ) : compatFiles.length > 0 ? (
@@ -1384,7 +1384,7 @@ export function ProductionKanbanCard({
                 </button>
               )}
 
-              {renderStageMoveIconButtons("w-5 h-5 rounded")}
+              {renderStageMoveIconButtons("w-6 h-6 rounded-md")}
 
               {onTouchDragStart && (
                 <button
@@ -1394,11 +1394,11 @@ export function ProductionKanbanCard({
                   onTouchStart={triggerImmediateGripDrag}
                   onPointerDown={triggerImmediateGripPointerDown}
                   onClick={(e) => e.stopPropagation()}
-                  className="lg:hidden w-5 h-5 rounded bg-slate-800/90 hover:bg-cyan-600/30 border border-slate-700 text-slate-300 flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing active:scale-95 transition-all"
+                  className="lg:hidden w-6 h-6 rounded-md bg-slate-800/90 hover:bg-cyan-600/30 border border-slate-700 text-slate-300 flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing active:scale-95 transition-all"
                   title="Arraste por aqui para mover o card"
                   aria-label="Arrastar card entre listas"
                 >
-                  <GripVertical className="w-2.5 h-2.5 text-cyan-400" />
+                  <GripVertical className="w-3.5 h-3.5 text-cyan-400" />
                 </button>
               )}
 
@@ -1409,20 +1409,20 @@ export function ProductionKanbanCard({
                     e.stopPropagation();
                     onToggleCompactCard(order.$id);
                   }}
-                  className="w-5 h-5 rounded bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-all shrink-0"
+                  className="w-6 h-6 rounded-md bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-all shrink-0"
                   title="Ver card detalhado"
                   aria-label="Ver card detalhado"
                 >
-                  <ChevronDown className="w-3 h-3" />
+                  <ChevronDown className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
           </div>
 
-          {/* LINHA B — MINIATURA STUDIO 36x36 + PILHA DE METADADOS EM 2 LINHAS (~36px, zero espaço morto) */}
-          <div className="flex items-center gap-1.5 min-w-0">
-            <div className="w-9 shrink-0">
-              <div className="relative group/img w-9 h-9">
+          {/* LINHA B — MINIATURA STUDIO 48x48 + PILHA DE METADADOS EM 2 LINHAS NÍTIDAS */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-12 shrink-0">
+              <div className="relative group/img w-12 h-12">
                 <button
                   type="button"
                   onClick={(e) => {
@@ -1436,7 +1436,7 @@ export function ProductionKanbanCard({
                       );
                     }
                   }}
-                  className="w-9 h-9 rounded-md bg-white border border-slate-700 hover:border-cyan-400 hover:ring-1 hover:ring-cyan-400/50 overflow-hidden flex items-center justify-center p-[1px] shadow-2xs transition-all cursor-pointer"
+                  className="w-12 h-12 rounded-lg bg-white border border-slate-700 hover:border-cyan-400 hover:ring-1 hover:ring-cyan-400/50 overflow-hidden flex items-center justify-center p-0.5 shadow-2xs transition-all cursor-pointer"
                   title="Clique na foto para alterar Gabinete / Cor"
                 >
                   <img
@@ -1462,30 +1462,30 @@ export function ProductionKanbanCard({
                       `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
                     );
                   }}
-                  className="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-tl bg-slate-900/85 hover:bg-cyan-600 text-white opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center cursor-zoom-in"
+                  className="absolute bottom-0 right-0 w-4 h-4 rounded-tl bg-slate-900/85 hover:bg-cyan-600 text-white opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center cursor-zoom-in"
                   title="Ampliar foto do totem"
                   aria-label="Ampliar foto do totem"
                 >
-                  <ZoomIn className="w-2 h-2" />
+                  <ZoomIn className="w-2.5 h-2.5" />
                 </button>
               </div>
             </div>
 
             <div
               onClick={() => onOpenModal(order)}
-              className="min-w-0 flex-1 space-y-0.5 cursor-pointer overflow-hidden"
+              className="min-w-0 flex-1 space-y-1 cursor-pointer overflow-hidden"
             >
               {/* Sub-linha B1: Gabinete + Kit + Status clicável */}
-              <div className="flex items-center gap-1 min-w-0 overflow-hidden leading-none">
+              <div className="flex items-center gap-1.5 min-w-0 overflow-hidden leading-none">
                 <span
-                  className="text-[10.5px] font-extrabold text-cyan-300 leading-none truncate shrink-0 max-w-[78px]"
+                  className="text-xs font-extrabold text-cyan-300 leading-tight truncate shrink-0 max-w-[105px]"
                   title={firstItem?.cabinetName || "Gabinete CNC"}
                 >
                   {ultraShortCabinetLabel}
                   {summary.itemsSummary.length > 1 ? `+${summary.itemsSummary.length - 1}` : ""}
                 </span>
 
-                <span className="text-[8.5px] px-1 py-[1px] rounded-[3px] bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 font-extrabold leading-none shrink-0">
+                <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 font-extrabold leading-none shrink-0">
                   {firstItem?.kitModeLabel || "Gabinete"}
                 </span>
 
@@ -1496,7 +1496,7 @@ export function ProductionKanbanCard({
                       e.stopPropagation();
                       onQuickEditStatus(order);
                     }}
-                    className={`inline-flex items-center gap-0.5 text-[8.5px] px-1 py-[1px] rounded-[3px] border font-extrabold leading-none min-w-0 truncate cursor-pointer transition-all active:scale-95 ${
+                    className={`inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded border font-extrabold leading-none min-w-0 truncate cursor-pointer transition-all active:scale-95 ${
                       cardOpStatus.statusDef
                         ? cardOpStatus.statusDef.pillClass
                         : "bg-slate-800/85 hover:bg-emerald-500/20 border-slate-700 hover:border-emerald-400/60 text-slate-300 hover:text-emerald-200"
@@ -1519,11 +1519,11 @@ export function ProductionKanbanCard({
                 )}
               </div>
 
-              {/* Sub-linha B2: ★ #OdooID + Data + Cronômetro/Fila + Prev + Operadores (sem shrink-0 externo, zero overflow!) */}
-              <div className="flex items-center gap-1 min-w-0 flex-wrap text-[8.5px] leading-none">
+              {/* Sub-linha B2: ★ #OdooID + Data + Cronômetro/Fila + Prev + Operadores */}
+              <div className="flex items-center gap-1 min-w-0 flex-wrap text-[10.5px] leading-none">
                 {summary.odooPriorityStar && (
                   <span
-                    className="odoo-priority-star-pill px-1 py-[1px] rounded-[3px] bg-amber-400/20 border border-amber-400/60 text-amber-200 font-black leading-none shrink-0"
+                    className="odoo-priority-star-pill text-[10.5px] px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-400/60 text-amber-200 font-black leading-none shrink-0"
                     title="Card marcado com Estrela de Prioridade no Odoo"
                   >
                     ★
@@ -1531,7 +1531,7 @@ export function ProductionKanbanCard({
                 )}
                 {summary.odooTaskId && (
                   <span
-                    className="odoo-id-pill px-1 py-[1px] rounded-[3px] bg-violet-500/15 border border-violet-400/40 text-violet-200 font-mono font-bold leading-none shrink-0"
+                    className="odoo-id-pill text-[10.5px] px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/40 text-violet-200 font-mono font-bold leading-none shrink-0"
                     title={`ID do card no Odoo: #${summary.odooTaskId}${
                       summary.odooStageName ? ` (${summary.odooStageName})` : ""
                     }`}
@@ -1540,7 +1540,7 @@ export function ProductionKanbanCard({
                   </span>
                 )}
                 <span
-                  className="font-mono font-bold text-slate-400 shrink-0"
+                  className="text-[10.5px] px-1.5 py-0.5 rounded bg-slate-800/60 border border-slate-700/60 font-mono font-bold text-slate-300 leading-none shrink-0"
                   title={`Pedido de ${orderDateShort} • Na fila atual há ${queueTimeCompact}${
                     order.delivery_address?.city
                       ? ` • ${order.delivery_address.city}/${order.delivery_address.state || "SP"}`
@@ -1552,7 +1552,7 @@ export function ProductionKanbanCard({
 
                 {timerStats.isRunning || timerStats.activeElapsedMs > 0 ? (
                   <span
-                    className={`inline-flex items-center gap-0.5 px-1 py-[1px] rounded-[3px] font-mono font-black leading-none border shrink-0 ${
+                    className={`inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded font-mono font-black leading-none border shrink-0 ${
                       timerStats.isRunning
                         ? "bg-emerald-500/25 text-emerald-200 border-emerald-400/60 animate-pulse"
                         : "bg-slate-800 text-cyan-300 border-slate-700"
@@ -1565,7 +1565,7 @@ export function ProductionKanbanCard({
                   (trace.activeToCollectionMs !== null ||
                     trace.productionLineToCollectionMs !== null) ? (
                   <span
-                    className="inline-flex items-center gap-0.5 px-1 py-[1px] rounded-[3px] bg-emerald-500/20 text-emerald-200 border border-emerald-400/50 font-mono font-black leading-none shrink-0"
+                    className="inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/50 font-mono font-black leading-none shrink-0"
                     title={`Concluído p/ Coleta em ${formatOrderTimestampPtBr(
                       trace.productionCompletedAtIso
                     )}`}
@@ -1577,7 +1577,7 @@ export function ProductionKanbanCard({
                   </span>
                 ) : !trace.isCompleted ? (
                   <span
-                    className={`inline-flex items-center gap-0.5 px-1 py-[1px] rounded-[3px] font-mono font-bold leading-none border shrink-0 ${
+                    className={`inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded font-mono font-bold leading-none border shrink-0 ${
                       trace.isOverdue
                         ? "bg-rose-500/20 text-rose-200 border-rose-500/40"
                         : "bg-slate-800/80 text-slate-300 border-slate-700/80"
@@ -1598,11 +1598,11 @@ export function ProductionKanbanCard({
                       if (onEditForecastDate) onEditForecastDate(order);
                       else onOpenModal(order);
                     }}
-                    className={`inline-flex items-center px-1 py-[1px] rounded-[3px] font-bold leading-none border min-w-0 max-w-[78px] truncate cursor-pointer active:scale-95 transition-all hover:brightness-110 ${
+                    className={`inline-flex items-center text-[10.5px] px-1.5 py-0.5 rounded font-bold leading-none border min-w-0 max-w-[112px] truncate cursor-pointer active:scale-95 transition-all hover:brightness-110 ${
                       forecast.riskLevel === "atrasado_critico"
                         ? "bg-rose-500/20 text-rose-200 border-rose-500/45"
                         : forecast.isManualOverride
-                        ? "bg-violet-500/25 text-violet-100 border-violet-400/65"
+                        ? "bg-violet-500/20 text-violet-100 border-violet-400/65"
                         : forecast.riskLevel === "risco_atraso" ||
                           forecast.riskLevel === "atencao"
                         ? "bg-amber-500/20 text-amber-200 border-amber-500/45"
@@ -1625,7 +1625,7 @@ export function ProductionKanbanCard({
                     {assignees.slice(0, 2).map((m) => (
                       <span
                         key={m.memberId}
-                        className="w-3.5 h-3.5 rounded-full text-[7px] font-black text-slate-950 inline-flex items-center justify-center ring-1 ring-slate-900"
+                        className="w-4 h-4 rounded-full text-[8px] font-black text-slate-950 inline-flex items-center justify-center ring-1 ring-slate-900"
                         style={{ backgroundColor: m.accentHex || "#06b6d4" }}
                         title={`${m.name}${m.role ? ` (${m.role})` : ""}`}
                       >
@@ -1633,7 +1633,7 @@ export function ProductionKanbanCard({
                       </span>
                     ))}
                     {assignees.length > 2 && (
-                      <span className="w-3.5 h-3.5 rounded-full bg-slate-700 text-white text-[7px] font-black inline-flex items-center justify-center ring-1 ring-slate-900">
+                      <span className="w-4 h-4 rounded-full bg-slate-700 text-white text-[8px] font-black inline-flex items-center justify-center ring-1 ring-slate-900">
                         +{assignees.length - 2}
                       </span>
                     )}
@@ -1651,7 +1651,7 @@ export function ProductionKanbanCard({
                 if (onQuickEditStatus) onQuickEditStatus(order);
                 else onOpenModal(order);
               }}
-              className={`card-status-note-pill w-full text-left px-1.5 py-[1px] rounded border text-[8.5px] font-extrabold leading-tight flex items-center justify-between gap-1 cursor-pointer transition-all hover:brightness-110 ${
+              className={`card-status-note-pill w-full text-left px-2 py-1 rounded-md border text-[11px] font-extrabold leading-tight flex items-center justify-between gap-1.5 cursor-pointer transition-all hover:brightness-110 ${
                 cardOpStatus.statusDef
                   ? cardOpStatus.statusDef.noteBoxClass
                   : "bg-cyan-950/55 border-cyan-500/45 text-cyan-100"
@@ -1659,14 +1659,14 @@ export function ProductionKanbanCard({
               title={`Observação: ${cardOpStatus.statusNote} (Clique para editar)`}
             >
               <span className="truncate">💬 {cardOpStatus.statusNote}</span>
-              <Pencil className="w-2 h-2 opacity-65 shrink-0" />
+              <Pencil className="w-3 h-3 opacity-70 shrink-0" />
             </button>
           )}
 
-          {/* LINHA C — LARGURA 100% DO CARD: Specs clicáveis + Custom Tags + 100% das Etiquetas Odoo em micro-pílulas */}
+          {/* LINHA C — LARGURA 100% DO CARD: Specs clicáveis (11.5px) + Custom Tags + 100% das Etiquetas Odoo (10.5px) */}
           <div
             onClick={() => onOpenModal(order)}
-            className="flex items-center gap-[2px] flex-wrap cursor-pointer"
+            className="flex items-center gap-1 flex-wrap cursor-pointer"
           >
             {firstItem && !isStandardVisualColor(firstItem.color.label) && (
               <button
@@ -1676,11 +1676,11 @@ export function ProductionKanbanCard({
                   if (onQuickEditSpec) onQuickEditSpec(order, "cabinet_color");
                   else onOpenModal(order);
                 }}
-                className="inline-flex items-center gap-0.5 px-1 py-0 rounded-[3px] bg-slate-800/95 border border-slate-600/80 hover:border-cyan-400 text-[8.5px] font-black text-white leading-[13px] cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-800/95 border border-slate-600/80 hover:border-cyan-400 text-[11.5px] font-extrabold text-white leading-tight cursor-pointer"
                 title={`Cor especial: ${firstItem.color.label} (Clique para editar)`}
               >
                 <ColorSwatchDot swatch={firstItem.color} size="sm" />
-                <span className="truncate max-w-[90px]">{firstItem.color.label}</span>
+                <span className="truncate max-w-[145px]">{firstItem.color.label}</span>
               </button>
             )}
 
@@ -1693,7 +1693,7 @@ export function ProductionKanbanCard({
                     if (onQuickEditSpec) onQuickEditSpec(order, "monitor");
                     else onOpenModal(order);
                   }}
-                  className={`inline-flex items-center gap-0.5 px-1 py-0 rounded-[3px] border text-[8.5px] font-black leading-[13px] cursor-pointer transition-all hover:ring-1 hover:ring-cyan-400/60 ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11.5px] font-extrabold leading-tight cursor-pointer transition-all hover:ring-1 hover:ring-cyan-400/60 ${
                     firstItem.monitorRemoved
                       ? "bg-rose-500/20 border-rose-500/55 text-rose-200"
                       : firstItem.monitorCustom
@@ -1702,8 +1702,8 @@ export function ProductionKanbanCard({
                   }`}
                   title={`Monitor / Tela: ${firstItem.monitorLabel} (Clique para editar)`}
                 >
-                  <Monitor className="w-2.5 h-2.5 shrink-0" />
-                  <span className="truncate max-w-[92px]">
+                  <Monitor className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate max-w-[145px]">
                     {firstItem.monitorShortLabel || "Tela a conf."}
                   </span>
                 </button>
@@ -1715,7 +1715,7 @@ export function ProductionKanbanCard({
                     if (onQuickEditSpec) onQuickEditSpec(order, "printer");
                     else onOpenModal(order);
                   }}
-                  className={`inline-flex items-center gap-0.5 px-1 py-0 rounded-[3px] border text-[8.5px] font-black leading-[13px] cursor-pointer transition-all hover:ring-1 hover:ring-emerald-400/60 ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11.5px] font-extrabold leading-tight cursor-pointer transition-all hover:ring-1 hover:ring-emerald-400/60 ${
                     firstItem.printerRemoved
                       ? "bg-rose-500/20 border-rose-500/55 text-rose-200"
                       : firstItem.printerCustom
@@ -1724,8 +1724,8 @@ export function ProductionKanbanCard({
                   }`}
                   title={`Impressora: ${firstItem.printerLabel} (Clique para editar)`}
                 >
-                  <Printer className="w-2.5 h-2.5 shrink-0" />
-                  <span className="truncate max-w-[84px]">
+                  <Printer className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate max-w-[130px]">
                     {firstItem.printerShortLabel || "S/ Impr."}
                   </span>
                 </button>
@@ -1734,21 +1734,21 @@ export function ProductionKanbanCard({
 
             {summary.hasReader && (
               <span
-                className="inline-flex items-center gap-0.5 px-1 py-0 rounded-[3px] bg-purple-500/20 border border-purple-400/60 text-purple-200 text-[8.5px] font-black leading-[13px]"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-500/20 border border-purple-400/60 text-purple-200 text-[11.5px] font-extrabold leading-tight"
                 title={`Acessório CNC: ${summary.readerBadge}`}
               >
-                <QrCode className="w-2.5 h-2.5 shrink-0" />
-                <span className="truncate max-w-[92px]">{summary.readerBadge}</span>
+                <QrCode className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate max-w-[145px]">{summary.readerBadge}</span>
               </span>
             )}
 
             {summary.hasCamera && (
               <span
-                className="inline-flex items-center gap-0.5 px-1 py-0 rounded-[3px] bg-fuchsia-500/20 border border-fuchsia-400/60 text-fuchsia-200 text-[8.5px] font-black leading-[13px]"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-fuchsia-500/20 border border-fuchsia-400/60 text-fuchsia-200 text-[11.5px] font-extrabold leading-tight"
                 title={`Acessório CNC: ${summary.cameraBadge}`}
               >
-                <Camera className="w-2.5 h-2.5 shrink-0" />
-                <span className="truncate max-w-[96px]">{summary.cameraBadge}</span>
+                <Camera className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate max-w-[145px]">{summary.cameraBadge}</span>
               </span>
             )}
 
@@ -1763,11 +1763,11 @@ export function ProductionKanbanCard({
                     if (onQuickManageCustomTags) onQuickManageCustomTags(order, ctag.id);
                     else onOpenModal(order);
                   }}
-                  className={`inline-flex items-center gap-0.5 px-1 py-0 rounded-[3px] border text-[8.5px] font-black leading-[13px] cursor-pointer transition-all ${toneStyle.pillClass}`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11.5px] font-extrabold leading-tight cursor-pointer transition-all ${toneStyle.pillClass}`}
                   title={`Etiqueta manual: ${ctag.label} (Clique para editar ou remover)`}
                 >
-                  <ProductionCustomTagIcon iconKey={ctag.iconKey} className="w-2.5 h-2.5 shrink-0" />
-                  <span className="truncate max-w-[105px]">{ctag.label}</span>
+                  <ProductionCustomTagIcon iconKey={ctag.iconKey} className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate max-w-[145px]">{ctag.label}</span>
                 </button>
               );
             })}
@@ -1779,18 +1779,18 @@ export function ProductionKanbanCard({
                   e.stopPropagation();
                   onQuickManageCustomTags(order, null);
                 }}
-                className="card-add-tag-btn inline-flex items-center justify-center w-3.5 h-3.5 rounded-[3px] border border-dashed border-slate-600/80 bg-slate-800/60 hover:bg-cyan-500/20 hover:border-cyan-400/70 text-slate-400 hover:text-cyan-200 cursor-pointer active:scale-95 transition-all shrink-0"
+                className="card-add-tag-btn inline-flex items-center justify-center w-5 h-5 rounded-md border border-dashed border-slate-600/80 bg-slate-800/60 hover:bg-cyan-500/20 hover:border-cyan-400/70 text-slate-400 hover:text-cyan-200 cursor-pointer active:scale-95 transition-all shrink-0"
                 title="Adicionar nova etiqueta / detalhe neste card"
                 aria-label="Adicionar nova etiqueta"
               >
-                <Plus className="w-2 h-2 stroke-[2.5]" />
+                <Plus className="w-3 h-3 stroke-[2.5]" />
               </button>
             )}
 
             {summary.odooTags.map((tag) => (
               <span
                 key={tag}
-                className={`px-1 py-0 rounded-[3px] border text-[8px] font-bold leading-[12.5px] truncate max-w-[125px] ${resolveOdooTagPillClass(
+                className={`px-1.5 py-0.5 rounded-md border text-[10.5px] font-bold leading-tight truncate max-w-[180px] ${resolveOdooTagPillClass(
                   tag
                 )}`}
                 title={`Etiqueta Odoo: ${tag}`}
@@ -1800,20 +1800,20 @@ export function ProductionKanbanCard({
             ))}
           </div>
 
-          {/* LINHA D OPCIONAL (18px): Nota/Anexos Odoo E/OU Arquivo de Corte CNC anexado em linha única ultra-slim */}
+          {/* LINHA D OPCIONAL: Nota/Anexos Odoo E/OU Arquivo de Corte CNC anexado com leitura nítida */}
           {hasCompactBottomRow && (
-            <div className="flex items-center gap-1 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
               {hasOdooCompactRow && (
                 <div
                   onClick={() => onOpenModal(order)}
-                  className="odoo-card-notes-box h-[18px] px-1 rounded border border-violet-500/35 bg-violet-950/25 hover:border-violet-400/60 flex items-center gap-1 min-w-0 flex-1 cursor-pointer transition-colors"
+                  className="odoo-card-notes-box min-h-[26px] px-2 py-1 rounded-md border border-violet-500/35 bg-violet-950/25 hover:border-violet-400/60 flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer transition-colors"
                   title={
                     summary.odooDescriptionSnippet
                       ? `Odoo: ${summary.odooDescriptionSnippet}`
                       : "Anexos sincronizados do card no Odoo (clique para abrir completo)"
                   }
                 >
-                  <span className="odoo-card-notes-text text-[8.5px] font-semibold text-slate-100 leading-none truncate flex-1 min-w-0">
+                  <span className="odoo-card-notes-text text-[11px] font-semibold text-slate-100 leading-snug truncate flex-1 min-w-0">
                     {summary.odooDescriptionSnippet
                       ? `📝 ${summary.odooDescriptionSnippet}`
                       : `📎 ${
@@ -1829,7 +1829,7 @@ export function ProductionKanbanCard({
                         e.stopPropagation();
                         onZoomPhoto(img.url, `Odoo: ${img.fileName}`);
                       }}
-                      className="relative w-3.5 h-3.5 rounded-[2px] border border-violet-400/50 bg-slate-950 overflow-hidden shrink-0 cursor-zoom-in hover:ring-1 hover:ring-cyan-400 transition-all"
+                      className="relative w-5 h-5 rounded border border-violet-400/50 bg-slate-950 overflow-hidden shrink-0 cursor-zoom-in hover:ring-1 hover:ring-cyan-400 transition-all"
                       title={`Ampliar foto do Odoo: ${img.fileName}`}
                     >
                       <img
@@ -1842,7 +1842,7 @@ export function ProductionKanbanCard({
                     </button>
                   ))}
                   {summary.odooImageAttachments.length > 3 && (
-                    <span className="px-0.5 rounded-[2px] bg-violet-500/20 text-violet-200 text-[7.5px] font-extrabold leading-none shrink-0">
+                    <span className="px-1 py-0.5 rounded bg-violet-500/20 text-violet-200 text-[9.5px] font-extrabold leading-none shrink-0">
                       +{summary.odooImageAttachments.length - 3}
                     </span>
                   )}
@@ -1853,11 +1853,11 @@ export function ProductionKanbanCard({
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()}
-                      className="inline-flex items-center gap-0.5 px-1 py-0 rounded-[2px] bg-slate-800/90 hover:bg-violet-500/25 border border-slate-600/80 text-slate-200 text-[7.5px] font-bold leading-none truncate max-w-[65px] shrink-0"
+                      className="inline-flex items-center justify-center w-5 h-5 rounded bg-slate-800/90 hover:bg-violet-500/25 border border-slate-600/80 text-slate-200 shrink-0"
                       title={`Baixar anexo do Odoo: ${doc.fileName}`}
+                      aria-label={`Baixar anexo do Odoo: ${doc.fileName}`}
                     >
-                      <Download className="w-2 h-2 shrink-0 text-violet-300" />
-                      <span className="truncate">{doc.fileName}</span>
+                      <Download className="w-3 h-3 shrink-0 text-violet-300" />
                     </a>
                   ))}
                 </div>
@@ -1873,8 +1873,8 @@ export function ProductionKanbanCard({
                   return (
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className={`card-cutfile-ready-bar card-cutfile-download-link h-[18px] px-1 rounded bg-emerald-950/60 border border-emerald-400/55 flex items-center justify-between gap-1 text-[8.5px] leading-none ${
-                        hasOdooCompactRow ? "shrink-0 max-w-[115px]" : "min-w-0 flex-1"
+                      className={`card-cutfile-ready-bar card-cutfile-download-link min-h-[26px] px-2 py-1 rounded-md bg-emerald-950/60 border border-emerald-400/55 flex items-center justify-between gap-1 text-[10.5px] leading-none ${
+                        hasOdooCompactRow ? "shrink-0 max-w-[140px]" : "min-w-0 flex-1"
                       }`}
                     >
                       <span
@@ -1885,40 +1885,43 @@ export function ProductionKanbanCard({
                             onOpenModal(order);
                           }
                         }}
-                        className="inline-flex items-center gap-0.5 min-w-0 flex-1 cursor-pointer hover:text-cyan-200"
+                        className="inline-flex items-center gap-1 min-w-0 flex-1 cursor-pointer hover:text-cyan-200"
                         title={`${cf.fileName}${
                           extraCuts > 0 ? ` (+${extraCuts} arquivo(s) no card)` : ""
                         } — Clique para inspecionar`}
                       >
-                        <span className="px-0.5 py-[1px] rounded-[2px] bg-emerald-500/25 text-emerald-200 font-mono text-[7.5px] font-black leading-none shrink-0">
+                        <span className="px-1 py-0.5 rounded bg-emerald-500/25 text-emerald-200 font-mono text-[9.5px] font-black leading-none shrink-0">
                           {cf.extension}
                         </span>
                         {!hasOdooCompactRow && (
-                          <span className="font-extrabold text-white truncate">{cf.fileName}</span>
+                          <span className="text-[10.5px] font-extrabold text-white truncate">
+                            {cf.fileName}
+                          </span>
                         )}
                         {extraCuts > 0 && (
-                          <span className="text-emerald-200 text-[7.5px] font-black leading-none shrink-0">
+                          <span className="text-emerald-200 text-[9.5px] font-black leading-none shrink-0">
                             +{extraCuts}
                           </span>
                         )}
                       </span>
 
-                      <div className="flex items-center gap-0.5 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0">
                         {!isConfirmingDel && (
                           <a
                             href={cf.downloadUrl}
                             download={cf.fileName}
                             onClick={(e) => e.stopPropagation()}
-                            className="card-cutfile-dl-btn w-3.5 h-3.5 rounded-[2px] bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 inline-flex items-center justify-center shrink-0 cursor-pointer"
+                            className="card-cutfile-dl-btn h-5 px-1.5 rounded bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 text-[10.5px] font-black inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer"
                             title={`Baixar arquivo de corte (${cf.extension}): ${cf.fileName}`}
                             aria-label={`Baixar ${cf.fileName}`}
                           >
-                            <Download className="w-2 h-2 shrink-0" />
+                            <Download className="w-3 h-3 shrink-0" />
+                            {!hasOdooCompactRow && <span>Baixar</span>}
                           </a>
                         )}
                         {onRemoveCutFile &&
                           (isConfirmingDel ? (
-                            <div className="inline-flex items-center gap-0.5">
+                            <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
                                 disabled={isRemovingThis}
@@ -1931,11 +1934,11 @@ export function ProductionKanbanCard({
                                     setRemovingCutId(null);
                                   }
                                 }}
-                                className="px-1 py-[1px] rounded-[2px] bg-rose-600 hover:bg-rose-500 text-white text-[7.5px] font-black inline-flex items-center cursor-pointer"
+                                className="h-5 px-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-black inline-flex items-center justify-center cursor-pointer"
                                 title="Confirmar exclusão deste arquivo de corte"
                               >
                                 {isRemovingThis ? (
-                                  <RefreshCw className="w-2 h-2 animate-spin" />
+                                  <RefreshCw className="w-3 h-3 animate-spin" />
                                 ) : (
                                   <span>Sim</span>
                                 )}
@@ -1943,21 +1946,21 @@ export function ProductionKanbanCard({
                               <button
                                 type="button"
                                 onClick={() => setConfirmRemoveCutId(null)}
-                                className="w-3.5 h-3.5 rounded-[2px] bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer"
+                                className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer"
                                 title="Cancelar exclusão"
                               >
-                                <X className="w-2 h-2" />
+                                <X className="w-3 h-3" />
                               </button>
                             </div>
                           ) : (
                             <button
                               type="button"
                               onClick={() => setConfirmRemoveCutId(cf.id)}
-                              className="w-3.5 h-3.5 rounded-[2px] bg-slate-900/90 hover:bg-rose-600/30 border border-slate-700/80 hover:border-rose-500/60 text-slate-400 hover:text-rose-200 flex items-center justify-center cursor-pointer active:scale-95 transition-all"
+                              className="w-5 h-5 rounded bg-slate-900/90 hover:bg-rose-600/30 border border-slate-700/80 hover:border-rose-500/60 text-slate-400 hover:text-rose-200 flex items-center justify-center cursor-pointer active:scale-95 transition-all"
                               title={`Excluir "${cf.fileName}" deste card`}
                               aria-label={`Excluir arquivo de corte ${cf.fileName}`}
                             >
-                              <Trash2 className="w-2 h-2" />
+                              <Trash2 className="w-3 h-3" />
                             </button>
                           ))}
                       </div>

@@ -27,18 +27,18 @@ const EXPECTED_STUDIO_FILES = [
 ] as const;
 
 async function main() {
-  console.log("🧪 [v4.1.5] Validando Modo TV padrão, cards compactos e 11 renders de estúdio...");
+  console.log("🧪 [v4.1.6] Validando Modo TV padrão, calibragem de legibilidade (~4 cards/lista) e 11 renders de estúdio...");
 
-  // 1. Versionamento 4.1.5 (regra estrita de dígitos únicos 0-9)
+  // 1. Versionamento 4.1.6 (regra estrita de dígitos únicos 0-9)
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8"));
   const swSource = fs.readFileSync(path.join(ROOT_DIR, "public", "sw.js"), "utf8");
 
-  assert.equal(pkgJson.version, "4.1.5", "package.json deve estar na versão 4.1.5");
-  assert.equal(siteConfig.version, "4.1.5", "siteConfig.version deve estar na versão 4.1.5");
+  assert.equal(pkgJson.version, "4.1.6", "package.json deve estar na versão 4.1.6");
+  assert.equal(siteConfig.version, "4.1.6", "siteConfig.version deve estar na versão 4.1.6");
   assert.match(
     swSource,
-    /CACHE_NAME\s*=\s*"totem-pro-pwa-v4\.1\.5"/,
-    "public/sw.js deve usar CACHE_NAME totem-pro-pwa-v4.1.5"
+    /CACHE_NAME\s*=\s*"totem-pro-pwa-v4\.1\.6"/,
+    "public/sw.js deve usar CACHE_NAME totem-pro-pwa-v4.1.6"
   );
   for (const part of String(pkgJson.version).split(".")) {
     assert.match(part, /^[0-9]$/, `Componente de versão '${part}' deve ter dígito único (0-9)`);
@@ -173,13 +173,19 @@ async function main() {
     "ProductionKanbanBoard deve aplicar classe kanban-tv-root para suporte limpo a Dark/Light no Modo TV"
   );
   assert.ok(
-    boardSource.includes('"space-y-1.5"'),
-    "ProductionKanbanBoard deve usar espaçamento vertical enxuto space-y-1.5 nas listas compactas"
+    boardSource.includes('"space-y-2"'),
+    "ProductionKanbanBoard deve usar espaçamento vertical limpo space-y-2 nas listas compactas"
   );
 
   const cardSource = fs.readFileSync(
     path.join(ROOT_DIR, "src", "components", "production", "ProductionKanbanCard.tsx"),
     "utf8"
+  );
+  const compactBlockMatch =
+    cardSource.split("if (compactMode)")[1]?.split(/\r?\n  return \(\r?\n/)[0] || "";
+  assert.ok(
+    compactBlockMatch.length > 500,
+    "Bloco if (compactMode) deve existir em ProductionKanbanCard.tsx"
   );
   assert.ok(
     cardSource.includes("kanban-compact-card"),
@@ -191,15 +197,38 @@ async function main() {
     "ProductionKanbanCard deve usar overflow-hidden em .kanban-compact-card para impedir overflow lateral de badges"
   );
   assert.ok(
-    cardSource.includes("w-9 h-9"),
-    "ProductionKanbanCard deve renderizar miniatura de estúdio 36x36 (w-9 h-9) no modo Resumido de alta densidade"
+    compactBlockMatch.includes("w-12 h-12"),
+    "ProductionKanbanCard deve renderizar miniatura de estúdio 48x48 (w-12 h-12) no modo Resumido calibrado"
+  );
+  assert.ok(
+    compactBlockMatch.includes("text-[13.5px]"),
+    "ProductionKanbanCard deve renderizar título do cliente em text-[13.5px] no modo Resumido"
+  );
+  assert.ok(
+    compactBlockMatch.includes("text-[11.5px]"),
+    "ProductionKanbanCard deve renderizar specs de hardware (Monitor/Impressora) em text-[11.5px] no modo Resumido"
+  );
+  const odooTagsCompactSlice = compactBlockMatch.split("summary.odooTags.map")[1]?.slice(0, 400) || "";
+  assert.ok(
+    odooTagsCompactSlice.includes("text-[10.5px]"),
+    "ProductionKanbanCard deve renderizar etiquetas Odoo em text-[10.5px] no modo Resumido"
+  );
+  assert.equal(
+    odooTagsCompactSlice.includes("text-[8px]"),
+    false,
+    "ProductionKanbanCard não deve usar micro-tags text-[8px] nas etiquetas Odoo do modo Resumido"
+  );
+  assert.equal(
+    compactBlockMatch.includes("rounded-[3px]"),
+    false,
+    "ProductionKanbanCard não deve usar micro-pílulas rounded-[3px] ilegíveis no modo Resumido"
   );
   assert.ok(
     cardSource.includes("summary.odooTags.map"),
     "ProductionKanbanCard deve preservar 100% das etiquetas sincronizadas do Odoo"
   );
 
-  // 5. Proteção cssnano-simple em globals.css (nenhum seletor [class*="... "] com espaço final)
+  // 5. Proteção cssnano-simple e safe-area window-controls-overlay em globals.css
   const globalsCss = fs.readFileSync(
     path.join(ROOT_DIR, "src", "app", "globals.css"),
     "utf8"
@@ -209,8 +238,12 @@ async function main() {
     false,
     "globals.css não pode conter espaços finais dentro de seletores [class*=\"...\"] (quebra cssnano-simple no next build)"
   );
+  assert.ok(
+    globalsCss.includes("window-controls-overlay"),
+    "globals.css deve proteger .kanban-tv-root > .admin-pwa-header contra sobreposição da barra de janela PWA Windows (window-controls-overlay)"
+  );
 
-  console.log("✅ [PASS] validate-v415-tv-studio-compact: 11/11 renders de estúdio, matriz Modelo×Cor, Modo TV padrão e cards compactos 100% validados!");
+  console.log("✅ [PASS] validate-v415-tv-studio-compact (v4.1.6): 11/11 renders de estúdio, matriz Modelo×Cor, Modo TV padrão e calibragem de legibilidade (~4 cards/lista) 100% validados!");
 }
 
 main().catch((err) => {

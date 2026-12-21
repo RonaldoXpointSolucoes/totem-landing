@@ -2673,9 +2673,7 @@ export function ProductionKanbanBoard({
               : tvMode && colOrders.length > 1 && expandedColumnsCount === 2
               ? "grid grid-cols-1 xl:grid-cols-2 auto-rows-max items-start gap-2"
               : isColumnCompact
-              ? tvMode
-                ? "space-y-1"
-                : "space-y-1.5"
+              ? "space-y-2"
               : "space-y-2.5";
 
           if (isSlimRail) {
@@ -2834,7 +2832,7 @@ export function ProductionKanbanBoard({
                 onDragEnd={clearAllDragStates}
                 title={!tvMode && onColumnsChange ? "Arraste o topo da lista para reordenar" : undefined}
                 className={`${
-                  tvMode ? "py-1 px-2 space-y-0.5" : "p-2 sm:px-2.5 sm:py-2 space-y-1"
+                  tvMode ? "py-1.5 px-2.5 space-y-1" : "p-2 sm:px-2.5 sm:py-2 space-y-1"
                 } rounded-t-xl bg-gradient-to-b ${stageCol.headerGradientClass} border-b border-slate-800 shrink-0 ${
                   !tvMode && onColumnsChange ? "cursor-grab active:cursor-grabbing" : ""
                 }`}
@@ -2844,10 +2842,10 @@ export function ProductionKanbanBoard({
                     <h3
                       className={`font-black text-white tracking-tight leading-tight ${
                         tvMode && isColumnCompact
-                          ? "text-xs truncate"
+                          ? "text-[13px] sm:text-[13.5px] truncate"
                           : tvMode && tvMacro && !isColumnCompact
                           ? "text-sm sm:text-base line-clamp-2 break-words"
-                          : "text-xs sm:text-[13px] line-clamp-2 break-words"
+                          : "text-xs sm:text-[13.5px] line-clamp-2 break-words"
                       }`}
                       title={stageCol.title}
                     >
@@ -3069,9 +3067,7 @@ export function ProductionKanbanBoard({
                 }}
                 className={`${
                   isColumnCompact
-                    ? tvMode
-                      ? "px-1.5 pt-1 pb-2"
-                      : "px-2 pt-1.5 pb-3"
+                    ? "px-2 pt-1.5 pb-3"
                     : "px-2.5 pt-3 pb-6"
                 } overflow-y-auto overscroll-y-contain flex-1 min-h-0`}
               >
