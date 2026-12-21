@@ -2653,9 +2653,11 @@ export function ProductionKanbanBoard({
               : expandedColumnsCount === 3
               ? "md:flex-1 md:shrink md:w-auto md:min-w-[320px] md:max-w-none"
               : expandedColumnsCount === 4
-              ? "md:flex-1 md:shrink md:w-auto md:min-w-[305px] md:max-w-none"
+              ? tvMode
+                ? "md:flex-1 md:shrink md:w-auto md:min-w-[244px] md:max-w-none"
+                : "md:flex-1 md:shrink md:w-auto md:min-w-[305px] md:max-w-none"
               : tvMode
-              ? "md:flex-1 md:shrink md:w-auto md:min-w-[272px] md:max-w-none"
+              ? "md:flex-1 md:shrink md:w-auto md:min-w-[224px] md:max-w-none"
               : "md:flex-1 md:shrink md:w-auto md:min-w-[310px] xl:min-w-[328px] md:max-w-none";
 
           const visibilityClass = `flex w-[84vw] max-w-[336px] sm:w-[316px] sm:max-w-[336px] ${desktopColumnWidthClass}`;
@@ -2832,7 +2834,7 @@ export function ProductionKanbanBoard({
                 onDragEnd={clearAllDragStates}
                 title={!tvMode && onColumnsChange ? "Arraste o topo da lista para reordenar" : undefined}
                 className={`${
-                  tvMode ? "py-1.5 px-2.5 space-y-1" : "p-2 sm:px-2.5 sm:py-2 space-y-1"
+                  tvMode ? "py-1 px-2 space-y-0.5" : "p-2 sm:px-2.5 sm:py-2 space-y-1"
                 } rounded-t-xl bg-gradient-to-b ${stageCol.headerGradientClass} border-b border-slate-800 shrink-0 ${
                   !tvMode && onColumnsChange ? "cursor-grab active:cursor-grabbing" : ""
                 }`}
@@ -3067,7 +3069,7 @@ export function ProductionKanbanBoard({
                 }}
                 className={`${
                   isColumnCompact
-                    ? "px-2 pt-1.5 pb-3"
+                    ? "px-1.5 pt-1 pb-1.5"
                     : "px-2.5 pt-3 pb-6"
                 } overflow-y-auto overscroll-y-contain flex-1 min-h-0`}
               >

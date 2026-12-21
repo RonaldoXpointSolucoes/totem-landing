@@ -1230,6 +1230,19 @@ export function ProductionKanbanCard({
     )
       .replace(/\s*\(Pedestal\)/i, "")
       .replace(/\s*\/\s*Mesa/i, "");
+    const compactKitLabel = (firstItem?.kitModeLabel || "Gabinete")
+      .replace(/^S[óo]\s+Gabinete(?:\s+CNC)?$/i, "Só Gab.")
+      .replace(/^Kit\s+Completo(?:\s+CNC)?$/i, "Kit")
+      .replace(/^Gabinete\s+CNC$/i, "Gabinete");
+    const compactQueueLabel = queueTimeCompact.split(" ")[0] || queueTimeCompact;
+    const compactPrevLabel = forecast
+      ? (
+          forecast.cardBadgeLabel ||
+          forecast.predictedShortLabel.replace(/\s*\(.*\)/, "")
+        )
+          .replace(/^(seg|ter|qua|qui|sex|s[áa]b|dom)[a-zçáéíóú]*\.?\s+/i, "")
+          .slice(0, 8)
+      : "";
 
     return (
       <div
@@ -1246,7 +1259,7 @@ export function ProductionKanbanCard({
         onTouchEnd={clearLongPressTimer}
         onTouchCancel={clearLongPressTimer}
         onClickCapture={handleCardClickCapture}
-        className={`kanban-compact-card relative group rounded-xl bg-slate-900/95 border border-l-[3px] transition-[opacity,border-color,box-shadow] duration-150 overflow-hidden cursor-grab active:cursor-grabbing ${
+        className={`kanban-compact-card relative group min-h-[172px] flex flex-col rounded-xl bg-slate-900/95 border border-l-[3px] transition-[opacity,border-color,box-shadow] duration-150 overflow-hidden cursor-grab active:cursor-grabbing ${
           isDragging ? "touch-none" : "touch-pan-x touch-pan-y"
         } ${
           isFileDropHover
@@ -1285,690 +1298,695 @@ export function ProductionKanbanCard({
           </div>
         )}
         {!order.is_payment_confirmed && (
-          <div className="px-2.5 py-0.5 bg-gradient-to-r from-orange-600 to-amber-500 text-slate-950 font-black text-[9.5px] uppercase tracking-wider leading-tight flex items-center justify-between gap-1">
+          <div className="px-2 py-0.5 bg-gradient-to-r from-orange-600 to-amber-500 text-slate-950 font-black text-[9px] uppercase tracking-wider leading-tight flex items-center justify-between gap-1 shrink-0">
             <span className="truncate">📐 ORÇAMENTO — AGUARD. PAGTO</span>
           </div>
         )}
 
-        <div className="px-2.5 py-2 space-y-1.5">
-          {renderHiddenCutFileInput()}
+        <div className="px-1.5 py-1.5 flex-1 flex flex-col justify-between gap-1 min-w-0 overflow-hidden">
+          <div className="space-y-1 min-w-0">
+            {renderHiddenCutFileInput()}
 
-          {/* LINHA A — CABEÇALHO LEGÍVEL: [1x] Cliente (13.5px) | Upload + Coleção CNC + ‹ › + ▾ */}
-          <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-slate-800/70">
-            <div
-              onClick={() => onOpenModal(order)}
-              className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
-            >
-              <span
-                className={`card-qty-pill shrink-0 inline-flex items-center justify-center px-1.5 py-0.5 rounded-md text-xs text-white font-black leading-none border ${
-                  summary.totalUnits > 1
-                    ? "bg-emerald-500 border-emerald-200 ring-1 ring-emerald-300/70"
-                    : "bg-emerald-600 border-emerald-300/70"
-                }`}
-                title={`Quantidade: ${summary.totalUnits} unidade(s)`}
+            {/* LINHA A — CABEÇALHO LEGÍVEL: [1x] Cliente (13.5px) | Upload + Coleção CNC + ‹ › + ▾ */}
+            <div className="flex items-center justify-between gap-1 pb-0.5 border-b border-slate-800/70 min-w-0">
+              <div
+                onClick={() => onOpenModal(order)}
+                className="flex items-center gap-1 min-w-0 flex-1 overflow-hidden cursor-pointer"
               >
-                {summary.totalUnits}x
-              </span>
+                <span
+                  className={`card-qty-pill shrink-0 inline-flex items-center justify-center px-1.5 py-0.5 rounded text-xs text-white font-black leading-none border ${
+                    summary.totalUnits > 1
+                      ? "bg-emerald-500 border-emerald-200 ring-1 ring-emerald-300/70"
+                      : "bg-emerald-600 border-emerald-300/70"
+                  }`}
+                  title={`Quantidade: ${summary.totalUnits} unidade(s)`}
+                >
+                  {summary.totalUnits}x
+                </span>
 
-              <h4
-                className="text-[13.5px] font-black text-white leading-snug truncate flex-1 min-w-0 group-hover:text-cyan-200 transition-colors"
-                title={formattedCustomerTitle}
+                <h4
+                  className="text-[13.5px] font-black text-white leading-tight truncate flex-1 min-w-0 group-hover:text-cyan-200 transition-colors"
+                  title={formattedCustomerTitle}
+                >
+                  {formattedCustomerTitle}
+                </h4>
+              </div>
+
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="shrink-0 flex items-center gap-0.5"
               >
-                {formattedCustomerTitle}
-              </h4>
+                {onUploadCutFiles && (
+                  <button
+                    type="button"
+                    disabled={isUploadingCutFile}
+                    onClick={triggerCutFilePicker}
+                    className={`card-cutfile-upload-btn ${
+                      cutFiles.length > 0 ? "card-cutfile-upload-btn-active" : ""
+                    } w-5 h-5 rounded border flex items-center justify-center cursor-pointer active:scale-95 transition-all disabled:opacity-50 ${
+                      cutFiles.length > 0
+                        ? "bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/60 text-emerald-300"
+                        : "bg-slate-800/85 hover:bg-emerald-500/20 border-slate-700 hover:border-emerald-400/60 text-slate-300 hover:text-emerald-200"
+                    }`}
+                    title="Subir arquivo de corte CNC"
+                    aria-label="Subir arquivo de corte CNC"
+                  >
+                    {isUploadingCutFile ? (
+                      <RefreshCw className="w-3 h-3 animate-spin text-emerald-400" />
+                    ) : (
+                      <Upload className="w-3 h-3" />
+                    )}
+                  </button>
+                )}
+
+                {onOpenCutFileLibrary && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenCutFileLibrary(
+                        order,
+                        cutFiles[0]?.libraryItemId || topRepeatFile?.id || null
+                      );
+                    }}
+                    className={`card-cutfile-library-btn h-5 ${
+                      hasRepeatCustomerFlag || compatFiles.length > 0 ? "px-1" : "w-5"
+                    } rounded border text-[10px] font-black inline-flex items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-all ${
+                      hasRepeatCustomerFlag
+                        ? "card-cutfile-library-repeat bg-amber-500/20 hover:bg-amber-500/35 border-amber-400/70 text-amber-200"
+                        : compatFiles.length > 0
+                        ? "card-cutfile-library-compat bg-cyan-500/15 hover:bg-cyan-500/30 border-cyan-400/60 text-cyan-200"
+                        : "bg-slate-800/85 hover:bg-cyan-500/20 border-slate-700 hover:border-cyan-400/60 text-slate-300 hover:text-cyan-200"
+                    }`}
+                    title={
+                      hasRepeatCustomerFlag
+                        ? topRepeatFile
+                          ? `Cliente já pediu! Abrir Coleção CNC (${topRepeatFile.fileName})`
+                          : "Cliente já pediu! Abrir Coleção CNC"
+                        : compatFiles.length > 0
+                        ? `${compatFiles.length} arquivo(s) compatível(is) na Coleção CNC`
+                        : "Abrir Coleção & Mapa Técnico CNC"
+                    }
+                    aria-label="Abrir Coleção CNC"
+                  >
+                    <FolderKanban className="w-3 h-3 shrink-0" />
+                    {hasRepeatCustomerFlag ? (
+                      <span>★</span>
+                    ) : compatFiles.length > 0 ? (
+                      <span>{compatFiles.length}</span>
+                    ) : null}
+                  </button>
+                )}
+
+                {renderStageMoveIconButtons("w-5 h-5 rounded")}
+
+                {onTouchDragStart && (
+                  <button
+                    type="button"
+                    draggable={false}
+                    data-touch-grip="1"
+                    onTouchStart={triggerImmediateGripDrag}
+                    onPointerDown={triggerImmediateGripPointerDown}
+                    onClick={(e) => e.stopPropagation()}
+                    className="lg:hidden w-5 h-5 rounded bg-slate-800/90 hover:bg-cyan-600/30 border border-slate-700 text-slate-300 flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing active:scale-95 transition-all"
+                    title="Arraste por aqui para mover o card"
+                    aria-label="Arrastar card entre listas"
+                  >
+                    <GripVertical className="w-3 h-3 text-cyan-400" />
+                  </button>
+                )}
+
+                {onToggleCompactCard && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleCompactCard(order.$id);
+                    }}
+                    className="w-5 h-5 rounded bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-all shrink-0"
+                    title="Ver card detalhado"
+                    aria-label="Ver card detalhado"
+                  >
+                    <ChevronDown className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="shrink-0 flex items-center gap-1"
-            >
-              {onUploadCutFiles && (
-                <button
-                  type="button"
-                  disabled={isUploadingCutFile}
-                  onClick={triggerCutFilePicker}
-                  className={`card-cutfile-upload-btn ${
-                    cutFiles.length > 0 ? "card-cutfile-upload-btn-active" : ""
-                  } w-6 h-6 rounded-md border flex items-center justify-center cursor-pointer active:scale-95 transition-all disabled:opacity-50 ${
-                    cutFiles.length > 0
-                      ? "bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/60 text-emerald-300"
-                      : "bg-slate-800/85 hover:bg-emerald-500/20 border-slate-700 hover:border-emerald-400/60 text-slate-300 hover:text-emerald-200"
-                  }`}
-                  title="Subir arquivo de corte CNC"
-                  aria-label="Subir arquivo de corte CNC"
-                >
-                  {isUploadingCutFile ? (
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
-                  ) : (
-                    <Upload className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              )}
-
-              {onOpenCutFileLibrary && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenCutFileLibrary(
-                      order,
-                      cutFiles[0]?.libraryItemId || topRepeatFile?.id || null
-                    );
-                  }}
-                  className={`card-cutfile-library-btn h-6 ${
-                    hasRepeatCustomerFlag || compatFiles.length > 0 ? "px-1.5" : "w-6"
-                  } rounded-md border text-[10.5px] font-black inline-flex items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-all ${
-                    hasRepeatCustomerFlag
-                      ? "card-cutfile-library-repeat bg-amber-500/20 hover:bg-amber-500/35 border-amber-400/70 text-amber-200"
-                      : compatFiles.length > 0
-                      ? "card-cutfile-library-compat bg-cyan-500/15 hover:bg-cyan-500/30 border-cyan-400/60 text-cyan-200"
-                      : "bg-slate-800/85 hover:bg-cyan-500/20 border-slate-700 hover:border-cyan-400/60 text-slate-300 hover:text-cyan-200"
-                  }`}
-                  title={
-                    hasRepeatCustomerFlag
-                      ? topRepeatFile
-                        ? `Cliente já pediu! Abrir Coleção CNC (${topRepeatFile.fileName})`
-                        : "Cliente já pediu! Abrir Coleção CNC"
-                      : compatFiles.length > 0
-                      ? `${compatFiles.length} arquivo(s) compatível(is) na Coleção CNC`
-                      : "Abrir Coleção & Mapa Técnico CNC"
-                  }
-                  aria-label="Abrir Coleção CNC"
-                >
-                  <FolderKanban className="w-3.5 h-3.5 shrink-0" />
-                  {hasRepeatCustomerFlag ? (
-                    <span>★</span>
-                  ) : compatFiles.length > 0 ? (
-                    <span>{compatFiles.length}</span>
-                  ) : null}
-                </button>
-              )}
-
-              {renderStageMoveIconButtons("w-6 h-6 rounded-md")}
-
-              {onTouchDragStart && (
-                <button
-                  type="button"
-                  draggable={false}
-                  data-touch-grip="1"
-                  onTouchStart={triggerImmediateGripDrag}
-                  onPointerDown={triggerImmediateGripPointerDown}
-                  onClick={(e) => e.stopPropagation()}
-                  className="lg:hidden w-6 h-6 rounded-md bg-slate-800/90 hover:bg-cyan-600/30 border border-slate-700 text-slate-300 flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing active:scale-95 transition-all"
-                  title="Arraste por aqui para mover o card"
-                  aria-label="Arrastar card entre listas"
-                >
-                  <GripVertical className="w-3.5 h-3.5 text-cyan-400" />
-                </button>
-              )}
-
-              {onToggleCompactCard && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleCompactCard(order.$id);
-                  }}
-                  className="w-6 h-6 rounded-md bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-all shrink-0"
-                  title="Ver card detalhado"
-                  aria-label="Ver card detalhado"
-                >
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* LINHA B — MINIATURA STUDIO 48x48 + PILHA DE METADADOS EM 2 LINHAS NÍTIDAS */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-12 shrink-0">
-              <div className="relative group/img w-12 h-12">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (onQuickEditSpec) {
-                      onQuickEditSpec(order, "cabinet_color");
-                    } else {
+            {/* LINHA B — MINIATURA STUDIO 48x48 + 2 LINHAS DE METADADOS TRAVADAS (48px fixos, zero overflow) */}
+            <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+              <div className="w-12 shrink-0">
+                <div className="relative group/img w-12 h-12">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (onQuickEditSpec) {
+                        onQuickEditSpec(order, "cabinet_color");
+                      } else {
+                        onZoomPhoto(
+                          summary.primaryImageUrl,
+                          `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
+                        );
+                      }
+                    }}
+                    className="w-12 h-12 rounded-lg bg-white border border-slate-700 hover:border-cyan-400 hover:ring-1 hover:ring-cyan-400/50 overflow-hidden flex items-center justify-center p-0.5 shadow-2xs transition-all cursor-pointer"
+                    title="Clique na foto para alterar Gabinete / Cor"
+                  >
+                    <img
+                      src={summary.primaryImageUrl}
+                      alt={firstItem?.cabinetName || "Gabinete"}
+                      draggable={false}
+                      onError={(e) =>
+                        handleCabinetImageError(
+                          e,
+                          firstItem?.cabinetName || order.items?.[0]?.cabinet_name,
+                          firstItem?.color?.label || order.items?.[0]?.color_name
+                        )
+                      }
+                      className="w-full h-full object-contain"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
                       onZoomPhoto(
                         summary.primaryImageUrl,
                         `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
                       );
-                    }
-                  }}
-                  className="w-12 h-12 rounded-lg bg-white border border-slate-700 hover:border-cyan-400 hover:ring-1 hover:ring-cyan-400/50 overflow-hidden flex items-center justify-center p-0.5 shadow-2xs transition-all cursor-pointer"
-                  title="Clique na foto para alterar Gabinete / Cor"
-                >
-                  <img
-                    src={summary.primaryImageUrl}
-                    alt={firstItem?.cabinetName || "Gabinete"}
-                    draggable={false}
-                    onError={(e) =>
-                      handleCabinetImageError(
-                        e,
-                        firstItem?.cabinetName || order.items?.[0]?.cabinet_name,
-                        firstItem?.color?.label || order.items?.[0]?.color_name
-                      )
-                    }
-                    className="w-full h-full object-contain"
-                  />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onZoomPhoto(
-                      summary.primaryImageUrl,
-                      `${firstItem?.cabinetName || "Gabinete"} — ${firstItem?.color.label || ""}`
-                    );
-                  }}
-                  className="absolute bottom-0 right-0 w-4 h-4 rounded-tl bg-slate-900/85 hover:bg-cyan-600 text-white opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center cursor-zoom-in"
-                  title="Ampliar foto do totem"
-                  aria-label="Ampliar foto do totem"
-                >
-                  <ZoomIn className="w-2.5 h-2.5" />
-                </button>
-              </div>
-            </div>
-
-            <div
-              onClick={() => onOpenModal(order)}
-              className="min-w-0 flex-1 space-y-1 cursor-pointer overflow-hidden"
-            >
-              {/* Sub-linha B1: Gabinete + Kit + Status clicável */}
-              <div className="flex items-center gap-1.5 min-w-0 overflow-hidden leading-none">
-                <span
-                  className="text-xs font-extrabold text-cyan-300 leading-tight truncate shrink-0 max-w-[105px]"
-                  title={firstItem?.cabinetName || "Gabinete CNC"}
-                >
-                  {ultraShortCabinetLabel}
-                  {summary.itemsSummary.length > 1 ? `+${summary.itemsSummary.length - 1}` : ""}
-                </span>
-
-                <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 font-extrabold leading-none shrink-0">
-                  {firstItem?.kitModeLabel || "Gabinete"}
-                </span>
-
-                {onQuickEditStatus && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onQuickEditStatus(order);
                     }}
-                    className={`inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded border font-extrabold leading-none min-w-0 truncate cursor-pointer transition-all active:scale-95 ${
-                      cardOpStatus.statusDef
-                        ? cardOpStatus.statusDef.pillClass
-                        : "bg-slate-800/85 hover:bg-emerald-500/20 border-slate-700 hover:border-emerald-400/60 text-slate-300 hover:text-emerald-200"
-                    }`}
-                    title={
-                      cardOpStatus.statusDef
-                        ? `Status do Dia: ${cardOpStatus.statusDef.label} (Clique para alterar)`
-                        : "Selecionar Status do Dia (ex: Em Produção Hoje) e Observação Rápida"
-                    }
+                    className="absolute bottom-0 right-0 w-4 h-4 rounded-tl bg-slate-900/85 hover:bg-cyan-600 text-white opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center cursor-zoom-in"
+                    title="Ampliar foto do totem"
+                    aria-label="Ampliar foto do totem"
                   >
-                    {cardOpStatus.statusDef ? (
-                      <>
-                        <span className="shrink-0">{cardOpStatus.statusDef.emoji}</span>
-                        <span className="truncate">{cardOpStatus.statusDef.shortLabel}</span>
-                      </>
-                    ) : (
-                      <span>+ Status</span>
-                    )}
+                    <ZoomIn className="w-2.5 h-2.5" />
                   </button>
-                )}
+                </div>
               </div>
 
-              {/* Sub-linha B2: ★ #OdooID + Data + Cronômetro/Fila + Prev + Operadores */}
-              <div className="flex items-center gap-1 min-w-0 flex-wrap text-[10.5px] leading-none">
-                {summary.odooPriorityStar && (
-                  <span
-                    className="odoo-priority-star-pill text-[10.5px] px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-400/60 text-amber-200 font-black leading-none shrink-0"
-                    title="Card marcado com Estrela de Prioridade no Odoo"
-                  >
-                    ★
-                  </span>
-                )}
-                {summary.odooTaskId && (
-                  <span
-                    className="odoo-id-pill text-[10.5px] px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/40 text-violet-200 font-mono font-bold leading-none shrink-0"
-                    title={`ID do card no Odoo: #${summary.odooTaskId}${
-                      summary.odooStageName ? ` (${summary.odooStageName})` : ""
-                    }`}
-                  >
-                    #{summary.odooTaskId}
-                  </span>
-                )}
-                <span
-                  className="text-[10.5px] px-1.5 py-0.5 rounded bg-slate-800/60 border border-slate-700/60 font-mono font-bold text-slate-300 leading-none shrink-0"
-                  title={`Pedido de ${orderDateShort} • Na fila atual há ${queueTimeCompact}${
-                    order.delivery_address?.city
-                      ? ` • ${order.delivery_address.city}/${order.delivery_address.state || "SP"}`
-                      : ""
-                  }`}
-                >
-                  {orderDateShort}
-                </span>
-
-                {timerStats.isRunning || timerStats.activeElapsedMs > 0 ? (
-                  <span
-                    className={`inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded font-mono font-black leading-none border shrink-0 ${
-                      timerStats.isRunning
-                        ? "bg-emerald-500/25 text-emerald-200 border-emerald-400/60 animate-pulse"
-                        : "bg-slate-800 text-cyan-300 border-slate-700"
-                    }`}
-                    title={`Cronômetro de execução: ${stopwatchLabel}`}
-                  >
-                    {timerStats.isRunning ? "▶" : "⏸"} {stopwatchLabel}
-                  </span>
-                ) : trace.isProductionFinished &&
-                  (trace.activeToCollectionMs !== null ||
-                    trace.productionLineToCollectionMs !== null) ? (
-                  <span
-                    className="inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/50 font-mono font-black leading-none shrink-0"
-                    title={`Concluído p/ Coleta em ${formatOrderTimestampPtBr(
-                      trace.productionCompletedAtIso
-                    )}`}
-                  >
-                    ✓{" "}
-                    {formatDurationCompact(
-                      trace.activeToCollectionMs ?? trace.productionLineToCollectionMs ?? 0
-                    )}
-                  </span>
-                ) : !trace.isCompleted ? (
-                  <span
-                    className={`inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded font-mono font-bold leading-none border shrink-0 ${
-                      trace.isOverdue
-                        ? "bg-rose-500/20 text-rose-200 border-rose-500/40"
-                        : "bg-slate-800/80 text-slate-300 border-slate-700/80"
-                    }`}
-                    title={`Tempo nesta lista: ${queueTimeCompact} • Total produção: ${formatDurationCompact(
-                      trace.totalQueueElapsedMs
-                    )}`}
-                  >
-                    🕒 {queueTimeCompact}
-                  </span>
-                ) : null}
-
-                {forecast && forecast.riskLevel !== "concluido" && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (onEditForecastDate) onEditForecastDate(order);
-                      else onOpenModal(order);
-                    }}
-                    className={`inline-flex items-center text-[10.5px] px-1.5 py-0.5 rounded font-bold leading-none border min-w-0 max-w-[112px] truncate cursor-pointer active:scale-95 transition-all hover:brightness-110 ${
-                      forecast.riskLevel === "atrasado_critico"
-                        ? "bg-rose-500/20 text-rose-200 border-rose-500/45"
-                        : forecast.isManualOverride
-                        ? "bg-violet-500/20 text-violet-100 border-violet-400/65"
-                        : forecast.riskLevel === "risco_atraso" ||
-                          forecast.riskLevel === "atencao"
-                        ? "bg-amber-500/20 text-amber-200 border-amber-500/45"
-                        : "bg-cyan-500/15 text-cyan-200 border-cyan-500/40"
-                    }`}
-                    title={`Previsão: ${forecast.predictedShortLabel}${
-                      forecast.manualPredictedNote ? ` ("${forecast.manualPredictedNote}")` : ""
-                    } • Clique para alterar data e hora`}
-                  >
-                    <span className="truncate">
-                      Prev{" "}
-                      {forecast.cardBadgeLabel ||
-                        forecast.predictedShortLabel.replace(/\s*\(.*\)/, "").slice(0, 10)}
-                    </span>
-                  </button>
-                )}
-
-                {assignees.length > 0 && (
-                  <span className="inline-flex items-center -space-x-1 shrink-0">
-                    {assignees.slice(0, 2).map((m) => (
-                      <span
-                        key={m.memberId}
-                        className="w-4 h-4 rounded-full text-[8px] font-black text-slate-950 inline-flex items-center justify-center ring-1 ring-slate-900"
-                        style={{ backgroundColor: m.accentHex || "#06b6d4" }}
-                        title={`${m.name}${m.role ? ` (${m.role})` : ""}`}
-                      >
-                        {m.shortName || m.name.slice(0, 2).toUpperCase()}
-                      </span>
-                    ))}
-                    {assignees.length > 2 && (
-                      <span className="w-4 h-4 rounded-full bg-slate-700 text-white text-[8px] font-black inline-flex items-center justify-center ring-1 ring-slate-900">
-                        +{assignees.length - 2}
-                      </span>
-                    )}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {cardOpStatus.statusNote && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (onQuickEditStatus) onQuickEditStatus(order);
-                else onOpenModal(order);
-              }}
-              className={`card-status-note-pill w-full text-left px-2 py-1 rounded-md border text-[11px] font-extrabold leading-tight flex items-center justify-between gap-1.5 cursor-pointer transition-all hover:brightness-110 ${
-                cardOpStatus.statusDef
-                  ? cardOpStatus.statusDef.noteBoxClass
-                  : "bg-cyan-950/55 border-cyan-500/45 text-cyan-100"
-              }`}
-              title={`Observação: ${cardOpStatus.statusNote} (Clique para editar)`}
-            >
-              <span className="truncate">💬 {cardOpStatus.statusNote}</span>
-              <Pencil className="w-3 h-3 opacity-70 shrink-0" />
-            </button>
-          )}
-
-          {/* LINHA C — LARGURA 100% DO CARD: Specs clicáveis (11.5px) + Custom Tags + 100% das Etiquetas Odoo (10.5px) */}
-          <div
-            onClick={() => onOpenModal(order)}
-            className="flex items-center gap-1 flex-wrap cursor-pointer"
-          >
-            {firstItem && !isStandardVisualColor(firstItem.color.label) && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (onQuickEditSpec) onQuickEditSpec(order, "cabinet_color");
-                  else onOpenModal(order);
-                }}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-800/95 border border-slate-600/80 hover:border-cyan-400 text-[11.5px] font-extrabold text-white leading-tight cursor-pointer"
-                title={`Cor especial: ${firstItem.color.label} (Clique para editar)`}
+              <div
+                onClick={() => onOpenModal(order)}
+                className="min-w-0 flex-1 space-y-1 cursor-pointer overflow-hidden"
               >
-                <ColorSwatchDot swatch={firstItem.color} size="sm" />
-                <span className="truncate max-w-[145px]">{firstItem.color.label}</span>
-              </button>
-            )}
-
-            {firstItem && (
-              <>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (onQuickEditSpec) onQuickEditSpec(order, "monitor");
-                    else onOpenModal(order);
-                  }}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11.5px] font-extrabold leading-tight cursor-pointer transition-all hover:ring-1 hover:ring-cyan-400/60 ${
-                    firstItem.monitorRemoved
-                      ? "bg-rose-500/20 border-rose-500/55 text-rose-200"
-                      : firstItem.monitorCustom
-                      ? "bg-amber-500/20 border-amber-500/55 text-amber-200"
-                      : "bg-cyan-500/15 border-cyan-500/45 text-cyan-200"
-                  }`}
-                  title={`Monitor / Tela: ${firstItem.monitorLabel} (Clique para editar)`}
-                >
-                  <Monitor className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate max-w-[145px]">
-                    {firstItem.monitorShortLabel || "Tela a conf."}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (onQuickEditSpec) onQuickEditSpec(order, "printer");
-                    else onOpenModal(order);
-                  }}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11.5px] font-extrabold leading-tight cursor-pointer transition-all hover:ring-1 hover:ring-emerald-400/60 ${
-                    firstItem.printerRemoved
-                      ? "bg-rose-500/20 border-rose-500/55 text-rose-200"
-                      : firstItem.printerCustom
-                      ? "bg-amber-500/20 border-amber-500/55 text-amber-200"
-                      : "bg-emerald-500/15 border-emerald-500/45 text-emerald-200"
-                  }`}
-                  title={`Impressora: ${firstItem.printerLabel} (Clique para editar)`}
-                >
-                  <Printer className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate max-w-[130px]">
-                    {firstItem.printerShortLabel || "S/ Impr."}
-                  </span>
-                </button>
-              </>
-            )}
-
-            {summary.hasReader && (
-              <span
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-500/20 border border-purple-400/60 text-purple-200 text-[11.5px] font-extrabold leading-tight"
-                title={`Acessório CNC: ${summary.readerBadge}`}
-              >
-                <QrCode className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate max-w-[145px]">{summary.readerBadge}</span>
-              </span>
-            )}
-
-            {summary.hasCamera && (
-              <span
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-fuchsia-500/20 border border-fuchsia-400/60 text-fuchsia-200 text-[11.5px] font-extrabold leading-tight"
-                title={`Acessório CNC: ${summary.cameraBadge}`}
-              >
-                <Camera className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate max-w-[145px]">{summary.cameraBadge}</span>
-              </span>
-            )}
-
-            {summary.customTags.map((ctag) => {
-              const toneStyle = resolveCustomTagToneStyle(ctag.tone);
-              return (
-                <button
-                  key={ctag.id}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (onQuickManageCustomTags) onQuickManageCustomTags(order, ctag.id);
-                    else onOpenModal(order);
-                  }}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11.5px] font-extrabold leading-tight cursor-pointer transition-all ${toneStyle.pillClass}`}
-                  title={`Etiqueta manual: ${ctag.label} (Clique para editar ou remover)`}
-                >
-                  <ProductionCustomTagIcon iconKey={ctag.iconKey} className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate max-w-[145px]">{ctag.label}</span>
-                </button>
-              );
-            })}
-
-            {onQuickManageCustomTags && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onQuickManageCustomTags(order, null);
-                }}
-                className="card-add-tag-btn inline-flex items-center justify-center w-5 h-5 rounded-md border border-dashed border-slate-600/80 bg-slate-800/60 hover:bg-cyan-500/20 hover:border-cyan-400/70 text-slate-400 hover:text-cyan-200 cursor-pointer active:scale-95 transition-all shrink-0"
-                title="Adicionar nova etiqueta / detalhe neste card"
-                aria-label="Adicionar nova etiqueta"
-              >
-                <Plus className="w-3 h-3 stroke-[2.5]" />
-              </button>
-            )}
-
-            {summary.odooTags.map((tag) => (
-              <span
-                key={tag}
-                className={`px-1.5 py-0.5 rounded-md border text-[10.5px] font-bold leading-tight truncate max-w-[180px] ${resolveOdooTagPillClass(
-                  tag
-                )}`}
-                title={`Etiqueta Odoo: ${tag}`}
-              >
-                {tag}
-              </span>
-            ))}
-          </div>
-
-          {/* LINHA D OPCIONAL: Nota/Anexos Odoo E/OU Arquivo de Corte CNC anexado com leitura nítida */}
-          {hasCompactBottomRow && (
-            <div className="flex items-center gap-1.5 min-w-0">
-              {hasOdooCompactRow && (
-                <div
-                  onClick={() => onOpenModal(order)}
-                  className="odoo-card-notes-box min-h-[26px] px-2 py-1 rounded-md border border-violet-500/35 bg-violet-950/25 hover:border-violet-400/60 flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer transition-colors"
-                  title={
-                    summary.odooDescriptionSnippet
-                      ? `Odoo: ${summary.odooDescriptionSnippet}`
-                      : "Anexos sincronizados do card no Odoo (clique para abrir completo)"
-                  }
-                >
-                  <span className="odoo-card-notes-text text-[11px] font-semibold text-slate-100 leading-snug truncate flex-1 min-w-0">
-                    {summary.odooDescriptionSnippet
-                      ? `📝 ${summary.odooDescriptionSnippet}`
-                      : `📎 ${
-                          summary.odooImageAttachments.length + summary.odooDocAttachments.length
-                        } anexo(s)`}
+                {/* Sub-linha B1: Gabinete + Kit compacto + Status clicável (sem overflow lateral) */}
+                <div className="flex items-center gap-1 min-w-0 flex-nowrap overflow-hidden leading-none">
+                  <span
+                    className="text-xs font-extrabold text-cyan-300 leading-tight truncate shrink min-w-0 max-w-[78px]"
+                    title={firstItem?.cabinetName || "Gabinete CNC"}
+                  >
+                    {ultraShortCabinetLabel}
+                    {summary.itemsSummary.length > 1 ? `+${summary.itemsSummary.length - 1}` : ""}
                   </span>
 
-                  {summary.odooImageAttachments.slice(0, 3).map((img) => (
+                  <span
+                    className="text-[10.5px] px-1 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 font-extrabold leading-none shrink-0 truncate max-w-[68px]"
+                    title={firstItem?.kitModeLabel || "Gabinete"}
+                  >
+                    {compactKitLabel}
+                  </span>
+
+                  {onQuickEditStatus && (
                     <button
-                      key={img.id || img.url}
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onZoomPhoto(img.url, `Odoo: ${img.fileName}`);
+                        onQuickEditStatus(order);
                       }}
-                      className="relative w-5 h-5 rounded border border-violet-400/50 bg-slate-950 overflow-hidden shrink-0 cursor-zoom-in hover:ring-1 hover:ring-cyan-400 transition-all"
-                      title={`Ampliar foto do Odoo: ${img.fileName}`}
+                      className={`inline-flex items-center gap-0.5 text-[10.5px] px-1 py-0.5 rounded border font-extrabold leading-none shrink min-w-0 overflow-hidden cursor-pointer transition-all active:scale-95 ${
+                        cardOpStatus.statusDef
+                          ? cardOpStatus.statusDef.pillClass
+                          : "bg-slate-800/85 hover:bg-emerald-500/20 border-slate-700 hover:border-emerald-400/60 text-slate-300 hover:text-emerald-200"
+                      }`}
+                      title={
+                        cardOpStatus.statusDef
+                          ? `Status do Dia: ${cardOpStatus.statusDef.label} (Clique para alterar)`
+                          : "Selecionar Status do Dia (ex: Em Produção Hoje) e Observação Rápida"
+                      }
                     >
-                      <img
-                        src={img.url}
-                        alt={img.fileName}
-                        draggable={false}
-                        loading="lazy"
-                        className="w-full h-full object-cover"
-                      />
+                      {cardOpStatus.statusDef ? (
+                        <>
+                          <span className="shrink-0">{cardOpStatus.statusDef.emoji}</span>
+                          <span className="truncate min-w-0">{cardOpStatus.statusDef.shortLabel}</span>
+                        </>
+                      ) : (
+                        <span className="truncate min-w-0">+ Status</span>
+                      )}
                     </button>
-                  ))}
-                  {summary.odooImageAttachments.length > 3 && (
-                    <span className="px-1 py-0.5 rounded bg-violet-500/20 text-violet-200 text-[9.5px] font-extrabold leading-none shrink-0">
-                      +{summary.odooImageAttachments.length - 3}
+                  )}
+                </div>
+
+                {/* Sub-linha B2: Linha única sem quebra (flex-nowrap) p/ travar Row B em 48px */}
+                <div className="flex items-center gap-1 min-w-0 flex-nowrap overflow-hidden text-[10.5px] leading-none">
+                  {summary.odooPriorityStar && (
+                    <span
+                      className="odoo-priority-star-pill text-[10.5px] px-1 py-[1px] rounded bg-amber-400/20 border border-amber-400/60 text-amber-200 font-black leading-[14px] shrink-0"
+                      title="Card marcado com Estrela de Prioridade no Odoo"
+                    >
+                      ★
                     </span>
                   )}
-                  {summary.odooDocAttachments.slice(0, 1).map((doc) => (
-                    <a
-                      key={doc.id || doc.downloadUrl}
-                      href={doc.downloadUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={(e) => e.stopPropagation()}
-                      className="inline-flex items-center justify-center w-5 h-5 rounded bg-slate-800/90 hover:bg-violet-500/25 border border-slate-600/80 text-slate-200 shrink-0"
-                      title={`Baixar anexo do Odoo: ${doc.fileName}`}
-                      aria-label={`Baixar anexo do Odoo: ${doc.fileName}`}
-                    >
-                      <Download className="w-3 h-3 shrink-0 text-violet-300" />
-                    </a>
-                  ))}
-                </div>
-              )}
-
-              {cutFiles.length > 0 &&
-                (() => {
-                  const cf = cutFiles[0];
-                  const extraCuts = cutFiles.length - 1;
-                  const isConfirmingDel = confirmRemoveCutId === cf.id;
-                  const isRemovingThis = removingCutId === cf.id;
-
-                  return (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className={`card-cutfile-ready-bar card-cutfile-download-link min-h-[26px] px-2 py-1 rounded-md bg-emerald-950/60 border border-emerald-400/55 flex items-center justify-between gap-1 text-[10.5px] leading-none ${
-                        hasOdooCompactRow ? "shrink-0 max-w-[140px]" : "min-w-0 flex-1"
+                  {summary.odooTaskId && (
+                    <span
+                      className="odoo-id-pill text-[10.5px] px-1 py-[1px] rounded bg-violet-500/15 border border-violet-400/40 text-violet-200 font-mono font-bold leading-[14px] shrink-0"
+                      title={`ID do card no Odoo: #${summary.odooTaskId}${
+                        summary.odooStageName ? ` (${summary.odooStageName})` : ""
                       }`}
                     >
-                      <span
-                        onClick={() => {
-                          if (onOpenCutFileLibrary) {
-                            onOpenCutFileLibrary(order, cf.libraryItemId || null);
-                          } else {
-                            onOpenModal(order);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 min-w-0 flex-1 cursor-pointer hover:text-cyan-200"
-                        title={`${cf.fileName}${
-                          extraCuts > 0 ? ` (+${extraCuts} arquivo(s) no card)` : ""
-                        } — Clique para inspecionar`}
-                      >
-                        <span className="px-1 py-0.5 rounded bg-emerald-500/25 text-emerald-200 font-mono text-[9.5px] font-black leading-none shrink-0">
-                          {cf.extension}
-                        </span>
-                        {!hasOdooCompactRow && (
-                          <span className="text-[10.5px] font-extrabold text-white truncate">
-                            {cf.fileName}
-                          </span>
-                        )}
-                        {extraCuts > 0 && (
-                          <span className="text-emerald-200 text-[9.5px] font-black leading-none shrink-0">
-                            +{extraCuts}
-                          </span>
-                        )}
-                      </span>
+                      #{summary.odooTaskId}
+                    </span>
+                  )}
+                  <span
+                    className="text-[10.5px] font-mono font-bold text-slate-300 leading-[14px] shrink-0"
+                    title={`Pedido de ${orderDateShort} • Na fila atual há ${queueTimeCompact}${
+                      order.delivery_address?.city
+                        ? ` • ${order.delivery_address.city}/${order.delivery_address.state || "SP"}`
+                        : ""
+                    }`}
+                  >
+                    {orderDateShort}
+                  </span>
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        {!isConfirmingDel && (
-                          <a
-                            href={cf.downloadUrl}
-                            download={cf.fileName}
-                            onClick={(e) => e.stopPropagation()}
-                            className="card-cutfile-dl-btn h-5 px-1.5 rounded bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 text-[10.5px] font-black inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer"
-                            title={`Baixar arquivo de corte (${cf.extension}): ${cf.fileName}`}
-                            aria-label={`Baixar ${cf.fileName}`}
-                          >
-                            <Download className="w-3 h-3 shrink-0" />
-                            {!hasOdooCompactRow && <span>Baixar</span>}
-                          </a>
-                        )}
-                        {onRemoveCutFile &&
-                          (isConfirmingDel ? (
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                disabled={isRemovingThis}
-                                onClick={async () => {
-                                  setRemovingCutId(cf.id);
-                                  try {
-                                    await onRemoveCutFile(order.$id, cf.id);
-                                    setConfirmRemoveCutId(null);
-                                  } finally {
-                                    setRemovingCutId(null);
-                                  }
-                                }}
-                                className="h-5 px-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-black inline-flex items-center justify-center cursor-pointer"
-                                title="Confirmar exclusão deste arquivo de corte"
-                              >
-                                {isRemovingThis ? (
-                                  <RefreshCw className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <span>Sim</span>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmRemoveCutId(null)}
-                                className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer"
-                                title="Cancelar exclusão"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmRemoveCutId(cf.id)}
-                              className="w-5 h-5 rounded bg-slate-900/90 hover:bg-rose-600/30 border border-slate-700/80 hover:border-rose-500/60 text-slate-400 hover:text-rose-200 flex items-center justify-center cursor-pointer active:scale-95 transition-all"
-                              title={`Excluir "${cf.fileName}" deste card`}
-                              aria-label={`Excluir arquivo de corte ${cf.fileName}`}
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          ))}
-                      </div>
-                    </div>
-                  );
-                })()}
+                  {timerStats.isRunning || timerStats.activeElapsedMs > 0 ? (
+                    <span
+                      className={`inline-flex items-center gap-0.5 text-[10.5px] px-1 py-[1px] rounded font-mono font-black leading-[14px] border shrink-0 ${
+                        timerStats.isRunning
+                          ? "bg-emerald-500/25 text-emerald-200 border-emerald-400/60 animate-pulse"
+                          : "bg-slate-800 text-cyan-300 border-slate-700"
+                      }`}
+                      title={`Cronômetro de execução: ${stopwatchLabel}`}
+                    >
+                      {timerStats.isRunning ? "▶" : "⏸"} {stopwatchLabel}
+                    </span>
+                  ) : trace.isProductionFinished &&
+                    (trace.activeToCollectionMs !== null ||
+                      trace.productionLineToCollectionMs !== null) ? (
+                    <span
+                      className="inline-flex items-center gap-0.5 text-[10.5px] px-1 py-[1px] rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/50 font-mono font-black leading-[14px] shrink-0"
+                      title={`Concluído p/ Coleta em ${formatOrderTimestampPtBr(
+                        trace.productionCompletedAtIso
+                      )}`}
+                    >
+                      ✓{" "}
+                      {
+                        formatDurationCompact(
+                          trace.activeToCollectionMs ?? trace.productionLineToCollectionMs ?? 0
+                        ).split(" ")[0]
+                      }
+                    </span>
+                  ) : !trace.isCompleted ? (
+                    <span
+                      className={`inline-flex items-center gap-0.5 text-[10.5px] px-1 py-[1px] rounded font-mono font-bold leading-[14px] border shrink-0 ${
+                        trace.isOverdue
+                          ? "bg-rose-500/20 text-rose-200 border-rose-500/40"
+                          : "bg-slate-800/80 text-slate-300 border-slate-700/80"
+                      }`}
+                      title={`Tempo nesta lista: ${queueTimeCompact} • Total produção: ${formatDurationCompact(
+                        trace.totalQueueElapsedMs
+                      )}`}
+                    >
+                      🕒 {compactQueueLabel}
+                    </span>
+                  ) : null}
+
+                  {forecast && forecast.riskLevel !== "concluido" && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (onEditForecastDate) onEditForecastDate(order);
+                        else onOpenModal(order);
+                      }}
+                      className={`inline-flex items-center text-[10.5px] px-1 py-[1px] rounded font-bold leading-[14px] border shrink min-w-0 overflow-hidden cursor-pointer active:scale-95 transition-all hover:brightness-110 ${
+                        forecast.riskLevel === "atrasado_critico"
+                          ? "bg-rose-500/20 text-rose-200 border-rose-500/45"
+                          : forecast.isManualOverride
+                          ? "bg-violet-500/20 text-violet-100 border-violet-400/65"
+                          : forecast.riskLevel === "risco_atraso" ||
+                            forecast.riskLevel === "atencao"
+                          ? "bg-amber-500/20 text-amber-200 border-amber-500/45"
+                          : "bg-cyan-500/15 text-cyan-200 border-cyan-500/40"
+                      }`}
+                      title={`Previsão: ${forecast.predictedShortLabel}${
+                        forecast.manualPredictedNote ? ` ("${forecast.manualPredictedNote}")` : ""
+                      } • Clique para alterar data e hora`}
+                    >
+                      <span className="truncate min-w-0">Prev {compactPrevLabel}</span>
+                    </button>
+                  )}
+
+                  {assignees.length > 0 && (
+                    <span className="inline-flex items-center -space-x-1 shrink-0">
+                      {assignees.slice(0, 2).map((m) => (
+                        <span
+                          key={m.memberId}
+                          className="w-3.5 h-3.5 rounded-full text-[8px] font-black text-slate-950 inline-flex items-center justify-center ring-1 ring-slate-900"
+                          style={{ backgroundColor: m.accentHex || "#06b6d4" }}
+                          title={`${m.name}${m.role ? ` (${m.role})` : ""}`}
+                        >
+                          {m.shortName || m.name.slice(0, 2).toUpperCase()}
+                        </span>
+                      ))}
+                      {assignees.length > 2 && (
+                        <span className="w-3.5 h-3.5 rounded-full bg-slate-700 text-white text-[8px] font-black inline-flex items-center justify-center ring-1 ring-slate-900">
+                          +{assignees.length - 2}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
-          )}
+
+            {cardOpStatus.statusNote && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onQuickEditStatus) onQuickEditStatus(order);
+                  else onOpenModal(order);
+                }}
+                className={`card-status-note-pill w-full text-left px-1.5 py-0.5 rounded border text-[10.5px] font-extrabold leading-tight flex items-center justify-between gap-1 min-w-0 overflow-hidden cursor-pointer transition-all hover:brightness-110 ${
+                  cardOpStatus.statusDef
+                    ? cardOpStatus.statusDef.noteBoxClass
+                    : "bg-cyan-950/55 border-cyan-500/45 text-cyan-100"
+                }`}
+                title={`Observação: ${cardOpStatus.statusNote} (Clique para editar)`}
+              >
+                <span className="truncate min-w-0">💬 {cardOpStatus.statusNote}</span>
+                <Pencil className="w-2.5 h-2.5 opacity-70 shrink-0" />
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-1 min-w-0">
+            {/* LINHA C — LARGURA 100% DO CARD: Monitor + Impressora lado a lado (11.5px) + 100% das Etiquetas Odoo (10.5px) */}
+            <div
+              onClick={() => onOpenModal(order)}
+              className="flex items-center gap-x-1 gap-y-[2px] flex-wrap min-w-0 overflow-hidden cursor-pointer"
+            >
+              {firstItem && !isStandardVisualColor(firstItem.color.label) && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onQuickEditSpec) onQuickEditSpec(order, "cabinet_color");
+                    else onOpenModal(order);
+                  }}
+                  className="inline-flex items-center gap-1 px-1.5 py-0 rounded bg-slate-800/95 border border-slate-600/80 hover:border-cyan-400 text-[11.5px] font-extrabold text-white leading-[15.5px] max-w-[calc(50%-3px)] min-w-0 overflow-hidden cursor-pointer"
+                  title={`Cor especial: ${firstItem.color.label} (Clique para editar)`}
+                >
+                  <ColorSwatchDot swatch={firstItem.color} size="sm" />
+                  <span className="truncate min-w-0">{firstItem.color.label}</span>
+                </button>
+              )}
+
+              {firstItem && (
+                <>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (onQuickEditSpec) onQuickEditSpec(order, "monitor");
+                      else onOpenModal(order);
+                    }}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0 rounded border text-[11.5px] font-extrabold leading-[15.5px] max-w-[calc(50%-3px)] min-w-0 overflow-hidden cursor-pointer transition-all hover:ring-1 hover:ring-cyan-400/60 ${
+                      firstItem.monitorRemoved
+                        ? "bg-rose-500/20 border-rose-500/55 text-rose-200"
+                        : firstItem.monitorCustom
+                        ? "bg-amber-500/20 border-amber-500/55 text-amber-200"
+                        : "bg-cyan-500/15 border-cyan-500/45 text-cyan-200"
+                    }`}
+                    title={`Monitor / Tela: ${firstItem.monitorLabel} (Clique para editar)`}
+                  >
+                    <Monitor className="w-3 h-3 shrink-0" />
+                    <span className="truncate min-w-0">
+                      {firstItem.monitorShortLabel || "Tela a conf."}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (onQuickEditSpec) onQuickEditSpec(order, "printer");
+                      else onOpenModal(order);
+                    }}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0 rounded border text-[11.5px] font-extrabold leading-[15.5px] max-w-[calc(50%-3px)] min-w-0 overflow-hidden cursor-pointer transition-all hover:ring-1 hover:ring-emerald-400/60 ${
+                      firstItem.printerRemoved
+                        ? "bg-rose-500/20 border-rose-500/55 text-rose-200"
+                        : firstItem.printerCustom
+                        ? "bg-amber-500/20 border-amber-500/55 text-amber-200"
+                        : "bg-emerald-500/15 border-emerald-500/45 text-emerald-200"
+                    }`}
+                    title={`Impressora: ${firstItem.printerLabel} (Clique para editar)`}
+                  >
+                    <Printer className="w-3 h-3 shrink-0" />
+                    <span className="truncate min-w-0">
+                      {firstItem.printerShortLabel || "S/ Impr."}
+                    </span>
+                  </button>
+                </>
+              )}
+
+              {summary.hasReader && (
+                <span
+                  className="inline-flex items-center gap-1 px-1.5 py-0 rounded bg-purple-500/20 border border-purple-400/60 text-purple-200 text-[11.5px] font-extrabold leading-[15.5px] max-w-[calc(50%-3px)] min-w-0 overflow-hidden"
+                  title={`Acessório CNC: ${summary.readerBadge}`}
+                >
+                  <QrCode className="w-3 h-3 shrink-0" />
+                  <span className="truncate min-w-0">{summary.readerBadge}</span>
+                </span>
+              )}
+
+              {summary.hasCamera && (
+                <span
+                  className="inline-flex items-center gap-1 px-1.5 py-0 rounded bg-fuchsia-500/20 border border-fuchsia-400/60 text-fuchsia-200 text-[11.5px] font-extrabold leading-[15.5px] max-w-[calc(50%-3px)] min-w-0 overflow-hidden"
+                  title={`Acessório CNC: ${summary.cameraBadge}`}
+                >
+                  <Camera className="w-3 h-3 shrink-0" />
+                  <span className="truncate min-w-0">{summary.cameraBadge}</span>
+                </span>
+              )}
+
+              {summary.customTags.map((ctag) => {
+                const toneStyle = resolveCustomTagToneStyle(ctag.tone);
+                return (
+                  <button
+                    key={ctag.id}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (onQuickManageCustomTags) onQuickManageCustomTags(order, ctag.id);
+                      else onOpenModal(order);
+                    }}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0 rounded border text-[11.5px] font-extrabold leading-[15.5px] max-w-[calc(50%-3px)] min-w-0 overflow-hidden cursor-pointer transition-all ${toneStyle.pillClass}`}
+                    title={`Etiqueta manual: ${ctag.label} (Clique para editar ou remover)`}
+                  >
+                    <ProductionCustomTagIcon iconKey={ctag.iconKey} className="w-3 h-3 shrink-0" />
+                    <span className="truncate min-w-0">{ctag.label}</span>
+                  </button>
+                );
+              })}
+
+              {summary.odooTags.map((tag) => (
+                <span
+                  key={tag}
+                  className={`inline-flex items-center px-1 py-0 rounded border text-[10.5px] font-bold leading-[13.5px] max-w-[calc(50%-3px)] min-w-0 overflow-hidden ${resolveOdooTagPillClass(
+                    tag
+                  )}`}
+                  title={`Etiqueta Odoo: ${tag}`}
+                >
+                  <span className="truncate min-w-0">{tag}</span>
+                </span>
+              ))}
+
+              {onQuickManageCustomTags && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onQuickManageCustomTags(order, null);
+                  }}
+                  className="card-add-tag-btn inline-flex items-center justify-center w-4 h-4 rounded border border-dashed border-slate-600/80 bg-slate-800/60 hover:bg-cyan-500/20 hover:border-cyan-400/70 text-slate-400 hover:text-cyan-200 cursor-pointer active:scale-95 transition-all shrink-0"
+                  title="Adicionar nova etiqueta / detalhe neste card"
+                  aria-label="Adicionar nova etiqueta"
+                >
+                  <Plus className="w-2.5 h-2.5 stroke-[2.5]" />
+                </button>
+              )}
+            </div>
+
+            {/* LINHA D OPCIONAL (20px): Nota/Anexos Odoo E/OU Arquivo de Corte CNC anexado */}
+            {hasCompactBottomRow && (
+              <div className="flex items-center gap-1 min-w-0 overflow-hidden">
+                {hasOdooCompactRow && (
+                  <div
+                    onClick={() => onOpenModal(order)}
+                    className="odoo-card-notes-box min-h-[20px] px-1.5 py-0.5 rounded border border-violet-500/35 bg-violet-950/25 hover:border-violet-400/60 flex items-center gap-1 min-w-0 flex-1 overflow-hidden cursor-pointer transition-colors"
+                    title={
+                      summary.odooDescriptionSnippet
+                        ? `Odoo: ${summary.odooDescriptionSnippet}`
+                        : "Anexos sincronizados do card no Odoo (clique para abrir completo)"
+                    }
+                  >
+                    <span className="odoo-card-notes-text text-[10.5px] font-semibold text-slate-100 leading-tight truncate flex-1 min-w-0">
+                      {summary.odooDescriptionSnippet
+                        ? `📝 ${summary.odooDescriptionSnippet}`
+                        : `📎 ${
+                            summary.odooImageAttachments.length + summary.odooDocAttachments.length
+                          } anexo(s)`}
+                    </span>
+
+                    {summary.odooImageAttachments.slice(0, 3).map((img) => (
+                      <button
+                        key={img.id || img.url}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onZoomPhoto(img.url, `Odoo: ${img.fileName}`);
+                        }}
+                        className="relative w-4 h-4 rounded border border-violet-400/50 bg-slate-950 overflow-hidden shrink-0 cursor-zoom-in hover:ring-1 hover:ring-cyan-400 transition-all"
+                        title={`Ampliar foto do Odoo: ${img.fileName}`}
+                      >
+                        <img
+                          src={img.url}
+                          alt={img.fileName}
+                          draggable={false}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                      </button>
+                    ))}
+                    {summary.odooImageAttachments.length > 3 && (
+                      <span className="px-1 py-0 rounded bg-violet-500/20 text-violet-200 text-[9px] font-extrabold leading-tight shrink-0">
+                        +{summary.odooImageAttachments.length - 3}
+                      </span>
+                    )}
+                    {summary.odooDocAttachments.slice(0, 1).map((doc) => (
+                      <a
+                        key={doc.id || doc.downloadUrl}
+                        href={doc.downloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center justify-center w-4 h-4 rounded bg-slate-800/90 hover:bg-violet-500/25 border border-slate-600/80 text-slate-200 shrink-0"
+                        title={`Baixar anexo do Odoo: ${doc.fileName}`}
+                        aria-label={`Baixar anexo do Odoo: ${doc.fileName}`}
+                      >
+                        <Download className="w-2.5 h-2.5 shrink-0 text-violet-300" />
+                      </a>
+                    ))}
+                  </div>
+                )}
+
+                {cutFiles.length > 0 &&
+                  (() => {
+                    const cf = cutFiles[0];
+                    const extraCuts = cutFiles.length - 1;
+                    const isConfirmingDel = confirmRemoveCutId === cf.id;
+                    const isRemovingThis = removingCutId === cf.id;
+
+                    return (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className={`card-cutfile-ready-bar card-cutfile-download-link min-h-[20px] px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-400/55 flex items-center justify-between gap-1 text-[10px] leading-none overflow-hidden ${
+                          hasOdooCompactRow ? "shrink-0 max-w-[112px]" : "min-w-0 flex-1"
+                        }`}
+                      >
+                        <span
+                          onClick={() => {
+                            if (onOpenCutFileLibrary) {
+                              onOpenCutFileLibrary(order, cf.libraryItemId || null);
+                            } else {
+                              onOpenModal(order);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 min-w-0 flex-1 overflow-hidden cursor-pointer hover:text-cyan-200"
+                          title={`${cf.fileName}${
+                            extraCuts > 0 ? ` (+${extraCuts} arquivo(s) no card)` : ""
+                          } — Clique para inspecionar`}
+                        >
+                          <span className="px-1 py-[1px] rounded bg-emerald-500/25 text-emerald-200 font-mono text-[9px] font-black leading-none shrink-0">
+                            {cf.extension}
+                          </span>
+                          {!hasOdooCompactRow && (
+                            <span className="text-[10px] font-extrabold text-white truncate min-w-0">
+                              {cf.fileName}
+                            </span>
+                          )}
+                          {extraCuts > 0 && (
+                            <span className="text-emerald-200 text-[9px] font-black leading-none shrink-0">
+                              +{extraCuts}
+                            </span>
+                          )}
+                        </span>
+
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          {!isConfirmingDel && (
+                            <a
+                              href={cf.downloadUrl}
+                              download={cf.fileName}
+                              onClick={(e) => e.stopPropagation()}
+                              className="card-cutfile-dl-btn h-4 px-1 rounded bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 text-[9.5px] font-black inline-flex items-center justify-center gap-0.5 shrink-0 cursor-pointer"
+                              title={`Baixar arquivo de corte (${cf.extension}): ${cf.fileName}`}
+                              aria-label={`Baixar ${cf.fileName}`}
+                            >
+                              <Download className="w-2.5 h-2.5 shrink-0" />
+                              {!hasOdooCompactRow && <span>Baixar</span>}
+                            </a>
+                          )}
+                          {onRemoveCutFile &&
+                            (isConfirmingDel ? (
+                              <div className="inline-flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  disabled={isRemovingThis}
+                                  onClick={async () => {
+                                    setRemovingCutId(cf.id);
+                                    try {
+                                      await onRemoveCutFile(order.$id, cf.id);
+                                      setConfirmRemoveCutId(null);
+                                    } finally {
+                                      setRemovingCutId(null);
+                                    }
+                                  }}
+                                  className="h-4 px-1 rounded bg-rose-600 hover:bg-rose-500 text-white text-[9.5px] font-black inline-flex items-center justify-center cursor-pointer"
+                                  title="Confirmar exclusão deste arquivo de corte"
+                                >
+                                  {isRemovingThis ? (
+                                    <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+                                  ) : (
+                                    <span>Sim</span>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRemoveCutId(null)}
+                                  className="w-4 h-4 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer"
+                                  title="Cancelar exclusão"
+                                >
+                                  <X className="w-2.5 h-2.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRemoveCutId(cf.id)}
+                                className="w-4 h-4 rounded bg-slate-900/90 hover:bg-rose-600/30 border border-slate-700/80 hover:border-rose-500/60 text-slate-400 hover:text-rose-200 flex items-center justify-center cursor-pointer active:scale-95 transition-all"
+                                title={`Excluir "${cf.fileName}" deste card`}
+                                aria-label={`Excluir arquivo de corte ${cf.fileName}`}
+                              >
+                                <Trash2 className="w-2.5 h-2.5" />
+                              </button>
+                            ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );
