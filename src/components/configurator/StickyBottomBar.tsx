@@ -15,6 +15,10 @@ interface StickyBottomBarProps {
   isLastStep?: boolean;
   nextButtonLabel?: string;
   isNextDisabled?: boolean;
+  /** Rótulo do preço (padrão: "Total Atual"). Ex.: "Sua montagem" nas etapas iniciais. */
+  priceLabel?: string;
+  /** Destaque temporário do preço (ex.: após o aviso "Ver meu preço"). */
+  highlightPrice?: boolean;
 }
 
 export const StickyBottomBar: React.FC<StickyBottomBarProps> = ({
@@ -27,6 +31,8 @@ export const StickyBottomBar: React.FC<StickyBottomBarProps> = ({
   isLastStep = false,
   nextButtonLabel,
   isNextDisabled = false,
+  priceLabel = "Total Atual",
+  highlightPrice = false,
 }) => {
   return (
     <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-950/95 border-t border-black/10 dark:border-slate-800/90 backdrop-blur-2xl px-3 sm:px-4 py-2 sm:py-2.5 pb-[max(0.6rem,env(safe-area-inset-bottom))] shadow-[0_-8px_30px_rgba(0,0,0,0.08)] dark:shadow-[0_-10px_30px_rgba(0,0,0,0.6)] transition-colors duration-300">
@@ -43,10 +49,17 @@ export const StickyBottomBar: React.FC<StickyBottomBarProps> = ({
             </button>
           )}
 
-          <div className="flex flex-col min-w-0">
+          <div
+            className={`flex flex-col min-w-0 rounded-xl transition-all duration-300 ${
+              highlightPrice
+                ? "ring-2 ring-emerald-500/60 bg-emerald-50/80 dark:bg-emerald-950/40 px-2 py-0.5 -mx-1 scale-[1.03]"
+                : ""
+            }`}
+            aria-live="polite"
+          >
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider whitespace-nowrap">
-                Total Atual
+                {priceLabel}
               </span>
               <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-400 uppercase tracking-wide whitespace-nowrap shrink-0">
                 no PIX

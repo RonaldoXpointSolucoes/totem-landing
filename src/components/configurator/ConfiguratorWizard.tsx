@@ -76,6 +76,8 @@ import {
 import { ShareAssemblyModal } from "@/components/cart/ShareAssemblyModal";
 import { CartItem } from "@/types/order";
 import { trackEvent, ANALYTICS_EVENTS } from "@/lib/analytics/tracker";
+import { ConfiguratorWhatsAppLink, ConfiguratorAbandonNudge } from "./ConfiguratorWhatsAppHelp";
+import type { ConfiguratorWhatsAppSummary } from "./configuratorWhatsApp";
 
 interface ConfiguratorWizardProps {
   initialModelId?: string;
@@ -1396,6 +1398,72 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
   const displayStepNumber = activeStepIndex + 1;
   const displayTotalSteps = CONFIG_STEPS.length;
 
+  // Resumo vivo da montagem para o atalho "Tirar dúvidas no WhatsApp" e recuperação de abandono
+  // (preço apenas estimativo — o backend recalcula no checkout)
+  const whatsAppSummary = useMemo<ConfiguratorWhatsAppSummary>(() => {
+    let monitorLabel: string | null = null;
+    if (isKitSelected && selectedMonitor) {
+      monitorLabel = hasMonitorInKit
+        ? `Kit de Montagem (${selectedMonitor.displayName})`
+        : `Kit sem monitor${selectedCutoutMonitor ? ` — furo p/ ${selectedCutoutMonitor.displayName}` : ""}`;
+    } else if (selectedMonitor) {
+      monitorLabel = `${selectedMonitor.displayName} (furo p/ meu monitor)`;
+    }
+    let printerLabel: string | null = null;
+    if (isKitSelected && hasPrinterInKit) {
+      printerLabel = "Inclusa no Kit";
+    } else if (selectedPrinter) {
+      printerLabel = `${selectedPrinter.displayName} (berço p/ minha impressora)`;
+    }
+    let readerLabel: string | null = null;
+    if (isKitSelected && hasReaderInKit) {
+      readerLabel = "Incluso no Kit";
+    } else if (readerConfigured && step >= 5) {
+      readerLabel = useReader && selectedReader ? `${selectedReader.displayName} (janela p/ meu leitor)` : "Sem leitor";
+    }
+    return {
+      modelId: selectedModel.id,
+      modelName: selectedModel.name,
+      colorName: step >= 2 ? selectedColor?.name || null : null,
+      purchaseModeLabel: purchaseMode ? (purchaseMode === "kit" ? "Gabinete + Kit" : "Apenas Gabinete") : null,
+      monitorLabel,
+      printerLabel,
+      readerLabel,
+      includeAssemblyService: isKitSelected && includeAssemblyService,
+      estimatedPixCents: pricing.pixTotalPriceCents,
+      stepNumber: displayStepNumber,
+      totalSteps: displayTotalSteps,
+    };
+  }, [
+    isKitSelected,
+    selectedMonitor,
+    hasMonitorInKit,
+    selectedCutoutMonitor,
+    hasPrinterInKit,
+    selectedPrinter,
+    hasReaderInKit,
+    readerConfigured,
+    useReader,
+    selectedReader,
+    selectedModel.id,
+    selectedModel.name,
+    step,
+    selectedColor?.name,
+    purchaseMode,
+    includeAssemblyService,
+    pricing.pixTotalPriceCents,
+    displayStepNumber,
+    displayTotalSteps,
+  ]);
+
+  // Destaque temporário do preço na barra fixa (acionado pelo aviso "Ver meu preço")
+  const [highlightStickyPrice, setHighlightStickyPrice] = useState(false);
+  useEffect(() => {
+    if (!highlightStickyPrice) return;
+    const t = setTimeout(() => setHighlightStickyPrice(false), 2400);
+    return () => clearTimeout(t);
+  }, [highlightStickyPrice]);
+
   const handleClickStepperPill = (id: StepKey) => {
     if (id === "1") {
       setStep(1);
@@ -1524,6 +1592,12 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
+              <ConfiguratorWhatsAppLink
+                variant="pill"
+                summary={whatsAppSummary}
+                source="configurator_header"
+                buttonId="btn-configurator-whatsapp-header"
+              />
               <button
                 onClick={() => {
                   setIsMobileViewerOpen(true);
@@ -2057,6 +2131,16 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
                 onAddToCart={handleAddToCart}
               />
             )}
+
+            {/* Atalho "Tirar dúvidas no WhatsApp" com o resumo da montagem atual (o flutuante global fica oculto aqui) */}
+            {step < 6 && (
+              <ConfiguratorWhatsAppLink
+                variant="strip"
+                summary={whatsAppSummary}
+                source={`configurator_inline_step${step}`}
+                buttonId="btn-configurator-whatsapp-inline"
+              />
+            )}
           </div>
         </div>
       </div>
@@ -2071,6 +2155,8 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
         onBack={handleBack}
         isLastStep={step === 6}
         isNextDisabled={isNextDisabled}
+        priceLabel={step < 6 ? "Sua montagem" : "Total Atual"}
+        highlightPrice={highlightStickyPrice}
         nextButtonLabel={
           step === 3 && step3View === "choice" && !purchaseMode
             ? "Escolha uma Opção"
@@ -2096,6 +2182,14 @@ export const ConfiguratorWizard: React.FC<ConfiguratorWizardProps> = ({
             ? "Selecione o Leitor"
             : undefined
         }
+      />
+
+      {/* Recuperação leve de abandono (exit-intent desktop / inatividade mobile nas etapas 1-3) */}
+      <ConfiguratorAbandonNudge
+        step={step}
+        summary={whatsAppSummary}
+        onContinue={() => setHighlightStickyPrice(true)}
+        disabled={isCustomModalOpen || isCartSuccessModalOpen || isShareAfterBuildOpen || isMobileViewerOpen}
       />
 
       {/* Modal de Personalização Especial */}

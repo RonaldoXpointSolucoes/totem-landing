@@ -21,6 +21,17 @@ const getModelThumbnail = (model: CabinetModel): string => {
   return realPhoto || model.mainImage || ".webp";
 };
 
+// Mesmo critério do motor de preço (calculateTotemPrice) para o preço-base no PIX do chassi
+const getFromPixCents = (model: CabinetModel): number =>
+  model.pixPriceCents ||
+  (model.basePriceCents >= 120000 ? Math.round(model.basePriceCents * 0.825) : model.basePriceCents);
+
+const FromLabel: React.FC = () => (
+  <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 leading-none mb-1">
+    A partir de
+  </span>
+);
+
 export const StepModel: React.FC<StepModelProps> = ({
   models,
   selectedModel,
@@ -81,37 +92,33 @@ export const StepModel: React.FC<StepModelProps> = ({
                     </div>
                   </div>
 
-                  {/* Descrição Textual Completa Sempre Visível Abaixo do Título */}
-                  <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-2">
+                  {/* Preço "a partir de" logo abaixo do título (visível sem rolar) */}
+                  <div className="mb-2">
+                    <FromLabel />
+                    <PriceTag
+                      pixPriceCents={getFromPixCents(model)}
+                      cardPriceCents={model.basePriceCents}
+                      anchorPriceCents={model.anchorPriceCents}
+                      installments={model.maxInstallments || 10}
+                      size="sm"
+                      showAnchor={false}
+                    />
+                  </div>
+
+                  {/* Descrição Textual Abaixo do Preço */}
+                  <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-2 line-clamp-3">
                     {model.description}
                   </p>
 
                   {/* Badge de Dimensões Técnicas */}
                   {model.dimensions && (
-                    <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800/80 border border-black/5 dark:border-slate-700/60 text-[10px] text-slate-600 dark:text-slate-400 font-mono mb-2">
+                    <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800/80 border border-black/5 dark:border-slate-700/60 text-[10px] text-slate-600 dark:text-slate-400 font-mono">
                       <Maximize2 className="w-3 h-3 text-[#0071e3] shrink-0" />
                       <span>
                         {model.dimensions.heightMm}×{model.dimensions.widthMm}×{model.dimensions.depthMm} mm
                       </span>
                     </div>
                   )}
-                </div>
-
-                {/* Rodapé com Preço Chassi Base (PIX vs Cartão) */}
-                <div className="pt-2 border-t border-black/5 dark:border-slate-800/80 mt-1">
-                  <PriceTag
-                    pixPriceCents={
-                      model.pixPriceCents ||
-                      (model.basePriceCents >= 120000
-                        ? Math.round(model.basePriceCents * 0.825)
-                        : model.basePriceCents)
-                    }
-                    cardPriceCents={model.basePriceCents}
-                    anchorPriceCents={model.anchorPriceCents}
-                    installments={model.maxInstallments || 10}
-                    size="sm"
-                    showAnchor={false}
-                  />
                 </div>
               </div>
             </div>
@@ -173,13 +180,9 @@ export const StepModel: React.FC<StepModelProps> = ({
                 )}
 
                 <div className="pt-2 border-t border-black/10 dark:border-slate-800">
+                  <FromLabel />
                   <PriceTag
-                    pixPriceCents={
-                      model.pixPriceCents ||
-                      (model.basePriceCents >= 120000
-                        ? Math.round(model.basePriceCents * 0.825)
-                        : model.basePriceCents)
-                    }
+                    pixPriceCents={getFromPixCents(model)}
                     cardPriceCents={model.basePriceCents}
                     anchorPriceCents={model.anchorPriceCents}
                     installments={model.maxInstallments || 10}
